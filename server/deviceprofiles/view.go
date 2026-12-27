@@ -81,7 +81,7 @@ func (s *Service) View(ctx context.Context, clientID string) (*DeviceView, error
 	if err != nil || d == nil {
 		return nil, err
 	}
-	l, err := s.layers(ctx)
+	l, err := s.layers(ctx, clientID)
 	if err != nil {
 		return nil, err
 	}
@@ -99,6 +99,9 @@ func (s *Service) View(ctx context.Context, clientID string) (*DeviceView, error
 	// one that doesn't take settings (now) runs what its file sets, which isn't known here
 	if st != nil && st.Reply != nil && d.SettingsVersion >= 1 {
 		v.Running = &RunningSettings{Monitoring: st.Reply.Monitoring}
+		if s.o.MonitoringOff {
+			v.Running.Monitoring.Enabled = false
+		}
 		v.NetworkCards = append(v.NetworkCards, st.Reply.NetworkCards...)
 		if v.State == StateProblem {
 			v.Problems = append(v.Problems, st.Reply.Problems...)

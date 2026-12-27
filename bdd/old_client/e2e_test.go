@@ -145,6 +145,40 @@ func hasDoors(version string) bool { return atLeast(version, 33) }
 // doorsByDefault says whether a released server has them without a setting, and a released client with its lines alone.
 func doorsByDefault(version string) bool { return atLeast(version, 34) }
 
+// doorsFromServer says whether a released client takes tunnels between devices from the server, without lines in its file.
+func doorsFromServer(version string) bool { return atLeast(version, 46) }
+
+// checkDoorsFromServer sets up a tunnel each way between the released client and this tree's, which have no lines for
+// them, and sends something through.
+func checkDoorsFromServer(t *testing.T, p pair, newClient *helpers.Client) {
+	newClient.Configure("")
+	newClient.Start()
+	for _, ends := range [][2]string{{p.ClientID, newClient.ID}, {newClient.ID, p.ClientID}} {
+		listen := "127.0.0.1:" + strconv.Itoa(helpers.FreeFixedPort(t))
+		var d struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+		}
+		require.Equal(t, http.StatusCreated, p.PostJSON("/doors", map[string]any{
+			"name": "door from " + ends[0], "entry_client_id": ends[0], "listen": listen, "sources": []string{"127.0.0.0/8"},
+			"exit_client_id": ends[1], "target": "127.0.0.1:" + strconv.Itoa(p.Echo),
+		}, &d))
+		p.WaitFor("the tunnel from "+ends[0], 30*time.Second, func() bool {
+			return p.Get("/doors/"+d.ID, &d) == http.StatusOK && d.Status == "listening"
+		})
+		conn, err := net.DialTimeout("tcp", listen, 10*time.Second)
+		require.NoError(t, err)
+		_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
+		_, err = conn.Write([]byte("procy-door"))
+		require.NoError(t, err)
+		got := make([]byte, len("procy-door"))
+		_, err = io.ReadFull(conn, got)
+		require.NoError(t, err)
+		assert.Equal(t, "procy-door", string(got))
+		conn.Close()
+	}
+}
+
 // A released client against this tree's server without a [doors] section, so with doors on: everything as before, people's connections
 // reach it plain over the channel it knows (encrypted to the device when it has procy-connect already), and nothing
 // of doors is ever sent to it.
@@ -159,6 +193,10 @@ func TestReleasedClientWithNewServer(t *testing.T) {
 	}
 
 	t.Run("doors with the released client as entry and as exit", func(t *testing.T) {
+		if doorsFromServer(oldVersion(t, old)) {
+			checkDoorsFromServer(t, p, p.NewClient(helpers.Build(t, filepath.Join(root, "cmd/rport")), "doors-new-client"))
+			return
+		}
 		newClient := p.NewClient(helpers.Build(t, filepath.Join(root, "cmd/rport")), "doors-new-client")
 		listen := "127.0.0.1:" + strconv.Itoa(helpers.FreeFixedPort(t))
 		target := "127.0.0.1:" + strconv.Itoa(p.Echo)

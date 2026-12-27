@@ -110,3 +110,15 @@ func TestApplyRestarts(t *testing.T) {
 	assert.Nil(t, m.stopRun)
 	assert.True(t, m.config.Enabled, "for the next start")
 }
+
+// The counters of the network cards are kept for as long as the cards are the same: else the first measurement of each
+// run would be 0.
+func TestRunsKeepTheNetworkCounters(t *testing.T) {
+	m := testMonitor(testCards, nil)
+	first := m.newRun(m.config).netHandler
+	c := m.config
+	c.Interval = time.Minute
+	assert.Same(t, first, m.newRun(c).netHandler)
+	c.LanCard = &models.NetworkCard{Name: "eno1"}
+	assert.NotSame(t, first, m.newRun(c).netHandler)
+}

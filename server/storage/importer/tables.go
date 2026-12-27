@@ -25,6 +25,8 @@ const (
 	entSSHKeys          = "user ssh keys"
 	entSSHLogins        = "user ssh logins"
 	entClientGroups     = "client groups"
+	entDeviceProfiles   = "device profiles"
+	entDeviceSettings   = "device settings"
 	entUsers            = "users"
 	entUserGroups       = "user group memberships"
 	entGroupPermissions = "user group permissions"

@@ -263,3 +263,47 @@ func TestFailedRefreshesAreBounded(t *testing.T) {
 	assert.Len(t, f.failed, 2)
 	assert.Contains(t, f.failed, refreshKey{entity: cluster.EntityClients}, "everything is reloaded instead")
 }
+
+// told records what a watcher is told.
+type told struct {
+	mu   sync.Mutex
+	keys []string
+}
+
+func (w *told) OnChanges(_ context.Context, changes []cluster.Change) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, c := range changes {
+		w.keys = append(w.keys, c.Key)
+	}
+}
+
+func (w *told) OnReset(context.Context) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.keys = append(w.keys, "all")
+}
+
+func (w *told) get() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]string{}, w.keys...)
+}
+
+// Who reads the refreshed clients is told of one that was refreshed late, and not of schedules.
+func TestLateRefreshOfAClientIsPassedOn(t *testing.T) {
+	w, cl, sch, ctx := newTestWatcher(t)
+	after := &told{}
+	w.afterClients = after
+	cl.set("a/c1", "new")
+	cl.fails["a/c1"], sch.fails["a/s1"] = 2, 1
+	w.OnChanges(ctx, []cluster.Change{clientChange("c1"), clientChange("c2"),
+		{Tenant: "a", Entity: cluster.EntitySchedules, Key: "s1", Op: cluster.OpUpdate}})
+	assert.Eventually(t, func() bool { return len(after.get()) == 2 && w.failed.len() == 0 }, 5*time.Second, time.Millisecond)
+	assert.ElementsMatch(t, []string{"c1", "c2"}, after.get())
+	assert.Equal(t, "new", cl.get("a/c1"))
+	cl.fails[""] = 1
+	w.OnReset(ctx)
+	assert.Eventually(t, func() bool { return len(after.get()) == 3 }, 5*time.Second, time.Millisecond)
+	assert.Equal(t, "all", after.get()[2])
+}

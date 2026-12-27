@@ -32,6 +32,12 @@ var exportQueries = []struct {
 	{"clients", `SELECT id, client_auth_id, disconnected_at, details::json AS details FROM clients WHERE tenant_id = $1 ORDER BY id`},
 	{"client_groups", `SELECT id, description, params::json AS params, allowed_user_groups::json AS allowed_user_groups
 		FROM client_groups WHERE tenant_id = $1 ORDER BY id`},
+	{"device_profiles", `SELECT p.id, p.name, p.description, p.position, p.settings::json AS settings, p.created_at, p.created_by,
+		p.updated_at, p.updated_by,
+		coalesce((SELECT json_agg(g.group_id ORDER BY g.group_id) FROM device_profile_groups g WHERE g.tenant_id = p.tenant_id AND g.profile_id = p.id), '[]') AS client_group_ids,
+		coalesce((SELECT json_agg(c.client_id ORDER BY c.client_id) FROM device_profile_clients c WHERE c.tenant_id = p.tenant_id AND c.profile_id = p.id), '[]') AS client_ids
+		FROM device_profiles p WHERE p.tenant_id = $1 ORDER BY p.position, p.id`},
+	{"device_settings", `SELECT client_id, settings::json AS settings, updated_at, updated_by FROM device_settings WHERE tenant_id = $1 ORDER BY client_id`},
 	{"stored_tunnels", `SELECT id, client_id, created_at, name, scheme, remote_ip, remote_port, public_port, acl,
 		further_options::json AS further_options FROM stored_tunnels WHERE tenant_id = $1 ORDER BY client_id, id`},
 	{"doors", `SELECT d.id, d.name, d.entry_client_id, d.listen, d.sources::json AS sources, d.exit_client_id, d.target, d.enabled,
@@ -60,6 +66,7 @@ func (s Store) Export(ctx context.Context, org string) (*signup.Export, error) {
 	e := &signup.Export{Format: signup.ExportFormat, ExportedAt: time.Now().UTC()}
 	sections := map[string]*[]any{
 		"users": &e.Users, "user_groups": &e.UserGroups, "clients": &e.Clients, "client_groups": &e.ClientGroups,
+		"device_profiles": &e.DeviceProfiles, "device_settings": &e.DeviceSettings,
 		"stored_tunnels": &e.Tunnels, "doors": &e.Doors,
 		"storage_locations": &e.StorageLocations, "storage_copies": &e.StorageCopies, "storage_drives": &e.StorageDrives, "schedules": &e.Schedules, "library": &e.Library,
 	}

@@ -2,7 +2,7 @@
 title: "Organizações (multi-tenant)"
 weight: 70
 slug: multi-tenancy
-source_hash: a5f01724b742ef5b0c2d30f4a8e1b40f1fdc2dc3107d78a8b78196f37833ef7c
+source_hash: 9fa2627356a39c75def357ac2b9c26cdcd92dbe91041f7eff08c0301ebce8861
 ---
 {{< toc >}}
 
@@ -262,5 +262,5 @@ Cada passo é gravado no log de auditoria de `_system`. Os cadastros expiram dep
 
 Os administradores de uma organização podem, na página **Organização** ou pela API:
 
-* **Exportar** a configuração como JSON (`GET /api/v1/organization/export`): usuários e grupos, clientes e client groups, túneis salvos, agendamentos e itens da biblioteca. Sem senhas, segredos TOTP, tokens de API, credenciais de clientes, logins salvos para dispositivos ou valores do cofre.
+* **Exportar** a configuração como JSON (`GET /api/v1/organization/export`): usuários e grupos, clientes e client groups, perfis de dispositivos, túneis salvos, agendamentos e itens da biblioteca. Sem senhas, segredos TOTP, tokens de API, credenciais de clientes, logins salvos para dispositivos ou valores do cofre.
 * **Excluir** a organização (`POST /api/v1/organization/deletion`). Ela é suspensa na hora, os administradores dela recebem um e-mail com um link para cancelar e, depois de `deletion_hold`, ela é excluída com todos os seus dados; a chave do cofre dela é destruída e o id dela nunca mais é reutilizado. Um operador que reativa a organização durante esse período cancela a exclusão. Os operadores podem iniciar, cancelar ou acelerar exclusões no console.

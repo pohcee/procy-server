@@ -2,7 +2,7 @@
 title: "Organizzazioni e membri"
 weight: 20
 slug: organizations
-source_hash: d30c5a4a27c2333762a57a25234379dd8c5b4fcd4ab8eb1c96928a94c0dbe57e
+source_hash: 0c818200273ff2d80a2348410ed3c6b4db64dbf5cac0cba668235725ffd0ec98
 ---
 {{< toc >}}
 
@@ -307,7 +307,7 @@ di fuori del prodotto; l’email ti dice ciò che succede attraverso il prodotto
 ## Esportare la tua organizzazione {#export-your-organization}
 
 In **Impostazioni → Organizzazione**, **Scarica esportazione** ti fornisce la configurazione dell’organizzazione in
-JSON: utenti e loro gruppi, gruppi di utenti, dispositivi, gruppi di dispositivi, tunnel memorizzati, pianificazioni e
+JSON: utenti e loro gruppi, gruppi di utenti, dispositivi, gruppi di dispositivi, profili dei dispositivi, tunnel memorizzati, pianificazioni e
 la libreria di script.
 
 L’esportazione esclude le password degli account e le credenziali memorizzate: password, segreti a due fattori, token

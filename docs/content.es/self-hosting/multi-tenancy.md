@@ -2,7 +2,7 @@
 title: "Organizaciones (multiinquilino)"
 weight: 70
 slug: multi-tenancy
-source_hash: a5f01724b742ef5b0c2d30f4a8e1b40f1fdc2dc3107d78a8b78196f37833ef7c
+source_hash: 9fa2627356a39c75def357ac2b9c26cdcd92dbe91041f7eff08c0301ebce8861
 ---
 {{< toc >}}
 
@@ -494,7 +494,7 @@ fuerte sobre un inicio de sesión de correo.
 Los administradores de una organización pueden, en la página **Organización** o a través de la API:
 
 * **Exportar** la configuración en JSON (`GET /api/v1/organization/export`): usuarios y grupos, clientes y grupos de
-  clientes, túneles guardados, programaciones y entradas de la biblioteca. Sin contraseñas, secretos TOTP, tokens de
+  clientes, perfiles de dispositivos, túneles guardados, programaciones y entradas de la biblioteca. Sin contraseñas, secretos TOTP, tokens de
   API, credenciales de clientes, inicios de sesión guardados para dispositivos ni valores del almacén seguro.
 * **Eliminar** la organización (`POST /api/v1/organization/deletion`). Se suspende al instante, sus administradores
   reciben un correo con un enlace para cancelarlo y, al cabo de `deletion_hold`, se elimina con todos sus datos; su

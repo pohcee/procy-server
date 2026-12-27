@@ -33,6 +33,7 @@ type Monitor struct {
 	config      clientconfig.MonitoringConfig // what runs: file with the server's settings
 	connCtx     context.Context               //nolint:containedctx // set while started: a run made by Apply ends with it
 	stopRun     func()
+	nets        *networking.NetHandler // of the last run
 
 	applyMtx sync.Mutex // one Apply at a time
 }
@@ -49,6 +50,7 @@ func NewMonitor(logger *logger.Logger, config clientconfig.MonitoringConfig, sys
 	return &Monitor{logger: logger, file: config, config: config, systemInfo: systemInfo, cards: netcards.List}
 }
 
+// newRun returns a run with config (mtx held).
 func (m *Monitor) newRun(config clientconfig.MonitoringConfig) *run {
 	fsWatcher := fs.NewWatcher(fs.FileSystemWatcherConfig{
 		TypeInclude:                 config.FSTypeInclude,
@@ -57,7 +59,10 @@ func (m *Monitor) newRun(config clientconfig.MonitoringConfig) *run {
 		Metrics:                     fs.DefaultMetrics(),
 		IdentifyMountpointsByDevice: config.FSIdentifyMountpointsByDevice,
 	}, m.logger)
-	return &run{Monitor: m, config: config, fileSystemWatcher: fsWatcher, netHandler: networking.NewNetHandler(&config)}
+	if m.nets == nil || !m.nets.Measures(&config) {
+		m.nets = networking.NewNetHandler(&config)
+	}
+	return &run{Monitor: m, config: config, fileSystemWatcher: fsWatcher, netHandler: m.nets}
 }
 
 // Start measures until Stop or the end of ctx.
@@ -116,43 +121,43 @@ func (r *run) refreshLoop(ctx context.Context) {
 	}
 }
 
-func (m *run) createMeasurement(ctx context.Context) *models.Measurement {
+func (r *run) createMeasurement(ctx context.Context) *models.Measurement {
 	var newMeasurement = &models.Measurement{}
 
 	newMeasurement.Timestamp = time.Now().UTC()
 
-	cpuPercent, err := m.systemInfo.CPUPercent(ctx)
+	cpuPercent, err := r.systemInfo.CPUPercent(ctx)
 	if err == nil {
 		newMeasurement.CPUUsagePercent = cpuPercent
 	} else {
-		m.logger.Debugf("Cannot measure cpu_usage_percent:" + err.Error())
+		r.logger.Debugf("Cannot measure cpu_usage_percent:" + err.Error())
 	}
-	memStats, err := m.systemInfo.MemoryStats(ctx)
+	memStats, err := r.systemInfo.MemoryStats(ctx)
 	if err == nil {
 		newMeasurement.MemoryUsagePercent = memStats.UsedPercent
 	} else {
-		m.logger.Debugf("Cannot measure memory_usage_percent:" + err.Error())
+		r.logger.Debugf("Cannot measure memory_usage_percent:" + err.Error())
 	}
-	cpuPercentIOWait, err := m.systemInfo.CPUPercentIOWait(ctx)
+	cpuPercentIOWait, err := r.systemInfo.CPUPercentIOWait(ctx)
 	if err == nil {
 		newMeasurement.IoUsagePercent = cpuPercentIOWait
 	} else {
-		m.logger.Debugf("Cannot measure io_usage_percent:" + err.Error())
+		r.logger.Debugf("Cannot measure io_usage_percent:" + err.Error())
 	}
 
-	fsMap, err := m.fileSystemWatcher.Results()
+	fsMap, err := r.fileSystemWatcher.Results()
 	if err == nil {
 		newMeasurement.Mountpoints = fsMap.ToJSON()
 	} else {
-		m.logger.Debugf("Cannot measure mountpoints:" + err.Error())
+		r.logger.Debugf("Cannot measure mountpoints:" + err.Error())
 	}
 
-	netLan, netWan, err := m.netHandler.GetNets()
+	netLan, netWan, err := r.netHandler.GetNets()
 	if err == nil {
 		newMeasurement.NetLan = netLan
 		newMeasurement.NetWan = netWan
 	} else {
-		m.logger.Debugf("Cannot measure network bandwidth:" + err.Error())
+		r.logger.Debugf("Cannot measure network bandwidth:" + err.Error())
 	}
 	return newMeasurement
 }

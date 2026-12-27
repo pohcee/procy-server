@@ -3,7 +3,9 @@ package deviceprofiles_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,6 +31,7 @@ type world struct {
 	sent    map[string][]devicesettings.Put
 	err     error
 	onSend  func()
+	hold    chan struct{} // sends wait until it is closed
 }
 
 func (w *world) Device(_ context.Context, id string) (*deviceprofiles.Device, error) {
@@ -60,14 +63,18 @@ func (w *world) PutSettings(_ context.Context, id string, put devicesettings.Put
 	w.sent[id] = append(w.sent[id], put)
 	err, onSend := w.err, w.onSend
 	w.onSend = nil
+	hold := w.hold
 	w.mu.Unlock()
+	if hold != nil {
+		<-hold
+	}
 	if onSend != nil {
 		onSend()
 	}
 	if err != nil {
 		return nil, err
 	}
-	r := &devicesettings.Reply{OK: true, Monitoring: devicesettings.RunningMonitoring{IntervalS: 60, LAN: &devicesettings.Card{Name: "eno1", MaxMbps: 1000}}}
+	r := &devicesettings.Reply{OK: true, Monitoring: devicesettings.RunningMonitoring{Enabled: true, IntervalS: 60, LAN: &devicesettings.Card{Name: "eno1", MaxMbps: 1000}}}
 	if put.Monitoring != nil && put.Monitoring.Network != nil && put.Monitoring.Network.Mode == devicesettings.NetworkCards {
 		r.OK, r.Problems = false, []devicesettings.Problem{{Setting: devicesettings.MonitoringNetwork, Message: "no such card"}}
 	}
@@ -250,4 +257,91 @@ func TestChangeFeed(t *testing.T) {
 	change(cluster.EntityClients, "c1")
 	require.Eventually(t, func() bool { return w.count("c1") == 3 }, 5*time.Second, 5*time.Millisecond)
 	assert.Equal(t, devicesettings.Put{}, w.last("c1"))
+}
+
+// lists counts how often the profiles are read.
+type lists struct {
+	deviceprofiles.Store
+	n atomic.Int32
+}
+
+func (l *lists) List(ctx context.Context) ([]deviceprofiles.Profile, error) {
+	l.n.Add(1)
+	return l.Store.List(ctx)
+}
+
+// Many devices that connect at once are planned together, and those that still wait when the settings change get only
+// the new ones.
+func TestManyDevicesAtOnce(t *testing.T) {
+	w := newWorld(t)
+	store := &lists{Store: w.Profiles}
+	life, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	var err error
+	w.s, err = deviceprofiles.NewService(life, deviceprofiles.Options{Store: store, Devices: w, Groups: w, Pusher: w,
+		Debounce: 50 * time.Millisecond, Log: quiet})
+	require.NoError(t, err)
+	const n = 100
+	var ids []string
+	for i := range n {
+		id := fmt.Sprintf("d%03d", i)
+		ids = append(ids, id)
+		require.NoError(t, w.Clients.Save(w.ctx, repotest.StoreClient(id, nil)))
+		w.set(id, func(d *deviceprofiles.Device) {
+			*d = deviceprofiles.Device{ID: id, Connected: true, SettingsVersion: 1, ConnectedAt: time.Now(),
+				Subject: cgroups.Subject{ClientID: id, OSKernel: "linux"}}
+		})
+	}
+	hold := make(chan struct{})
+	w.hold = hold
+	for _, id := range ids {
+		w.s.Connected(w.ctx, id)
+	}
+	sent := func() (total int) {
+		for _, id := range ids {
+			total += w.count(id)
+		}
+		return total
+	}
+	require.Eventually(t, func() bool { return sent() > 0 }, 5*time.Second, 5*time.Millisecond)
+	time.Sleep(200 * time.Millisecond)
+	first := sent()
+	assert.Less(t, first, n/2, "the others wait for a slot")
+	require.NoError(t, w.Profiles.Insert(w.ctx, storetest.NewProfile("Servers", []string{"linux"}, nil)))
+	w.s.Changed(repotest.TenantA, "")
+	require.Eventually(t, func() bool { return store.n.Load() >= 2 }, 5*time.Second, 5*time.Millisecond)
+	time.Sleep(300 * time.Millisecond) // the plan ends
+	assert.LessOrEqual(t, store.n.Load(), int32(5), "read for all of them together")
+	close(hold)
+	require.Eventually(t, func() bool {
+		for _, id := range ids {
+			if w.count(id) == 0 || !assert.ObjectsAreEqual(storetest.Interval(300), w.last(id)) {
+				return false
+			}
+		}
+		return true
+	}, 20*time.Second, 10*time.Millisecond)
+	once := 0
+	for _, id := range ids {
+		if w.count(id) == 1 {
+			once++
+		}
+	}
+	assert.GreaterOrEqual(t, once, n-first, "those that waited were sent the new settings only")
+	require.Eventually(t, func() bool { return w.state(ids[0]) == deviceprofiles.StateApplied }, 5*time.Second, 10*time.Millisecond)
+}
+
+// The device says that it measures, but the server takes no measurements.
+func TestMonitoringOffInTheServer(t *testing.T) {
+	w := newWorld(t)
+	require.NoError(t, w.s.Sync(w.ctx, "c1"))
+	v, err := w.s.View(w.ctx, "c1")
+	require.NoError(t, err)
+	assert.True(t, v.Running.Monitoring.Enabled)
+	off, err := deviceprofiles.NewService(context.Background(), deviceprofiles.Options{Store: w.Profiles, Devices: w, Groups: w, Pusher: w,
+		MonitoringOff: true, Log: quiet})
+	require.NoError(t, err)
+	v, err = off.View(w.ctx, "c1")
+	require.NoError(t, err)
+	assert.False(t, v.Running.Monitoring.Enabled)
 }

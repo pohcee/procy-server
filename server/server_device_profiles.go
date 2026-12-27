@@ -49,7 +49,7 @@ func (al *APIListener) initDeviceProfiles(ctx context.Context, repos *Repositori
 	}
 	svc, err := deviceprofiles.NewService(ctx, deviceprofiles.Options{Store: repos.DeviceProfiles,
 		Devices: settingsDevices{al.clientService}, Groups: al.clientGroupProvider, Pusher: al.dispatcher, Cluster: c,
-		Log: al.Logger.Fork("device-settings")})
+		MonitoringOff: !al.config.Monitoring.Enabled, Log: al.Logger.Fork("device-settings")})
 	if err != nil {
 		al.Errorf("device profiles are off: %v", err)
 		return

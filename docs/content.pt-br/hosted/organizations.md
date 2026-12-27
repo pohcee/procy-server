@@ -2,7 +2,7 @@
 title: "Organizações e membros"
 weight: 20
 slug: organizations
-source_hash: d30c5a4a27c2333762a57a25234379dd8c5b4fcd4ab8eb1c96928a94c0dbe57e
+source_hash: 0c818200273ff2d80a2348410ed3c6b4db64dbf5cac0cba668235725ffd0ec98
 ---
 {{< toc >}}
 
@@ -282,7 +282,7 @@ produto; o e-mail informa o que acontece por meio dele.
 ## Exportar a sua organização {#export-your-organization}
 
 Em **Configurações → Organização**, **Baixar exportação** entrega a configuração da organização em JSON: usuários e
-os grupos deles, grupos de usuários, dispositivos, grupos de dispositivos, túneis armazenados, agendamentos e a biblioteca de scripts.
+os grupos deles, grupos de usuários, dispositivos, grupos de dispositivos, perfis de dispositivos, túneis armazenados, agendamentos e a biblioteca de scripts.
 
 A exportação deixa de fora as senhas das contas e as credenciais armazenadas: senhas, segredos de dois fatores, tokens de API, credenciais
 de dispositivos, chaves SSH e valores do cofre. Scripts e configurações ainda podem conter segredos que alguém digitou neles.

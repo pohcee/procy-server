@@ -2,7 +2,7 @@
 title: "Postgres und Cluster (Vorschau)"
 weight: 60
 slug: postgres
-source_hash: 5bec4ac40cf6734221907ca437cbdc926e5a5904fc3648217a49952139dd37aa
+source_hash: 676f1fea01e5f318a41ffca7677f771cb81ccb500dab7836e86767c3bcd7962e
 ---
 {{< toc >}}
 
@@ -130,6 +130,19 @@ Geräterolle auf `device_access_policies(text)` und `device_access_gating(text, 
 `rportd migrate` erteilt: Geräteprozesse lesen darüber, welche Geräte eine Genehmigung brauchen, um ihnen öffentliche Ports zu
 verweigern, und halten fest, welchen genehmigungspflichtigen Client-Gruppen jedes Gerät beim Verbinden entspricht. Bis dahin
 verweigert der Server das Einschalten von Zugriffsanfragen.
+
+### Upgrade auf 0.47 {#upgrading-to-047}
+
+0.47 fügt [Geräteprofile](/docs/devices/device-profiles/) hinzu. `rportd migrate` fügt ihre Tabellen hinzu (`device_profiles`, `device_profile_groups`,
+`device_profile_clients`, `device_settings`, `device_settings_status`).
+Nichts Neues für die Geräterolle: Nur API-Prozesse verwenden diese Tabellen. Geräte, die mit einem Geräteprozess von
+0.46 verbunden sind, erhalten keine Einstellungen vom Server, bis sie sich mit einem von 0.47 verbinden.
+
+### Zurück von 0.47 auf 0.46 {#going-back-from-047-to-046}
+
+0.46 startet ohne SQL auf der Datenbank von 0.47: Stellen Sie einen Knoten nach dem anderen auf die alte Version. Geräte,
+die sich mit 0.46 verbinden, laufen mit dem, was in ihrer Konfigurationsdatei steht. Die Tabellen bleiben für die
+Rückkehr zu 0.47 erhalten.
 
 ### Upgrade auf 0.45 {#upgrading-to-045}
 
