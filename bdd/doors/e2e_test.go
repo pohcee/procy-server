@@ -415,7 +415,7 @@ func TestDoorFromServerTunnelAllowed(t *testing.T) {
 	require.NoError(t, err)
 	b = bytes.Replace(b, []byte("[client]\n"), []byte("[client]\n  tunnel_allowed = ['127.0.0.1:1']\n"), 1)
 	require.Contains(t, string(b), "tunnel_allowed")
-	require.NoError(t, os.WriteFile(s.exit.Conf, b, 0o600))
+	require.NoError(t, os.WriteFile(s.exit.Conf, b, 0o600)) //nolint:gosec // the test's own temporary file
 	s.exit.Restart()
 	d := s.createDoor()
 	got := s.waitStatus(d.ID, "exit_not_configured", 30*time.Second)
