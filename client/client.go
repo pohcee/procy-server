@@ -771,7 +771,7 @@ func (c *Client) sendConnectionRequest(ctx context.Context, sshConn ssh.Conn, mi
 
 // afterPutCapabilities is the place to do things dependent on server capabilities
 func (c *Client) afterPutCapabilities(ctx context.Context) {
-	if c.serverCapabilities.SettingsVersion < 1 {
+	if c.serverCapabilities.SettingsVersion < 1 && c.monitor != nil {
 		// a server without settings (changed back to an older version): what one with them said is no longer so
 		c.monitor.Forget()
 	}

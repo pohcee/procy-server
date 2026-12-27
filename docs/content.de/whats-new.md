@@ -2,7 +2,7 @@
 title: "Neuigkeiten in Procy"
 weight: 5
 slug: whats-new
-source_hash: d3b206c84f95a8f243e15573a73d0c235baa1c24a460f446a1d187211db8d5eb
+source_hash: 2ba904aefe5996afdc5f5df7858c70b0d38d31ed74cca1fdc268fb72c9e31909
 ---
 {{< toc >}}
 
@@ -11,6 +11,17 @@ Clients und Geräte funktionieren mit jeder hier aufgeführten Änderung weiter:
 steht das dabei.
 
 ## Dezember 2026 {#december-2026}
+
+### Geräteprofile: Einstellungen für viele Geräte auf einmal {#device-profiles-settings-for-many-devices-at-once}
+
+Wie Geräte überwacht werden, lässt sich jetzt in Procy festlegen statt in der `rport.conf` jedes Geräts. Ein **Geräteprofil**
+enthält die Einstellungen und die Gerätegruppen und Geräte, für die es gilt. Procy sendet es ihnen innerhalb von Sekunden,
+ohne Neustart, und auch Geräten, die später in eine Gruppe kommen. Der neue Tab **Einstellungen** eines Geräts zeigt jeden Wert
+und woher er kommt, und Administratoren können für dieses Gerät allein etwas anderes festlegen. Profile können auch die
+Netzwerkkarte mit der Standardroute messen, egal wie sie auf dem jeweiligen Gerät heißt. Auf den Geräten ist der Procy-Client
+0.47.0 nötig und Server 0.47.0, wenn Sie ihn selbst hosten; Geräte mit älteren Clients verwenden weiter ihre Datei.
+`settings_from_server = false` unter `[client]` lehnt Einstellungen vom Server ab. Siehe
+[Geräteprofile](/docs/devices/device-profiles/).
 
 ### Tunnel zwischen Geräten werden allein in Procy eingerichtet {#tunnels-between-devices-are-set-up-in-procy-alone}
 

@@ -2,7 +2,7 @@
 title: "Nouveautés"
 weight: 5
 slug: whats-new
-source_hash: d3b206c84f95a8f243e15573a73d0c235baa1c24a460f446a1d187211db8d5eb
+source_hash: 2ba904aefe5996afdc5f5df7858c70b0d38d31ed74cca1fdc268fb72c9e31909
 ---
 {{< toc >}}
 
@@ -10,6 +10,17 @@ Les principaux changements de Procy, du plus récent au plus ancien. Chacun renv
 de fonctionner avec chacun des changements listés ici : lorsqu’une fonctionnalité nécessite un client plus récent, c’est indiqué.
 
 ## Décembre 2026 {#december-2026}
+
+### Profils d’appareils : des paramètres pour de nombreux appareils à la fois {#device-profiles-settings-for-many-devices-at-once}
+
+La façon dont les appareils sont surveillés se définit désormais dans Procy plutôt que dans le `rport.conf` de chaque appareil. Un
+**profil d’appareils** contient les paramètres et indique à quels groupes et appareils il s’applique ; Procy le leur envoie en
+quelques secondes, sans redémarrage, ainsi qu’aux appareils qui rejoignent un groupe plus tard. Le nouvel onglet **Paramètres**
+d’un appareil montre chaque valeur et d’où elle vient, et les administrateurs peuvent définir autre chose pour cet appareil seul.
+Les profils peuvent aussi mesurer la carte réseau de la route par défaut, quel que soit son nom sur chaque appareil. Cela nécessite
+le client Procy 0.47.0 sur les appareils, et le serveur 0.47.0 si vous l’hébergez vous-même ; les appareils dotés de clients plus
+anciens continuent d’utiliser leur fichier. `settings_from_server = false` sous `[client]` refuse les paramètres du serveur. Voir
+[profils d’appareils](/docs/devices/device-profiles/).
 
 ### Les tunnels entre appareils se configurent dans Procy seul {#tunnels-between-devices-are-set-up-in-procy-alone}
 

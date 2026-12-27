@@ -10,6 +10,16 @@ working with every change listed here: where a feature needs a newer client, it 
 
 ## December 2026
 
+### Device profiles: settings for many devices at once
+
+How devices are monitored can now be set in Procy instead of in each device's `rport.conf`. A **device profile** holds
+the settings and says which device groups and devices it is for; Procy sends it to them within seconds, without a restart,
+and to devices that join a group later. The new **Settings** tab of a device shows each value and where it comes from, and
+administrators can set something else for that device alone. Profiles can also measure the network card with the default
+route, whatever its name is on each device. It needs the Procy client 0.47.0 on the devices, and server 0.47.0 if you host
+it yourself; devices with older clients keep using their file. `settings_from_server = false` under `[client]` refuses
+settings from the server. See [device profiles](/docs/devices/device-profiles/).
+
 ### Tunnels between devices are set up in Procy alone
 
 Creating or changing a tunnel between devices no longer needs lines in `rport.conf` or a restart on either device: you

@@ -2,7 +2,7 @@
 title: "Monitorización de dispositivos"
 weight: 60
 slug: monitoring
-source_hash: 9548a75834cc8255846d4f2b4b9f0bf44ab6b35a250e4780ef8f8d49735c0695
+source_hash: f0c420584a82ad8fbd3af40b15eeafb00ccf8e7eaa17ab7c08b0f4ab8f13ef53
 ---
 {{< toc >}}
 
@@ -29,6 +29,10 @@ la [referencia de la API](/docs/api/).
 Procy no envía alertas. Para recibir alertas por umbrales, obtén los datos a través de la API y llévalos a tu propio sistema de alertas.
 
 ## Ajustes del cliente {#client-settings}
+
+Para definir esto en muchos dispositivos a la vez, usa un [perfil de dispositivos](/docs/devices/device-profiles/) (cliente de
+Procy 0.47.0 o posterior): cuenta lo que define un perfil o la pestaña **Ajustes** del dispositivo, y el archivo define el
+resto.
 
 La sección `[monitoring]` de `rport.conf` controla lo que recoge el cliente:
 

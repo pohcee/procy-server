@@ -2,7 +2,7 @@
 title: "Novità di Procy"
 weight: 5
 slug: whats-new
-source_hash: d3b206c84f95a8f243e15573a73d0c235baa1c24a460f446a1d187211db8d5eb
+source_hash: 2ba904aefe5996afdc5f5df7858c70b0d38d31ed74cca1fdc268fb72c9e31909
 ---
 {{< toc >}}
 
@@ -11,6 +11,17 @@ i dispositivi più vecchi continuano a funzionare con ogni modifica elencata qui
 client più recente, viene indicato.
 
 ## Dicembre 2026 {#december-2026}
+
+### Profili dei dispositivi: impostazioni per molti dispositivi in una volta {#device-profiles-settings-for-many-devices-at-once}
+
+Il modo in cui vengono monitorati i dispositivi ora si può impostare in Procy invece che nel `rport.conf` di ogni dispositivo.
+Un **profilo dei dispositivi** contiene le impostazioni e indica per quali gruppi e dispositivi vale; Procy lo invia loro entro
+pochi secondi, senza riavvii, e anche ai dispositivi che entrano più tardi in un gruppo. La nuova scheda **Impostazioni** di un
+dispositivo mostra ogni valore e da dove viene, e gli amministratori possono impostare qualcos’altro solo per quel dispositivo. I
+profili possono anche misurare la scheda di rete con la rotta predefinita, qualunque sia il suo nome su ogni dispositivo.
+Richiede il client Procy 0.47.0 sui dispositivi e il server 0.47.0 se lo ospiti tu; i dispositivi con client meno recenti
+continuano a usare il loro file. `settings_from_server = false` sotto `[client]` rifiuta le impostazioni dal server. Vedi
+[profili dei dispositivi](/docs/devices/device-profiles/).
 
 ### I tunnel tra dispositivi si configurano solo in Procy {#tunnels-between-devices-are-set-up-in-procy-alone}
 

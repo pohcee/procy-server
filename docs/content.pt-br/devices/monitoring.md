@@ -2,7 +2,7 @@
 title: "Monitoramento de dispositivos: CPU, memória e disco"
 weight: 60
 slug: monitoring
-source_hash: 9548a75834cc8255846d4f2b4b9f0bf44ab6b35a250e4780ef8f8d49735c0695
+source_hash: f0c420584a82ad8fbd3af40b15eeafb00ccf8e7eaa17ab7c08b0f4ab8f13ef53
 ---
 {{< toc >}}
 
@@ -29,6 +29,9 @@ a [referência da API](/docs/api/).
 O Procy não envia alertas. Para alertar com base em limites, busque os dados pela API e alimente o seu próprio sistema de alertas.
 
 ## Configurações do cliente {#client-settings}
+
+Para definir isso em muitos dispositivos de uma vez, use um [perfil de dispositivos](/docs/devices/device-profiles/) (cliente
+Procy 0.47.0 ou posterior): vale o que um perfil ou a aba **Configurações** do dispositivo define, e o arquivo define o resto.
 
 A seção `[monitoring]` do `rport.conf` controla o que o cliente coleta:
 
