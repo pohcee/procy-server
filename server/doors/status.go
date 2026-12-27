@@ -69,10 +69,10 @@ const (
 
 func (v ClientView) fromServer() string {
 	switch {
-	case v.managed():
-		return FromServerOn
-	case olderThan(v, FirstClientManaged):
+	case v.Config == nil || olderThan(v, FirstClientManaged): // a client that can do it always reports its configuration
 		return FromServerNeedsUpdate
+	case v.Config.FromServer && v.Config.Error == "":
+		return FromServerOn // also while its key can't be used or its node is updated: the status says that
 	default:
 		return FromServerOff
 	}
@@ -237,7 +237,7 @@ func notEnabled(role string, v ClientView) string {
 		if olderThan(v, FirstClientManaged) {
 			return detail + fmt.Sprintf(", or update its rport to %s or later, which takes tunnels from Procy", FirstClientManaged)
 		}
-		return detail + ", or let Procy set its tunnels with from_server = true under [doors]"
+		return detail + ", or let Procy set its tunnels with from_server = true under [doors] (without enabled = false)"
 	case old:
 		return fmt.Sprintf("[doors] isn't enabled in the rport.conf of the %s device %s: add enabled = true under [doors], "+
 			"which a client before %s needs", role, v.Name, FirstClientOnByLines)

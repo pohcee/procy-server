@@ -190,6 +190,8 @@ of its tunnels when:
 * its client is older than 0.46.0 and can't be updated;
 * its `rport.conf` has `[remote-commands] enabled = false` or `[connections] accept_from_server = false`. It then takes
   no tunnels between devices from Procy, unless you add `from_server = true` under `[doors]`;
+* its `rport.conf` allows only chosen commands, with an `allow`, `deny` or `order` of its own under `[remote-commands]`,
+  and scripts are off. The same applies then;
 * you want to fix its tunnels in the file, so that Procy can't change them. Add `from_server = false` under `[doors]`:
 
   ```toml
@@ -311,6 +313,9 @@ The first one that applies is shown, with a detail that names the device or sett
 | `error` | The entry device can't listen. The detail says why. See below. |
 
 `listening` with a detail: `sources` on the entry device lets fewer machines in than the tunnel does.
+
+For a target that is a host name, the status doesn't check `tunnel_allowed`. Connections that it doesn't allow fail with
+`not_configured`.
 
 In a detail, settings are counted from 0: `doors.exit[1]` is the second `[[doors.exit]]`.
 

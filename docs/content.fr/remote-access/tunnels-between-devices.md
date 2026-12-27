@@ -2,7 +2,7 @@
 title: "Tunnels entre appareils : relier deux sites sans VPN"
 weight: 11
 slug: tunnels-between-devices
-source_hash: 32b2d5659013410ec7ec0c175a54feb1c521dece3308381be1fd8146ae4603aa
+source_hash: d4f45ead1ed8a90d1d6d07551469c7dc6d46a6a6328c698ea5ce27337f89d54e
 ---
 {{< toc >}}
 
@@ -155,6 +155,7 @@ Ignorez cette section lorsque la page du tunnel dans Procy ne demande rien sur l
 
 * son client est antérieur à la version 0.46.0 et ne peut pas être mis à jour ;
 * son `rport.conf` contient `[remote-commands] enabled = false` ou `[connections] accept_from_server = false`. Il ne reçoit alors aucun tunnel entre appareils de Procy, sauf si vous ajoutez `from_server = true` sous `[doors]` ;
+* son `rport.conf` n’autorise que certaines commandes, avec ses propres valeurs `allow`, `deny` ou `order` sous `[remote-commands]`, et les scripts sont désactivés. La même règle s’applique alors ;
 * vous voulez figer ses tunnels dans le fichier, afin que Procy ne puisse pas les modifier. Ajoutez `from_server = false` sous `[doors]` :
 
   ```toml
@@ -266,6 +267,8 @@ Le premier statut applicable est affiché, avec un détail qui nomme l’apparei
 | `error` | L’appareil d’entrée ne peut pas écouter. Le détail indique pourquoi. Voir ci-dessous. |
 
 `listening` avec un détail : `sources` sur l’appareil d’entrée laisse entrer moins de machines que le tunnel.
+
+Si la cible est un nom d’hôte, le statut ne vérifie pas `tunnel_allowed`. Les connexions que cette liste n’autorise pas échouent avec `not_configured`.
 
 Dans un détail, les paramètres sont comptés à partir de 0 : `doors.exit[1]` est le deuxième `[[doors.exit]]`.
 

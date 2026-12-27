@@ -2,7 +2,7 @@
 title: "デバイス間トンネル（拠点間をVPNなしでTCP接続）"
 weight: 11
 slug: tunnels-between-devices
-source_hash: 32b2d5659013410ec7ec0c175a54feb1c521dece3308381be1fd8146ae4603aa
+source_hash: d4f45ead1ed8a90d1d6d07551469c7dc6d46a6a6328c698ea5ce27337f89d54e
 ---
 {{< toc >}}
 
@@ -155,6 +155,7 @@ Procyのトンネルのページでデバイス側の作業が何も求められ
 
 * クライアントが0.46.0より古く、更新できない場合。
 * `rport.conf` に `[remote-commands] enabled = false` または `[connections] accept_from_server = false` がある場合。そのデバイスは、`[doors]` の下に `from_server = true` を追加しない限り、Procyからデバイス間トンネルを受け取りません。
+* `rport.conf` の `[remote-commands]` で独自の `allow`、`deny`、`order` を設定して特定のコマンドだけを許可し、スクリプトも無効になっている場合。このときも同じ扱いになります。
 * トンネルをファイルで固定し、Procyが変更できないようにしたい場合。`[doors]` の下に `from_server = false` を追加します。
 
   ```toml
@@ -266,6 +267,8 @@ Restart-Service rport
 | `error` | 入口デバイスが待ち受けできません。理由は詳細に表示されます。下記を参照してください。 |
 
 詳細付きの `listening`: 入口デバイスの `sources` が許可するマシンが、トンネルより少なくなっています。
+
+接続先がホスト名の場合、ステータスは `tunnel_allowed` を確認しません。許可されていない接続は `not_configured` で失敗します。
 
 詳細では、設定は0から数えます。`doors.exit[1]` は2番目の `[[doors.exit]]` です。
 

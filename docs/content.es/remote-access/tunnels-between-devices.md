@@ -2,7 +2,7 @@
 title: "Túneles entre dispositivos"
 weight: 11
 slug: tunnels-between-devices
-source_hash: 32b2d5659013410ec7ec0c175a54feb1c521dece3308381be1fd8146ae4603aa
+source_hash: d4f45ead1ed8a90d1d6d07551469c7dc6d46a6a6328c698ea5ce27337f89d54e
 ---
 {{< toc >}}
 
@@ -192,6 +192,8 @@ pocas líneas para cada uno de sus túneles cuando:
 * su cliente es anterior a la 0.46.0 y no se puede actualizar;
 * su `rport.conf` tiene `[remote-commands] enabled = false` o `[connections] accept_from_server = false`. En ese caso no
   recibe túneles entre dispositivos de Procy, salvo que añadas `from_server = true` en `[doors]`;
+* su `rport.conf` solo permite determinados comandos, con valores propios de `allow`, `deny` u `order` en
+  `[remote-commands]`, y los scripts están desactivados. Entonces se aplica lo mismo;
 * quieres fijar sus túneles en el archivo, para que Procy no pueda cambiarlos. Añade `from_server = false` en `[doors]`:
 
   ```toml
@@ -316,6 +318,9 @@ Se muestra el primero que se aplica, con un detalle que indica el dispositivo o 
 | `error` | El dispositivo de entrada no puede escuchar. El detalle indica el motivo. Consulta más abajo. |
 
 `listening` con un detalle: `sources` en el dispositivo de entrada deja pasar a menos máquinas que el túnel.
+
+Si el destino es un nombre de host, el estado no comprueba `tunnel_allowed`. Las conexiones que esa lista no permite fallan
+con `not_configured`.
 
 En un detalle, los ajustes se cuentan desde 0: `doors.exit[1]` es el segundo `[[doors.exit]]`.
 

@@ -159,11 +159,11 @@ func (c *DoorsConfig) EnableByLines() {
 	c.Enabled = len(c.Entry) > 0 || len(c.Exit) > 0
 }
 
-// SetFromServer sets FromServer for a file that doesn't: on when the server may run commands on this device and make
-// connections through it, since it could do all that a door does then anyway. A device that is locked down in either way
+// SetFromServer sets FromServer for a file that doesn't: on when the server may run commands on this device, not only
+// chosen ones, and make connections through it, since it could do all that a door does then anyway. A device that is locked down in either way
 // takes no doors from the server.
-func (c *DoorsConfig) SetFromServer(remoteCommands, acceptFromServer bool) {
-	c.FromServer = remoteCommands && acceptFromServer
+func (c *DoorsConfig) SetFromServer(runsAnything, acceptFromServer bool) {
+	c.FromServer = runsAnything && acceptFromServer
 }
 
 // Any reports whether the client has doors at all: its own lines, or the server's.

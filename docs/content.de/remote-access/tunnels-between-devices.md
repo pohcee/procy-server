@@ -2,7 +2,7 @@
 title: "Tunnel zwischen Geräten: Standorte ohne VPN verbinden"
 weight: 11
 slug: tunnels-between-devices
-source_hash: 32b2d5659013410ec7ec0c175a54feb1c521dece3308381be1fd8146ae4603aa
+source_hash: d4f45ead1ed8a90d1d6d07551469c7dc6d46a6a6328c698ea5ce27337f89d54e
 ---
 {{< toc >}}
 
@@ -155,6 +155,7 @@ Das Ausgangsgerät braucht keinen offenen Port und der Procy-Server ebenso wenig
 
 * sein Client älter als 0.46.0 ist und sich nicht aktualisieren lässt;
 * seine `rport.conf` `[remote-commands] enabled = false` oder `[connections] accept_from_server = false` enthält. Es übernimmt dann keine Tunnel zwischen Geräten von Procy, es sei denn, Sie fügen `from_server = true` unter `[doors]` hinzu;
+* seine `rport.conf` mit eigenen Werten für `allow`, `deny` oder `order` unter `[remote-commands]` nur ausgewählte Befehle erlaubt und Skripte ausgeschaltet sind. Dann gilt dasselbe;
 * Sie seine Tunnel in der Datei festlegen wollen, damit Procy sie nicht ändern kann. Fügen Sie `from_server = false` unter `[doors]` hinzu:
 
   ```toml
@@ -266,6 +267,8 @@ Angezeigt wird der erste zutreffende, mit einem Detail, das das Gerät oder die 
 | `error` | Das Eingangsgerät kann nicht lauschen. Das Detail sagt, warum. Siehe unten. |
 
 `listening` mit einem Detail: `sources` auf dem Eingangsgerät lässt weniger Rechner herein als der Tunnel.
+
+Ist das Ziel ein Hostname, prüft der Status `tunnel_allowed` nicht. Verbindungen, die die Liste nicht erlaubt, scheitern mit `not_configured`.
 
 In einem Detail werden Einstellungen ab 0 gezählt: `doors.exit[1]` ist der zweite `[[doors.exit]]`.
 

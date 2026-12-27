@@ -333,9 +333,9 @@ that every door needs a config edit at both sites. That rule stays for clients t
 
 `DoorsVersion` 3 (`doors.VersionManaged`), in the connection request and in the capabilities, says that the side knows
 this. Whether the device allows it is `[doors] from_server` in its file, reported as `from_server` in `DoorsConfig`
-(omitted when off). When the file doesn't set it, it is on if remote commands are on (`[remote-commands] enabled`) and the
-server may connect through the device (`[connections] accept_from_server`): the server can then already run commands and
-reach what the device reaches. `[doors] enabled = false` turns this off too. A client without lines whose `from_server`
+(omitted when off). When the file doesn't set it, it is on if the
+server may run commands freely (`[remote-commands] enabled`, with scripts on or with the default `allow`, `deny` and
+`order`) and may connect through the device (`[connections] accept_from_server`): it can then already do what a door does. `[doors] enabled = false` turns this off too. A client without lines whose `from_server`
 is on also reports `DoorsVersion` 3 and takes `put_doors`; its `enabled` stays false.
 
 **The entry** uses each `Definition` as it is: it listens on `listen` (an IP), asks for `target`, allows `sources`, and pins
@@ -359,7 +359,9 @@ a door at another device or target, as they could open a tunnel or run a command
 what the two devices encrypted. A site that wants its devices to decide sets `from_server = false` and keeps the lines.
 
 **Old and new.** A client before version 3 ignores `shared`, isn't sent `target` and `entry_key`, and needs its lines. A version-3 client on an older server uses only its lines. The API says for each device
-whether it takes the door from the server: `from_server` `on`, `off` or `needs_update`.
+whether it takes the door from the server: `from_server` `on`, `off` or `needs_update`. While a cluster is being updated,
+an exit connected to a node before version 3 refuses doors without lines (`not_configured`) though its status is fine;
+that ends when the node is updated.
 
 A client without any door has no health file and sends no pings for doors.
 

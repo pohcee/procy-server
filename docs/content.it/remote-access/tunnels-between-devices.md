@@ -2,7 +2,7 @@
 title: "Tunnel tra dispositivi"
 weight: 11
 slug: tunnels-between-devices
-source_hash: 32b2d5659013410ec7ec0c175a54feb1c521dece3308381be1fd8146ae4603aa
+source_hash: d4f45ead1ed8a90d1d6d07551469c7dc6d46a6a6328c698ea5ce27337f89d54e
 ---
 {{< toc >}}
 
@@ -155,6 +155,7 @@ Salta questa sezione se la pagina del tunnel in Procy non chiede nulla sui dispo
 
 * il suo client è più vecchio della 0.46.0 e non può essere aggiornato;
 * il suo `rport.conf` contiene `[remote-commands] enabled = false` o `[connections] accept_from_server = false`. In tal caso non riceve tunnel tra dispositivi da Procy, a meno che tu non aggiunga `from_server = true` sotto `[doors]`;
+* il suo `rport.conf` consente solo determinati comandi, con valori propri di `allow`, `deny` o `order` sotto `[remote-commands]`, e gli script sono disattivati. Vale allora la stessa cosa;
 * vuoi fissare i suoi tunnel nel file, così che Procy non possa modificarli. Aggiungi `from_server = false` sotto `[doors]`:
 
   ```toml
@@ -266,6 +267,8 @@ Viene mostrato il primo stato applicabile, con un dettaglio che indica il dispos
 | `error` | Il dispositivo di ingresso non riesce a mettersi in ascolto. Il dettaglio indica il motivo. Vedi sotto. |
 
 `listening` con un dettaglio: `sources` sul dispositivo di ingresso lascia entrare meno macchine di quante ne consenta il tunnel.
+
+Se la destinazione è un nome host, lo stato non controlla `tunnel_allowed`. Le connessioni che l’elenco non consente falliscono con `not_configured`.
 
 In un dettaglio, le impostazioni si contano da 0: `doors.exit[1]` è il secondo `[[doors.exit]]`.
 
