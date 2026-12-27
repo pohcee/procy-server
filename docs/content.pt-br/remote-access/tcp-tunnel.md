@@ -2,7 +2,7 @@
 title: "Um aplicativo através de um túnel"
 weight: 12
 slug: tcp-tunnel
-source_hash: 1ab4ebe3f3cb7ba12ed6753d5b6a0c6e07d1c4726bdd42c4f906eecd667bc94f
+source_hash: 920143868859ff3254341fb024a5c63e91cc9180a95c4e74da52a4be3defcecb
 ---
 {{< toc >}}
 
@@ -76,31 +76,13 @@ Crie um segundo túnel no sentido oposto, aqui para que o servidor imprima em um
 
 No servidor, defina o host da impressora como `127.0.0.1` e a porta como `11113`. Aqui também o Procy não criptografa o trecho entre o dispositivo de saída `warehouse-gateway` e a impressora.
 
-Agora cada dispositivo é o dispositivo de entrada de um túnel e o dispositivo de saída do outro. O `rport.conf` dele tem as duas partes. Em `erp-gateway`:
-
-```toml
-[[doors.exit]]
-  # túnel do depósito ao ERP, a partir do dispositivo de entrada warehouse-gateway
-  target = '127.0.0.1:11112'
-  entry_keys = ['SHA256:<key of warehouse-gateway>']
-
-[[doors.entry]]
-  # túnel do ERP à impressora de etiquetas, até o dispositivo de saída warehouse-gateway
-  listen = '127.0.0.1:11113'
-  target = '192.0.2.40:515'
-  exit_key = 'SHA256:<key of warehouse-gateway>'
-  sources = ['127.0.0.1/32']
-```
-
-Um cliente da versão 0.33.0 também precisa da [seção `[doors]`](/docs/remote-access/tunnels-between-devices/#clients-of-version-0330) acima delas.
-
-Reinicie os dois clientes e verifique se os dois túneis estão `listening`.
+Agora cada dispositivo é o dispositivo de entrada de um túnel e o dispositivo de saída do outro. Verifique no Procy se os dois túneis estão `listening`. Um dispositivo com um cliente mais antigo precisa de [linhas no seu `rport.conf`](/docs/remote-access/tunnels-between-devices/#lines-in-rportconf) para os dois; as páginas dos túneis as mostram.
 
 ## O que esperar {#what-to-expect}
 
 * **Uma conexão aberta termina quando um dos dois dispositivos se reconecta ao Procy.** No Procy hospedado, conte com isso pelo menos uma vez por dia. Se o trabalho interrompido é reenviado depende do aplicativo, então verifique se ele se reconecta e se o que ele envia chega completo.
 * **Ainda não há failover.** Não faça de um túnel o único caminho para trabalho urgente.
-* **Um firewall no dispositivo de entrada** precisa deixar os terminais entrarem, somente na porta do túnel. Veja [Deixar o dispositivo de entrada escutar](/docs/remote-access/tunnels-between-devices/#5-let-the-entry-device-listen). O dispositivo de saída não precisa de nenhuma porta aberta.
-* **Uma porta abaixo de 1024 em um dispositivo de entrada Linux**, por exemplo quando os terminais só conseguem usar a porta padrão do protocolo, precisa de [mais um passo](/docs/remote-access/tunnels-between-devices/#5-let-the-entry-device-listen). Ou deixe o túnel escutar em uma porta mais alta: a porta dele não precisa ser a porta do servidor.
+* **Um firewall no dispositivo de entrada** precisa deixar os terminais entrarem, somente na porta do túnel. Veja [Deixar o dispositivo de entrada escutar](/docs/remote-access/tunnels-between-devices/#3-let-the-entry-device-listen). O dispositivo de saída não precisa de nenhuma porta aberta.
+* **Uma porta abaixo de 1024 em um dispositivo de entrada Linux**, por exemplo quando os terminais só conseguem usar a porta padrão do protocolo, precisa de [mais um passo](/docs/remote-access/tunnels-between-devices/#3-let-the-entry-device-listen). Ou deixe o túnel escutar em uma porta mais alta: a porta dele não precisa ser a porta do servidor.
 
 Quando uma conexão falhar, veja [quando uma conexão falha](/docs/remote-access/tunnels-between-devices/#when-a-connection-fails). Se a conexão aparecer como `allowed` em [atividade dos túneis](/docs/remote-access/tunnel-activity/), mas o servidor recusar o aplicativo, verifique as configurações do servidor para o endereço do remetente.

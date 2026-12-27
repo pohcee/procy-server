@@ -2,7 +2,7 @@
 title: "Une application via un tunnel TCP"
 weight: 12
 slug: tcp-tunnel
-source_hash: 1ab4ebe3f3cb7ba12ed6753d5b6a0c6e07d1c4726bdd42c4f906eecd667bc94f
+source_hash: 920143868859ff3254341fb024a5c63e91cc9180a95c4e74da52a4be3defcecb
 ---
 {{< toc >}}
 
@@ -76,31 +76,13 @@ Créez un second tunnel dans l’autre sens, ici pour que le serveur imprime sur
 
 Sur le serveur, réglez l’hôte de l’imprimante sur `127.0.0.1` et son port sur `11113`. Ici aussi, Procy ne chiffre pas la partie qui va de l’appareil de sortie `warehouse-gateway` à l’imprimante.
 
-Chaque appareil est désormais l’appareil d’entrée d’un tunnel et l’appareil de sortie de l’autre. Son `rport.conf` contient les deux parties. Sur `erp-gateway` :
-
-```toml
-[[doors.exit]]
-  # tunnel Entrepôt vers ERP, depuis l’appareil d’entrée warehouse-gateway
-  target = '127.0.0.1:11112'
-  entry_keys = ['SHA256:<key of warehouse-gateway>']
-
-[[doors.entry]]
-  # tunnel ERP vers imprimante d’étiquettes, vers l’appareil de sortie warehouse-gateway
-  listen = '127.0.0.1:11113'
-  target = '192.0.2.40:515'
-  exit_key = 'SHA256:<key of warehouse-gateway>'
-  sources = ['127.0.0.1/32']
-```
-
-Un client en version 0.33.0 a aussi besoin de la [section `[doors]`](/docs/remote-access/tunnels-between-devices/#clients-of-version-0330) au-dessus d’elles.
-
-Redémarrez les deux clients, et vérifiez que les deux tunnels sont en état `listening`.
+Chaque appareil est désormais l’appareil d’entrée d’un tunnel et l’appareil de sortie de l’autre. Vérifiez dans Procy que les deux tunnels sont en état `listening`. Un appareil doté d’un client plus ancien a besoin de [lignes dans son `rport.conf`](/docs/remote-access/tunnels-between-devices/#lines-in-rportconf) pour les deux ; les pages des tunnels les affichent.
 
 ## À quoi s’attendre {#what-to-expect}
 
 * **Une connexion ouverte se termine lorsque l’un des deux appareils se reconnecte à Procy.** Sur Procy hébergé, comptez au moins une fois par jour. Le renvoi d’un travail interrompu dépend de l’application ; vérifiez donc qu’elle se reconnecte, et que ce qu’elle envoie arrive complet.
 * **Il n’y a pas encore de basculement.** Ne faites pas d’un tunnel le seul chemin pour un travail urgent.
-* **Un pare-feu sur l’appareil d’entrée** doit laisser entrer les terminaux, uniquement sur le port du tunnel. Voir [Laisser l’appareil d’entrée écouter](/docs/remote-access/tunnels-between-devices/#5-let-the-entry-device-listen). L’appareil de sortie n’a besoin d’aucun port ouvert.
-* **Un port inférieur à 1024 sur un appareil d’entrée Linux**, par exemple lorsque les terminaux ne peuvent utiliser que le port standard du protocole, nécessite [une étape de plus](/docs/remote-access/tunnels-between-devices/#5-let-the-entry-device-listen). Ou bien faites écouter le tunnel sur un port plus élevé : son port n’a pas besoin d’être celui du serveur.
+* **Un pare-feu sur l’appareil d’entrée** doit laisser entrer les terminaux, uniquement sur le port du tunnel. Voir [Laisser l’appareil d’entrée écouter](/docs/remote-access/tunnels-between-devices/#3-let-the-entry-device-listen). L’appareil de sortie n’a besoin d’aucun port ouvert.
+* **Un port inférieur à 1024 sur un appareil d’entrée Linux**, par exemple lorsque les terminaux ne peuvent utiliser que le port standard du protocole, nécessite [une étape de plus](/docs/remote-access/tunnels-between-devices/#3-let-the-entry-device-listen). Ou bien faites écouter le tunnel sur un port plus élevé : son port n’a pas besoin d’être celui du serveur.
 
 Lorsqu’une connexion échoue, voir [quand une connexion échoue](/docs/remote-access/tunnels-between-devices/#when-a-connection-fails). Si la connexion apparaît comme `allowed` dans l’[activité des tunnels](/docs/remote-access/tunnel-activity/) mais que le serveur refuse l’application, vérifiez les paramètres du serveur concernant l’adresse de l’expéditeur.

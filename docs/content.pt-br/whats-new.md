@@ -2,7 +2,7 @@
 title: "Novidades do Procy"
 weight: 5
 slug: whats-new
-source_hash: 2cb092fc9d67219468bb334e2a5f75853785f0c4909e3c9ba701cfe2062dd9f2
+source_hash: d3b206c84f95a8f243e15573a73d0c235baa1c24a460f446a1d187211db8d5eb
 ---
 {{< toc >}}
 
@@ -10,6 +10,16 @@ As maiores mudanças do Procy, das mais recentes para as mais antigas. Cada uma 
 funcionando com todas as mudanças listadas aqui: quando um recurso precisa de um cliente mais novo, isso é informado.
 
 ## Dezembro de 2026 {#december-2026}
+
+### Túneis entre dispositivos configurados só no Procy {#tunnels-between-devices-are-set-up-in-procy-alone}
+
+Criar ou alterar um túnel entre dispositivos não precisa mais de linhas no `rport.conf` nem de um reinício em nenhum dos
+dois dispositivos: você o informa uma vez, e o Procy o configura nos dois dispositivos em segundos. Isso requer o
+cliente Procy 0.46.0 nos dispositivos e o servidor 0.46.0, se você mesmo o hospeda. Os dispositivos com clientes mais
+antigos continuam funcionando com as suas linhas, e ainda precisam delas para novos túneis. Um dispositivo que não aceita
+comandos nem conexões do Procy também não recebe túneis entre dispositivos dele, e `from_server = false` em `[doors]`
+fixa os túneis de um dispositivo no próprio arquivo dele. Veja [túneis entre
+dispositivos](/docs/remote-access/tunnels-between-devices/).
 
 ### Armazenamento compartilhado para toda a organização (beta) {#shared-storage-for-the-whole-organization-beta}
 

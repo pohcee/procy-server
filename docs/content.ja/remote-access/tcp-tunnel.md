@@ -2,7 +2,7 @@
 title: "トンネル経由で業務アプリケーションを別拠点のサーバーにつなぐ"
 weight: 12
 slug: tcp-tunnel
-source_hash: 1ab4ebe3f3cb7ba12ed6753d5b6a0c6e07d1c4726bdd42c4f906eecd667bc94f
+source_hash: 920143868859ff3254341fb024a5c63e91cc9180a95c4e74da52a4be3defcecb
 ---
 {{< toc >}}
 
@@ -76,31 +76,13 @@ Test-NetConnection 192.0.2.20 -Port 11112
 
 サーバーで、プリンターのホストを `127.0.0.1` に、ポートを `11113` に設定します。ここでも、出口デバイス `warehouse-gateway` からプリンターまでの部分は、Procyでは暗号化されません。
 
-これで各デバイスは、一方のトンネルの入口デバイスであり、もう一方のトンネルの出口デバイスです。その `rport.conf` には両方の部分があります。`erp-gateway` では次のとおりです。
-
-```toml
-[[doors.exit]]
-  # トンネル「倉庫からERPへ」。入口デバイスはwarehouse-gateway
-  target = '127.0.0.1:11112'
-  entry_keys = ['SHA256:<key of warehouse-gateway>']
-
-[[doors.entry]]
-  # トンネル「ERPからラベルプリンターへ」。出口デバイスはwarehouse-gateway
-  listen = '127.0.0.1:11113'
-  target = '192.0.2.40:515'
-  exit_key = 'SHA256:<key of warehouse-gateway>'
-  sources = ['127.0.0.1/32']
-```
-
-バージョン0.33.0のクライアントでは、これらの上に[`[doors]` セクション](/docs/remote-access/tunnels-between-devices/#clients-of-version-0330)も必要です。
-
-両方のクライアントを再起動し、両方のトンネルが `listening` であることを確認します。
+これで各デバイスは、一方のトンネルの入口デバイスであり、もう一方のトンネルの出口デバイスです。Procyで両方のトンネルが `listening` であることを確認します。古いクライアントのデバイスでは、両方のトンネルについて[`rport.conf` に行](/docs/remote-access/tunnels-between-devices/#lines-in-rportconf)が必要です。行はトンネルのページに表示されます。
 
 ## 想定しておくこと {#what-to-expect}
 
 * **2台のデバイスのどちらかがProcyに再接続すると、開いている接続は終了します。** ホスト型Procyでは、少なくとも1日に1回は起こるものと考えてください。中断された処理が再送されるかどうかはアプリケーションによるため、再接続すること、そして送った内容が完全に届くことを確認してください。
 * **フェイルオーバーはまだありません。** 緊急の業務に使う唯一の経路をトンネルにしないでください。
-* **入口デバイスのファイアウォール** では、トンネルのポートに限って端末からの接続を許可する必要があります。[入口デバイスで待ち受けられるようにする](/docs/remote-access/tunnels-between-devices/#5-let-the-entry-device-listen)を参照してください。出口デバイスでは、ポートを開く必要はありません。
-* **Linuxの入口デバイスで1024未満のポート** を使う場合、たとえば端末がプロトコルの標準ポートしか使えない場合は、[もう1つ手順](/docs/remote-access/tunnels-between-devices/#5-let-the-entry-device-listen)が必要です。または、トンネルをもっと大きい番号のポートで待ち受けさせてください。トンネルのポートはサーバーのポートと同じである必要はありません。
+* **入口デバイスのファイアウォール** では、トンネルのポートに限って端末からの接続を許可する必要があります。[入口デバイスで待ち受けられるようにする](/docs/remote-access/tunnels-between-devices/#3-let-the-entry-device-listen)を参照してください。出口デバイスでは、ポートを開く必要はありません。
+* **Linuxの入口デバイスで1024未満のポート** を使う場合、たとえば端末がプロトコルの標準ポートしか使えない場合は、[もう1つ手順](/docs/remote-access/tunnels-between-devices/#3-let-the-entry-device-listen)が必要です。または、トンネルをもっと大きい番号のポートで待ち受けさせてください。トンネルのポートはサーバーのポートと同じである必要はありません。
 
 接続に失敗する場合は、[接続に失敗するとき](/docs/remote-access/tunnels-between-devices/#when-a-connection-fails)を参照してください。[トンネルの接続履歴](/docs/remote-access/tunnel-activity/)で接続が `allowed` と表示されているのに、サーバーがアプリケーションを拒否する場合は、送信元アドレスに関するサーバーの設定を確認してください。

@@ -70,8 +70,8 @@ devices. Someone who controls the Procy server, or an administrator's account, c
 * **Saved sign-ins.** An SSH or Windows sign-in saved in Procy, or used through it, opens the device itself.
 * **Tunnels to the device and other connections** to the same target, if the device accepts them.
 * **Client updates** that come through Procy.
-* **The tunnel itself.** Procy tells the devices where a tunnel leads, so they could change its target, or lead it to
-  another device.
+* **The tunnel itself.** Procy tells the devices where a tunnel leads. Whoever controls Procy could change its target,
+  or lead it to another device.
 
 To close them, do this on **both** devices:
 
@@ -197,11 +197,11 @@ of its tunnels when:
     from_server = false
   ```
 
-Such a device uses only the tunnels that are both in its lines and in Procy. The other device of the tunnel doesn't
-need lines because of that. The tunnel's page shows the lines for each device that needs them, filled in.
+Such a device uses only the tunnels that are both in its lines and in Procy. The tunnel's other device doesn't need
+lines just because this one has them. The tunnel's page shows the lines for each device that needs them, filled in.
 
 When a client is updated to 0.46.0 or later and takes its tunnels from Procy, you can leave its lines where they are.
-What Procy says then decides, with two exceptions: `sources` in the lines still lets only those machines in, and the
+The settings in Procy then take priority, with two exceptions: `sources` in the lines still lets only those machines in, and the
 targets in `[[doors.exit]]` stay allowed even if `tunnel_allowed` leaves them out.
 
 ### Read the device keys
@@ -354,7 +354,7 @@ values in this table.
 | Connection closed | `source not allowed` | The address isn't an allowed source. These appear within about a minute, grouped. |
 | Connection closed | `exit_offline` | The exit device isn't connected. |
 | Connection closed | `exit_needs_update` | The exit device's client is too old, or the server was being updated. The tunnel's status says which. |
-| Connection closed | `exit_not_ready` | The exit device takes no tunnels from Procy and has no lines for them, has them off, or can't use its key. The tunnel's status says which. |
+| Connection closed | `exit_not_ready` | The exit device takes no tunnels from Procy and has no lines for them, has tunnels between devices off, or can't use its key. The tunnel's status says which. |
 | Connection closed | `unreachable` | The target refused the connection or didn't answer within 10 seconds. |
 | Connection closed | `wrong_key` | The exit device's key isn't the one that the entry device expects: from `exit_key` in its lines, or from Procy. |
 | Connection closed | `exit_unknown` | The entry device asked for an exit device that the tunnel doesn't have (any more). |
@@ -451,7 +451,7 @@ otherwise it writes the reason to standard error and exits with 1. For 10 second
 closed, it still exits with 0 while the client keeps the addresses: when Procy restarts, every entry device loses it
 at once, and the address shouldn't move.
 
-When a tunnel has several entry devices, each client listens on the address as soon as it moves to the device. If an
+When a tunnel has several entry devices, each client listens on the address as soon as the address moves to its device. If an
 entry device has any tunnel with such a shared address, only those tunnels count for the check. On a device with
 [lines](#lines-in-rportconf), the entry says so with `shared_address = true`:
 
