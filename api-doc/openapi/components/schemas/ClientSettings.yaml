@@ -1,0 +1,100 @@
+type: object
+properties:
+  state:
+    $ref: DeviceSettingsState.yaml
+  message:
+    type: string
+    description: Why they aren't applied, if there is more to say than `state`
+  own:
+    $ref: DeviceSettings.yaml
+  profiles:
+    type: array
+    description: The device profiles that are for the device, in their order
+    items:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+  effective:
+    type: array
+    description: What the server sets on the device. A setting that isn't here is as in its rport.conf.
+    items:
+      type: object
+      properties:
+        setting:
+          type: string
+          enum:
+            - monitoring.enabled
+            - monitoring.interval_s
+            - monitoring.fs_type_include
+            - monitoring.fs_path_exclude
+            - monitoring.network
+        value:
+          description: As in the settings
+        source:
+          type: string
+          enum:
+            - device
+            - profile
+        profile_id:
+          type: string
+        profile_name:
+          type: string
+  running:
+    type: object
+    nullable: true
+    description: What the device answered last that it runs, from the server's settings and its rport.conf
+    properties:
+      monitoring:
+        type: object
+        properties:
+          enabled:
+            type: boolean
+          interval_s:
+            type: integer
+          fs_type_include:
+            type: array
+            items:
+              type: string
+          fs_path_exclude:
+            type: array
+            items:
+              type: string
+          lan:
+            $ref: NetworkCardChoice.yaml
+          wan:
+            $ref: NetworkCardChoice.yaml
+  network_cards:
+    type: array
+    description: The device's network cards, as it answered last
+    items:
+      type: object
+      properties:
+        name:
+          type: string
+        addresses:
+          type: array
+          items:
+            type: string
+        up:
+          type: boolean
+        default_route:
+          type: boolean
+        speed_mbps:
+          type: integer
+  problems:
+    type: array
+    items:
+      type: object
+      properties:
+        setting:
+          type: string
+        message:
+          type: string
+  applied_at:
+    type: string
+    format: date-time
+    nullable: true
+    description: When the device answered last

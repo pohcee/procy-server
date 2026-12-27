@@ -102,6 +102,11 @@ type Client struct {
 	// [storage] enabled = false. Use StorageConnection to decide whether to send anything of cloud storage.
 	StorageVersion int    `json:"storage_version,omitempty"`
 	SecretsKey     string `json:"secrets_key,omitempty"`
+	// SettingsVersion is what the client said at connect about settings kept on the server
+	// (chshare.ConnectionRequest.SettingsVersion): devicesettings.Refused when it refuses them, 0 for clients before
+	// that. ConnectedAt is when it connected; nil in details stored before. Neither is in the API's client.
+	SettingsVersion int        `json:"-"`
+	ConnectedAt     *time.Time `json:"-"`
 
 	Connection   ssh.Conn        `json:"-"`
 	Context      context.Context `json:"-"`
@@ -418,6 +423,32 @@ func (c *Client) GetStorageCapability() (version int, secretsKey string) {
 	c.flock.RLock()
 	defer c.flock.RUnlock()
 	return c.StorageVersion, c.SecretsKey
+}
+
+// SettingsConnection is the client's connection and whether the client said on that very connection that it takes
+// settings from the server. Only then may put_settings be sent on it.
+func (c *Client) SettingsConnection() (conn ssh.Conn, ok bool) {
+	c.flock.RLock()
+	defer c.flock.RUnlock()
+	return c.Connection, c.SettingsVersion >= 1
+}
+
+// GetSettingsCapability is what the client said at its last connect about settings from the server, and when that was
+// (zero: stored before it was kept); also for a client that isn't connected here.
+func (c *Client) GetSettingsCapability() (version int, connectedAt time.Time) {
+	c.flock.RLock()
+	defer c.flock.RUnlock()
+	if c.ConnectedAt != nil {
+		connectedAt = *c.ConnectedAt
+	}
+	return c.SettingsVersion, connectedAt
+}
+
+// GroupSubject is what the client offers to the rules of client groups.
+func (c *Client) GroupSubject() cgroups.Subject {
+	c.flock.RLock()
+	defer c.flock.RUnlock()
+	return c.subjectUnlocked()
 }
 
 // ValidSecretsKey reports whether k is standard base64 of 32 bytes.
@@ -929,6 +960,9 @@ func NewClientFromConnRequest(ctx context.Context, existingClient *Client, clien
 	client.ResumeVersion = req.ResumeVersion
 	client.StorageVersion = req.StorageVersion
 	client.SecretsKey = req.SecretsKey
+	client.SettingsVersion = req.SettingsVersion
+	now := time.Now().UTC()
+	client.ConnectedAt = &now
 	client.Refuses = req.Refuses
 	client.Address = clientHost
 	client.ConnectedHost = connectedHost

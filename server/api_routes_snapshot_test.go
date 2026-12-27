@@ -17,6 +17,7 @@ import (
 	"github.com/pohcee/procy-server/plus/capabilities/oauth"
 	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/server/credentials"
+	"github.com/pohcee/procy-server/server/deviceprofiles"
 	"github.com/pohcee/procy-server/server/preferences"
 	"github.com/pohcee/procy-server/server/remotesession"
 	"github.com/pohcee/procy-server/server/sshkeys"
@@ -78,6 +79,7 @@ func TestAPIRouteSnapshot(t *testing.T) {
 				al.tunnelActivity = &fakeTunnelActivity{}
 				al.doors = &doorsAPI{}
 				al.storage = &storageAPI{}
+				al.deviceProfiles = &deviceprofiles.Service{}
 			}
 			al.initRouter()
 			got := routeTable(t, al.router)

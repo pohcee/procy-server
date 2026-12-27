@@ -126,6 +126,9 @@ type Capabilities struct {
 	// is new), and GET/PUT /api/v1/clients/{client_id}/attributes work whether the device is online or not. Reported
 	// only when true: an older server edits them on an online device only.
 	ServerAttributes bool `json:"server_attributes,omitempty"`
+	// DeviceProfiles: settings of devices are kept on this server (/device-profiles, /clients/{client_id}/settings).
+	// Reported only when true.
+	DeviceProfiles bool `json:"device_profiles,omitempty"`
 }
 
 // FromConfig returns the capabilities offered by a server running with cfg.

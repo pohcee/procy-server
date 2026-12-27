@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pohcee/procy-server/share/devicesettings"
 	"github.com/pohcee/procy-server/share/session"
 	"github.com/pohcee/procy-server/share/storage"
 
@@ -199,6 +200,14 @@ func (f *fakeLocal) UpdateAttributes(ctx context.Context, _ string, _ models.Att
 	f.seen(ctx)
 	return f.err
 }
+func (f *fakeLocal) PutSettings(ctx context.Context, _ string, put devicesettings.Put) (*devicesettings.Reply, error) {
+	f.seen(ctx)
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &devicesettings.Reply{OK: true, Monitoring: devicesettings.RunningMonitoring{Enabled: *put.Monitoring.Enabled}}, nil
+}
+
 func (f *fakeLocal) PutStorage(ctx context.Context, _ string, req dispatch.StoragePut) (*storage.PutReply, error) {
 	f.seen(ctx)
 	if f.err != nil {
@@ -391,6 +400,17 @@ func TestPeerErrorsKeepTheirMeaning(t *testing.T) {
 		_, err = pr.dispatcher.PutStorage(ctxA(), "c1", put)
 		assert.ErrorIs(t, err, want)
 	}
+	pr.local.err = nil
+
+	// put_settings too
+	on := true
+	settings := devicesettings.Put{Monitoring: &devicesettings.Monitoring{Enabled: &on}}
+	answer, err := pr.dispatcher.PutSettings(ctxA(), "c1", settings)
+	require.NoError(t, err)
+	assert.Equal(t, &devicesettings.Reply{OK: true, Monitoring: devicesettings.RunningMonitoring{Enabled: true}}, answer)
+	pr.local.err = dispatch.ErrSettingsUnsupported
+	_, err = pr.dispatcher.PutSettings(ctxA(), "c1", settings)
+	assert.ErrorIs(t, err, dispatch.ErrSettingsUnsupported)
 	pr.local.err = nil
 
 	_, err = pr.dispatcher.RunJob(context.Background(), "c1", &models.Job{JID: "j"})

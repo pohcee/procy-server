@@ -37,6 +37,7 @@ import (
 	"github.com/pohcee/procy-server/server/monitoring"
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/comm"
+	"github.com/pohcee/procy-server/share/devicesettings"
 	sharedoors "github.com/pohcee/procy-server/share/doors"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
@@ -103,6 +104,9 @@ type ClientListenerOptions struct {
 	// storage (clientdata.Client.StorageConnection); nil: their storage requests are ignored as unknown, and
 	// capabilities don't name cloud storage.
 	Storage cloudstorage.DeviceEvents
+	// Settings is told of the clients that connect and take settings from the server
+	// (clientdata.Client.SettingsConnection).
+	Settings *settingsEvents
 	// HeldChecker returns what checks the streams devices hold detached (procy-connect-held); nil, or nil from it:
 	// they are kept until their hold time ends.
 	HeldChecker func() dispatch.HeldChecker
@@ -136,6 +140,7 @@ type listenerServices struct {
 	meter              *metering.Meter
 	doors              ClientDoors
 	storage            cloudstorage.DeviceEvents
+	settings           *settingsEvents
 	// heldChecker is what checks the streams devices hold detached (nil: none, they are kept); held its state.
 	heldChecker func() dispatch.HeldChecker
 	held        heldChecks
@@ -232,6 +237,7 @@ func NewClientListener(o ClientListenerOptions) (*ClientListener, error) {
 		meter:              o.Meter,
 		doors:              o.Doors,
 		storage:            o.Storage,
+		settings:           o.Settings,
 		heldChecker:        o.HeldChecker,
 	}
 	if server.heldChecker == nil {
@@ -601,6 +607,9 @@ func (cl *ClientListener) handleWebsocket(w http.ResponseWriter, req *http.Reque
 	cl.sendCapabilities(sshConn, client)
 	cl.syncDoors(client)
 	cl.storageConnected(client)
+	if takesSettings(client) {
+		cl.server.settings.Connected(ctx, client.GetID())
+	}
 	// Now the client is fully connected and ready to create tunnels and execute command and scripts
 
 	clientBanner := client.Banner()
@@ -1225,8 +1234,20 @@ func (cl *ClientListener) capabilitiesPayloadFor(client *clientdata.Client) ([]b
 	if cl.takesStorage(client) {
 		caps.StorageVersion = storage.Version
 	}
+	if takesSettings(client) {
+		caps.SettingsVersion = devicesettings.Version
+	}
 	cl.setResumeCapability(&caps)
 	return json.Marshal(caps)
+}
+
+// takesSettings is whether client said on its connection that it takes settings from the server.
+func takesSettings(client *clientdata.Client) bool {
+	if client == nil {
+		return false
+	}
+	_, ok := client.SettingsConnection()
+	return ok
 }
 
 // takesStorage is whether the listener takes cloud storage and client said on its connection that it does.

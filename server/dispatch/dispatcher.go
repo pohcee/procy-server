@@ -14,6 +14,7 @@ import (
 
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/share/comm"
+	"github.com/pohcee/procy-server/share/devicesettings"
 	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/session"
 	"github.com/pohcee/procy-server/share/storage"
@@ -78,4 +79,8 @@ type Dispatcher interface {
 	// said on its connection that it takes cloud storage (ErrStorageUnsupported, ErrSecretsKeyChanged: nothing sent). A
 	// node holding the client that is too old for it answers an error.
 	PutStorage(ctx context.Context, clientID string, req StoragePut) (*storage.PutReply, error)
+	// PutSettings sends the client its settings that are kept on the server (put_settings) and returns its answer: only
+	// to a client that said on its connection that it takes them (ErrSettingsUnsupported: nothing sent). A node holding
+	// the client that is too old for it answers an error.
+	PutSettings(ctx context.Context, clientID string, put devicesettings.Put) (*devicesettings.Reply, error)
 }

@@ -65,6 +65,8 @@ GET /api/v1/clients/{client_id}/graph-metrics
 GET /api/v1/clients/{client_id}/graph-metrics/{graph_name}
 GET /api/v1/clients/{client_id}/metrics
 GET /api/v1/clients/{client_id}/mountpoints
+GET /api/v1/clients/{client_id}/settings
+PUT /api/v1/clients/{client_id}/settings [device-profile-write-device]
 GET /api/v1/clients/{client_id}/drives
 DELETE /api/v1/clients/{client_id}/drives/{drive_id}
 POST /api/v1/credentials/convert-legacy
@@ -89,6 +91,12 @@ POST /api/v1/files [files]
 GET /api/v1/client-groups
 GET /api/v1/client-groups/{group_id}
 - /api/v1
+GET /api/v1/device-profiles
+POST /api/v1/device-profiles [device-profile-write-new]
+PUT /api/v1/device-profiles-order [device-profile-write-order]
+GET /api/v1/device-profiles/{profile_id}
+PUT /api/v1/device-profiles/{profile_id} [device-profile-write]
+DELETE /api/v1/device-profiles/{profile_id}
 POST /api/v1/client-groups
 POST /api/v1/client-groups/preview
 POST /api/v1/client-groups/{group_id}/clients

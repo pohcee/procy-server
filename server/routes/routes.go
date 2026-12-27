@@ -49,3 +49,7 @@ const (
 
 // AgentMCPRoute is the MCP endpoint of AI agents (agent access, server/agentaccess).
 const AgentMCPRoute = AllRoutesPrefix + "/mcp"
+
+// DeviceProfileWriteRouteName is the start of the names of the routes that write device profiles and device settings,
+// which may name many devices and paths.
+const DeviceProfileWriteRouteName = "device-profile-write"

@@ -1,0 +1,48 @@
+type: object
+properties:
+  id:
+    type: string
+  name:
+    type: string
+  description:
+    type: string
+  position:
+    type: integer
+    description: Its place in the order; lower comes first
+  client_group_ids:
+    type: array
+    description: The client groups it is for
+    items:
+      type: string
+  client_ids:
+    type: array
+    description: Single devices it is for, besides those of the groups
+    items:
+      type: string
+  settings:
+    $ref: DeviceSettings.yaml
+  created_at:
+    type: string
+    format: date-time
+  created_by:
+    type: string
+  updated_at:
+    type: string
+    format: date-time
+  updated_by:
+    type: string
+  num_devices:
+    type: integer
+    description: How many devices it is for now
+  devices:
+    type: array
+    description: Those devices; not in the list of profiles
+    items:
+      type: object
+      properties:
+        client_id:
+          type: string
+        name:
+          type: string
+        state:
+          $ref: DeviceSettingsState.yaml

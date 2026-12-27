@@ -10,81 +10,113 @@ import (
 
 	"github.com/pohcee/procy-server/client/monitoring/fs"
 	"github.com/pohcee/procy-server/client/monitoring/networking"
+	"github.com/pohcee/procy-server/client/netcards"
 	"github.com/pohcee/procy-server/client/system"
 	"github.com/pohcee/procy-server/share/clientconfig"
 	"github.com/pohcee/procy-server/share/comm"
+	"github.com/pohcee/procy-server/share/devicesettings"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
 )
 
+// Monitor measures this computer while it is connected and sends the measurements to the server. It runs what the
+// client's file sets, with the settings of the server over it (Apply).
 type Monitor struct {
-	mtx               sync.RWMutex
-	conn              ssh.Conn
-	stopFn            func()
-	logger            *logger.Logger
+	logger     *logger.Logger
+	systemInfo system.SysInfo
+	file       clientconfig.MonitoringConfig
+	cards      func() ([]devicesettings.NetworkCard, error)
+
+	mtx         sync.RWMutex
+	conn        ssh.Conn
+	measurement *models.Measurement
+	config      clientconfig.MonitoringConfig // what runs: file with the server's settings
+	connCtx     context.Context               //nolint:containedctx // set while started: a run made by Apply ends with it
+	stopRun     func()
+
+	applyMtx sync.Mutex // one Apply at a time
+}
+
+// run is one run of the measurements with a configuration that doesn't change.
+type run struct {
+	*Monitor
 	config            clientconfig.MonitoringConfig
-	measurement       *models.Measurement
-	systemInfo        system.SysInfo
 	fileSystemWatcher *fs.FileSystemWatcher
 	netHandler        *networking.NetHandler
 }
 
 func NewMonitor(logger *logger.Logger, config clientconfig.MonitoringConfig, systemInfo system.SysInfo) *Monitor {
+	return &Monitor{logger: logger, file: config, config: config, systemInfo: systemInfo, cards: netcards.List}
+}
+
+func (m *Monitor) newRun(config clientconfig.MonitoringConfig) *run {
 	fsWatcher := fs.NewWatcher(fs.FileSystemWatcherConfig{
 		TypeInclude:                 config.FSTypeInclude,
 		PathExclude:                 config.FSPathExclude,
 		PathExcludeRecurse:          config.FSPathExcludeRecurse,
 		Metrics:                     fs.DefaultMetrics(),
 		IdentifyMountpointsByDevice: config.FSIdentifyMountpointsByDevice,
-	}, logger)
-	netHandler := networking.NewNetHandler(&config)
-	return &Monitor{logger: logger, config: config, systemInfo: systemInfo, fileSystemWatcher: fsWatcher, netHandler: netHandler}
+	}, m.logger)
+	return &run{Monitor: m, config: config, fileSystemWatcher: fsWatcher, netHandler: networking.NewNetHandler(&config)}
 }
 
+// Start measures until Stop or the end of ctx.
 func (m *Monitor) Start(ctx context.Context) {
-	if !m.config.Enabled {
+	m.mtx.Lock()
+	defer m.mtx.Unlock()
+	m.connCtx = ctx
+	m.startRun()
+}
+
+// startRun ends the run and starts one with m.config, while started (mtx held).
+func (m *Monitor) startRun() {
+	if m.stopRun != nil {
+		m.stopRun()
+		m.stopRun = nil
+	}
+	if m.connCtx == nil || !m.config.Enabled {
 		return
 	}
-
-	ctx, m.stopFn = context.WithCancel(ctx)
-
-	go m.refreshLoop(ctx)
+	ctx, cancel := context.WithCancel(m.connCtx)
+	m.stopRun = cancel
+	go m.newRun(m.config).refreshLoop(ctx)
 	m.logger.Debugf("Monitoring started")
 }
 
 func (m *Monitor) Stop() {
+	m.mtx.Lock()
+	defer m.mtx.Unlock()
 	m.conn = nil
-	if m.stopFn == nil {
+	m.connCtx = nil
+	if m.stopRun == nil {
 		return
 	}
-
-	m.stopFn()
+	m.stopRun()
+	m.stopRun = nil
 	m.logger.Debugf("Monitoring stopped")
 }
 
-func (m *Monitor) refreshLoop(ctx context.Context) {
+func (r *run) refreshLoop(ctx context.Context) {
 	for {
-		m.refreshMeasurement(ctx)
+		measurement := r.createMeasurement(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		r.mtx.Lock()
+		r.measurement = measurement
+		r.mtx.Unlock()
+		go r.sendMeasurement()
 
 		// use of time.After is ok here as ctx.Done will be very rare
 		select {
 		case <-ctx.Done():
-			m.logger.Errorf("Monitoring ended by context.Done")
 			return
-		case <-time.After(m.config.Interval):
+		case <-time.After(r.config.Interval):
 		}
 	}
 }
 
-func (m *Monitor) refreshMeasurement(ctx context.Context) {
-	m.mtx.Lock()
-	m.measurement = m.createMeasurement(ctx)
-	m.mtx.Unlock()
-
-	go m.sendMeasurement()
-}
-
-func (m *Monitor) createMeasurement(ctx context.Context) *models.Measurement {
+func (m *run) createMeasurement(ctx context.Context) *models.Measurement {
 	var newMeasurement = &models.Measurement{}
 
 	newMeasurement.Timestamp = time.Now().UTC()

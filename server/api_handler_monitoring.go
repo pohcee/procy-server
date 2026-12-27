@@ -1,14 +1,18 @@
 package chserver
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"net/http"
 
 	"github.com/gorilla/mux"
 
+	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/monitoring"
 	"github.com/pohcee/procy-server/server/routes"
+	"github.com/pohcee/procy-server/share/devicesettings"
+	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/query"
 )
 
@@ -59,6 +63,31 @@ func (al *APIListener) handleGetClientMetrics(w http.ResponseWriter, req *http.R
 	al.writeJSONResponse(w, http.StatusOK, payload)
 }
 
+// measuredCards returns the network cards the client measures (nil: none as that kind): what it answered that it runs
+// with the settings from the server, else what its configuration file sets.
+func (al *APIListener) measuredCards(ctx context.Context, client *clientdata.Client) (lan, wan *models.NetworkCard) {
+	if al.deviceProfiles != nil {
+		l, w, ok, err := al.deviceProfiles.RunningCards(ctx, client.GetID())
+		if err != nil {
+			al.Errorf("client %s: its settings: %v", client.GetID(), err)
+		}
+		if ok {
+			return networkCard(l), networkCard(w)
+		}
+	}
+	if c := client.GetMonitoringConfig(); c != nil {
+		return c.LanCard, c.WanCard
+	}
+	return nil, nil
+}
+
+func networkCard(c *devicesettings.Card) *models.NetworkCard {
+	if c == nil {
+		return nil
+	}
+	return &models.NetworkCard{Name: c.Name, MaxSpeed: c.MaxMbps}
+}
+
 // handleGetClientGraphMetrics handles GET /clients/{client_id}/graph-metrics
 func (al *APIListener) handleGetClientGraphMetrics(w http.ResponseWriter, req *http.Request) {
 	vars := mux.Vars(req)
@@ -77,11 +106,9 @@ func (al *APIListener) handleGetClientGraphMetrics(w http.ResponseWriter, req *h
 	queryOptions := query.NewOptions(req, monitoring.ClientGraphMetricsSortDefault, monitoring.ClientGraphMetricsFilterDefault, monitoring.ClientGraphMetricsFieldsDefault)
 	requestInfo := query.ParseRequestInfo(req)
 
-	monitoringConfig := client.GetMonitoringConfig()
-	netLan := monitoringConfig.LanCard != nil
-	netWan := monitoringConfig.WanCard != nil
+	lan, wan := al.measuredCards(req.Context(), client)
 
-	payload, err := al.monitoringService.ListClientGraphMetrics(req.Context(), clientID, queryOptions, requestInfo, netLan, netWan)
+	payload, err := al.monitoringService.ListClientGraphMetrics(req.Context(), clientID, queryOptions, requestInfo, lan != nil, wan != nil)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			al.jsonErrorResponseWithTitle(w, http.StatusNotFound, fmt.Sprintf("graph-metrics for client with id %q not found", clientID))
@@ -111,9 +138,9 @@ func (al *APIListener) handleGetClientGraphMetricsGraph(w http.ResponseWriter, r
 		return
 	}
 
-	monitoringConfig := client.GetMonitoringConfig()
+	lan, wan := al.measuredCards(req.Context(), client)
 
-	payload, err := al.monitoringService.ListClientGraph(req.Context(), clientID, queryOptions, graph, monitoringConfig.LanCard, monitoringConfig.WanCard)
+	payload, err := al.monitoringService.ListClientGraph(req.Context(), clientID, queryOptions, graph, lan, wan)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			al.jsonErrorResponseWithTitle(w, http.StatusNotFound, fmt.Sprintf("graph-metrics for client with id %q not found", clientID))

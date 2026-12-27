@@ -1,0 +1,21 @@
+type: object
+required:
+  - name
+properties:
+  name:
+    type: string
+    description: Unique in the organization, whatever its case
+  description:
+    type: string
+  client_group_ids:
+    type: array
+    description: The client groups it is for
+    items:
+      type: string
+  client_ids:
+    type: array
+    description: Single devices it is for, besides those of the groups
+    items:
+      type: string
+  settings:
+    $ref: DeviceSettings.yaml

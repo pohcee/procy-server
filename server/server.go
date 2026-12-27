@@ -138,6 +138,8 @@ type Server struct {
 	// the store); nil: off here. storageEvents passes the client listener's events to it once it is made.
 	cloudStorage  *cloudstorage.Service
 	storageEvents *storageEvents
+	// settingsEvents passes the client listener's connects to the device profiles service once it is made
+	settingsEvents *settingsEvents
 	// portUse records which public ports this server's tunnels open and use (with the tunnel activity); nil: off
 	portUse *portuse.Counter
 	// publicPorts closes, on this process, what an organization's public ports no longer allow (setupPublicPorts);
@@ -395,6 +397,7 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 
 	s.clientAuthProvider = repos.ClientAuth
 
+	s.settingsEvents = &settingsEvents{}
 	s.capabilities = capabilities.NewServerCapabilities(&config.Monitoring)
 	if err = s.setupDoors(ctx, opts.Doors); err != nil {
 		return nil, err
@@ -419,6 +422,7 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 			Meter:         s.meter,
 			Doors:         s.clientDoors(),
 			Storage:       s.clientStorage(ctx, opts.CloudStorage),
+			Settings:      s.settingsEvents,
 			HeldChecker:   func() dispatch.HeldChecker { return s.heldChecker(opts.HeldChecker) },
 		})
 		if err != nil {
@@ -500,6 +504,7 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 		Meter:                 s.meter,
 		Doors:                 s.apiDoors(),
 		CloudStorage:          s.cloudStorageAPI(opts.CloudStorage),
+		Cluster:               s.cluster,
 		Billing:               s.billingAPI(opts.Billing),
 		// in a cluster old notifications are deleted per tenant by a leased task (Run)
 		NoNotificationsCleaner: s.cluster.Clustered(),
@@ -509,6 +514,7 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 	}
 	s.setBillingProviderNotifier(opts.Billing)
 	s.setupCloudStorage()
+	s.setupDeviceProfiles()
 	s.setupProcyStorage(opts)
 
 	if s.config.CaddyEnabled() {
@@ -674,6 +680,7 @@ func (s *Server) Run(ctx context.Context) error {
 	s.runPublicPorts(ctx)
 	s.runDoors(ctx)
 	s.runCloudStorage(ctx)
+	s.runDeviceProfiles(ctx)
 	s.runProcyStorage(ctx)
 
 	// TODO(m-terel): add graceful shutdown of background task

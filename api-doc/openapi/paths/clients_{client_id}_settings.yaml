@@ -1,0 +1,96 @@
+get:
+  tags:
+    - Device Profiles
+  summary: Get the settings of a device that are kept on the server
+  description: >-
+    What it is set, by which profile or by its own settings, and what it answered that it runs. For anybody who can see
+    the device. Servers with the `device_profiles` capability.
+  operationId: ClientSettingsGet
+  parameters:
+    - name: client_id
+      in: path
+      required: true
+      schema:
+        type: string
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/ClientSettings.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: No access to the device
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: Device not found
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+put:
+  tags:
+    - Device Profiles
+  summary: Replace a device's own settings
+  description: >-
+    They come before those of device profiles. `{}` removes them. The device is sent its settings in the background.
+    Administrators only. Written to the audit log.
+  operationId: ClientSettingsPut
+  parameters:
+    - name: client_id
+      in: path
+      required: true
+      schema:
+        type: string
+  requestBody:
+    content:
+      application/json:
+        schema:
+          $ref: ../components/schemas/DeviceSettings.yaml
+    required: true
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/ClientSettings.yaml
+    '400':
+      description: '`invalid_setting`'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: Device not found
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

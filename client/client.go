@@ -37,6 +37,7 @@ import (
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/clientconfig"
 	"github.com/pohcee/procy-server/share/comm"
+	"github.com/pohcee/procy-server/share/devicesettings"
 	"github.com/pohcee/procy-server/share/doors"
 	"github.com/pohcee/procy-server/share/files"
 	"github.com/pohcee/procy-server/share/logger"
@@ -770,6 +771,10 @@ func (c *Client) sendConnectionRequest(ctx context.Context, sshConn ssh.Conn, mi
 
 // afterPutCapabilities is the place to do things dependent on server capabilities
 func (c *Client) afterPutCapabilities(ctx context.Context) {
+	if c.serverCapabilities.SettingsVersion < 1 {
+		// a server without settings (changed back to an older version): what one with them said is no longer so
+		c.monitor.Forget()
+	}
 	if c.serverCapabilities.MonitoringVersion > 0 {
 		c.monitor.Start(ctx)
 	} else {
@@ -850,6 +855,14 @@ func (c *Client) handleSSHRequests(ctx context.Context, sshClientConn *sshClient
 			}
 			resp, err = c.putDoors(sshClientConn.Connection, r.Payload)
 			// fall through for err and resp handling
+		case devicesettings.PutRequest:
+			if !c.configHolder.Client.SettingsFromServer {
+				c.Debugf("Unknown request: %q", r.Type)
+				comm.ReplyError(c.Logger, r, errors.New("unknown request"))
+				continue
+			}
+			resp, err = c.putSettings(r.Payload)
+			// fall through for err and resp handling
 		case storage.PutStorageRequest:
 			// Checking folders may wait for a disk or share: not in this loop, which also answers pings. The number
 			// keeps the puts in the order they came.
@@ -885,6 +898,17 @@ func (c *Client) handleSSHRequests(ctx context.Context, sshClientConn *sshClient
 
 	c.resumeDisconnected(sshClientConn.Connection)
 	c.Logger.Debugf("handleSSHRequests finished")
+}
+
+// putSettings is a put_settings request: this device's settings that are kept on the server.
+func (c *Client) putSettings(payload []byte) (*devicesettings.Reply, error) {
+	var put devicesettings.Put
+	if err := json.Unmarshal(payload, &put); err != nil {
+		return nil, fmt.Errorf("can't read the settings: %w", err)
+	}
+	reply := c.monitor.Apply(put.Monitoring)
+	c.Debugf("put_settings: %s, ok: %t", payload, reply.OK)
+	return &reply, nil
 }
 
 // putDoors is a put_doors request: the full list of this entry's doors.
@@ -1130,6 +1154,10 @@ func (c *Client) connectionRequest(ctx context.Context) (*chshare.ConnectionRequ
 	connReq.DoorsVersion = clientdoors.Reported(c.configHolder.Doors, connReq.ConnectVersion)
 	connReq.ResumeVersion = c.resumeVersion(connReq.ConnectVersion)
 	connReq.StorageVersion, connReq.SecretsKey = c.storageVersion()
+	connReq.SettingsVersion = devicesettings.Refused
+	if c.configHolder.Client.SettingsFromServer {
+		connReq.SettingsVersion = devicesettings.Version
+	}
 
 	var err error
 	if connReq.ID == "" && c.configHolder.Client.UseSystemID {

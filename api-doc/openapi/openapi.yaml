@@ -27,6 +27,10 @@ tags:
     description: For more details https://procy.sh/docs/remote-access/managing-tunnels/
   - name: Client Groups
     description: For more details https://procy.sh/docs/devices/client-groups/
+  - name: Device Profiles
+    description: >-
+      Settings of devices that are kept on the server: device profiles, for client groups and devices, and each device's own
+      settings. For more details https://procy.sh/docs/devices/device-profiles/
   - name: Client Auth Credentials
     description: For more details https://procy.sh/docs/self-hosting/client-authentication/
   - name: Commands
@@ -353,6 +357,8 @@ paths:
     $ref: paths/clients_{client_id}_tunnels_{tunnel_id}_acl.yaml
   /clients/{client_id}/acl:
     $ref: paths/clients_{client_id}_acl.yaml
+  /clients/{client_id}/settings:
+    $ref: paths/clients_{client_id}_settings.yaml
   /clients/{client_id}/access:
     $ref: paths/clients_{client_id}_access.yaml
   /clients/{client_id}/move:
@@ -407,6 +413,12 @@ paths:
     $ref: paths/clients-auth_{client_auth_id}.yaml
   /clients-auth/{client_auth_id}/password:
     $ref: paths/clients-auth_{client_auth_id}_password.yaml
+  /device-profiles:
+    $ref: paths/device-profiles.yaml
+  /device-profiles/{profile_id}:
+    $ref: paths/device-profiles_{profile_id}.yaml
+  /device-profiles-order:
+    $ref: paths/device-profiles-order.yaml
   /client-groups:
     $ref: paths/client-groups.yaml
   /client-groups/preview:

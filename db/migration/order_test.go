@@ -25,7 +25,7 @@ func TestStepMigrationsInOrder(t *testing.T) {
 		released uint
 		latest   uint
 	}{
-		{name: "clients", released: 7, latest: 22},
+		{name: "clients", released: 7, latest: 23},
 		{name: "tunnel_activity", released: 1, latest: 5},
 		{name: "recordings", released: 1, latest: 3},
 	}
@@ -34,7 +34,8 @@ func TestStepMigrationsInOrder(t *testing.T) {
 		want := []string{"public_ports", "doors", "clients_delete_doors", "access_request_policies", "access_requests",
 			"access_request_members", "door_members", "agent_settings", "agents", "agent_tokens", "agent_tools", "agent_calls",
 			"agent_requests", "agent_request_counts", "shared_storage", "shared_storage_rules", "shared_storage_sessions",
-			"organization_features", "feature_requests", "procy_storage_orgs", "procy_storage_logs"}
+			"organization_features", "feature_requests", "procy_storage_orgs", "procy_storage_logs", "device_profiles",
+			"device_profile_targets", "device_settings", "device_settings_status", "clients_delete_device_settings"}
 		check := "SELECT name FROM sqlite_master WHERE type IN ('table','trigger') AND name = ?"
 		switch c.name {
 		case "tunnel_activity":

@@ -16,6 +16,7 @@ import (
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/jobrunner"
 	"github.com/pohcee/procy-server/share/comm"
+	"github.com/pohcee/procy-server/share/devicesettings"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/storage"
@@ -496,6 +497,23 @@ func (d *Dispatcher) PutStorage(ctx context.Context, clientID string, req dispat
 		}
 		reply = &storage.PutReply{}
 		return d.client.call(ctx, loc, targetOf(ctx, clientID), opPutStorage, req, reply)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return reply, nil
+}
+
+// PutSettings is careful, as PutStorage: the API side sends again what failed.
+func (d *Dispatcher) PutSettings(ctx context.Context, clientID string, put devicesettings.Put) (*devicesettings.Reply, error) {
+	var reply *devicesettings.Reply
+	err := d.onClient(ctx, clientID, careful, func(loc *Location, local dispatch.Dispatcher) (err error) {
+		if local != nil {
+			reply, err = local.PutSettings(ctx, clientID, put)
+			return err
+		}
+		reply = &devicesettings.Reply{}
+		return d.client.call(ctx, loc, targetOf(ctx, clientID), opPutSettings, put, reply)
 	})
 	if err != nil {
 		return nil, err

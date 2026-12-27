@@ -61,6 +61,9 @@ type ClientConfig struct {
 	BindInterface            string            `json:"bind_interface" mapstructure:"bind_interface"`
 	IPAPIURL                 string            `json:"ip_api_url" mapstructure:"ip_api_url"`
 	IPRefreshMin             time.Duration     `json:"ip_refresh_min" mapstructure:"ip_refresh_min"`
+	// SettingsFromServer: this client takes settings that are kept on the server (share/devicesettings) over its file.
+	// The file's default is true. Not sent as configuration: the connection request says it as SettingsVersion.
+	SettingsFromServer bool `json:"-" mapstructure:"settings_from_server"`
 
 	ProxyURL *url.URL         `json:"proxy_url"`
 	Tunnels  []*models.Remote `json:"tunnels"`

@@ -113,6 +113,9 @@ func (s *Server) watchCluster() {
 	if s.accessNoter != nil {
 		s.cluster.Watch(s.accessNoter)
 	}
+	if s.apiListener != nil && s.apiListener.deviceProfiles != nil {
+		s.cluster.Watch(s.apiListener.deviceProfiles) // after w: it reads the clients w refreshed
+	}
 }
 
 // ordered returns changes with each (tenant, entity, key) once (the watcher re-reads the database, so the last of

@@ -13,7 +13,13 @@ type NetHandler struct {
 func NewNetHandler(config *clientconfig.MonitoringConfig) *NetHandler {
 	nh := &NetHandler{config: config}
 	if config.LanCard != nil || config.WanCard != nil {
-		nh.netWatcher = NewCAgentNetWatcher()
+		var chosen []string
+		for _, c := range []*models.NetworkCard{config.LanCard, config.WanCard} {
+			if c != nil {
+				chosen = append(chosen, c.Name)
+			}
+		}
+		nh.netWatcher = NewCAgentNetWatcher(chosen...)
 	}
 	return nh
 }

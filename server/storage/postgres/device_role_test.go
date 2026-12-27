@@ -38,7 +38,8 @@ func TestDeviceRoleHasNoTableAccess(t *testing.T) {
 		"client_groups", "stored_tunnels", "jobs", "measurements", "auditlog", "ingest_keys", "tenants", "user_logins",
 		"client_credentials", "client_known_hosts", "user_preferences", "organization_languages",
 		"user_ssh_keys", "user_ssh_logins", "client_drives", "doors", "storage_locations", "storage_copies", "storage_drives",
-		"storage_status", "storage_pushes"} {
+		"storage_status", "storage_pushes", "device_profiles", "device_profile_groups", "device_profile_clients",
+		"device_settings", "device_settings_status"} {
 		_, err := d.Device.ExecContext(ctx, "SELECT 1 FROM "+tbl+" LIMIT 1")
 		assert.True(t, isPermissionDenied(err), "SELECT %s: %v", tbl, err)
 	}

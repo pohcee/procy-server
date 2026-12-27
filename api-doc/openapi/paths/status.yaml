@@ -220,6 +220,11 @@ get:
                         description: >-
                           Devices take their tunnels between devices from the server, without lines in their rport.conf
                           (`from_server` of each device in `/doors`). Present only when true.
+                      device_profiles:
+                        type: boolean
+                        description: >-
+                          Settings of devices are kept on the server (`/device-profiles`,
+                          `/clients/{client_id}/settings`). Present only when true.
                       device_access:
                         type: boolean
                         description: >-

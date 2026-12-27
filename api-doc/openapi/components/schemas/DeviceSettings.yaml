@@ -1,0 +1,46 @@
+type: object
+description: >-
+  Settings of a device. What isn't here isn't set: the next in the order sets it (the device's own settings, its device
+  profiles in their order, its rport.conf).
+properties:
+  monitoring:
+    type: object
+    properties:
+      enabled:
+        type: boolean
+      interval_s:
+        type: integer
+        minimum: 60
+        maximum: 3600
+      fs_type_include:
+        type: array
+        description: Types of the file systems that are measured (at most 50)
+        items:
+          type: string
+        example:
+          - ext4
+          - xfs
+      fs_path_exclude:
+        type: array
+        description: Paths that aren't measured, `*` allowed (at most 100)
+        items:
+          type: string
+      network:
+        type: object
+        description: The network cards that are measured. Both cards are one setting.
+        required:
+          - mode
+        properties:
+          mode:
+            type: string
+            enum:
+              - auto
+              - 'off'
+              - cards
+            description: >-
+              `auto`: the card of the default route, as WAN when its address is public, else as LAN. `off`: none.
+              `cards`: those in `lan` and `wan`
+          lan:
+            $ref: NetworkCardChoice.yaml
+          wan:
+            $ref: NetworkCardChoice.yaml

@@ -46,6 +46,7 @@ func (al *APIListener) handlePostClientGroups(w http.ResponseWriter, req *http.R
 		WithRequest(group).
 		WithID(group.ID).
 		Save()
+	al.deviceSettingsChanged(req.Context(), "")
 
 	w.WriteHeader(http.StatusCreated)
 	al.Debugf("Client Group [id=%q] created.", group.ID)
@@ -112,6 +113,7 @@ func (al *APIListener) clientGroupSaved(req *http.Request, existing, group *cgro
 		WithRequest(group).
 		WithID(id).
 		Save()
+	al.deviceSettingsChanged(req.Context(), "")
 	if al.accessRequests == nil {
 		return nil
 	}
@@ -275,6 +277,13 @@ func (al *APIListener) handleDeleteClientGroup(w http.ResponseWriter, req *http.
 		if _, err := al.accessRequests.DeletePolicy(req.Context(), id); err != nil {
 			al.Errorf("Client group %q deleted, but not its access requests setting: %v", id, err)
 		}
+	}
+	if al.deviceProfiles != nil {
+		// nor is a new group of the same name in the device profiles of this one
+		if err := al.deviceProfiles.Store().ForgetGroup(req.Context(), id); err != nil {
+			al.Errorf("Client group %q deleted, but it stays in device profiles: %v", id, err)
+		}
+		al.deviceSettingsChanged(req.Context(), "")
 	}
 
 	w.WriteHeader(http.StatusNoContent)
