@@ -2,7 +2,7 @@
 title: "Den Server feinabstimmen"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: 6578c474019fc6762a6e5437df81cc960c3ab01f6377c8cb172471d3e010bbd0
+source_hash: ff0d911bac57bbf43693f237ecd85ce9ed23c6dc0c055bf7398400576623c797
 ---
 {{< toc >}}
 
@@ -134,8 +134,7 @@ Die anderen Einstellungen sind ihre Grenzen. Dies sind die Standardwerte:
 * Alle müssen größer als 0 sein. Mit `enabled = true` in der Datei startet `rportd` andernfalls nicht. Ohne diese Zeile
   sind Tunnel zwischen Geräten dann ausgeschaltet, und das Protokoll nennt den Grund.
 * Die Grenzen gelten für jeden Tunnel, nicht für den ganzen Server.
-* Eingeschaltet zu sein öffnet für sich genommen nichts. Ein Administrator muss jeden Tunnel anlegen, und er muss
-  außerdem in der `rport.conf` seiner beiden Geräte stehen.
+* Eingeschaltet zu sein öffnet für sich genommen nichts. Ein Administrator muss jeden Tunnel anlegen.
 * Tunnel zwischen Geräten verwenden keinen Port auf dem Server.
 * Ausgeschaltet lehnt der Server ihre Verbindungen ab, und die API `/doors` antwortet mit `404`. Die angelegten Tunnel bleiben erhalten.
 

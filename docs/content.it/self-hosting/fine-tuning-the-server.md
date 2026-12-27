@@ -2,7 +2,7 @@
 title: "Ottimizzare il server"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: 6578c474019fc6762a6e5437df81cc960c3ab01f6377c8cb172471d3e010bbd0
+source_hash: ff0d911bac57bbf43693f237ecd85ce9ed23c6dc0c055bf7398400576623c797
 ---
 {{< toc >}}
 
@@ -100,7 +100,7 @@ Le altre impostazioni sono i loro limiti. Questi sono i valori predefiniti:
 
 * Devono essere tutti maggiori di 0. Con `enabled = true` nel file, altrimenti `rportd` non si avvia. Senza di esso, i tunnel tra dispositivi risultano disattivati e il log ne indica il motivo.
 * I limiti si applicano a ogni tunnel, non all’intero server.
-* Essere attivi non apre nulla di per sé. Un amministratore deve creare ogni tunnel, che deve anche comparire nel `rport.conf` di entrambi i suoi dispositivi.
+* Essere attivi non apre nulla di per sé. Un amministratore deve creare ogni tunnel.
 * I tunnel tra dispositivi non usano porte sul server.
 * Quando sono disattivati, il server rifiuta le loro connessioni e l’API `/doors` risponde `404`. I tunnel che hai creato vengono conservati.
 

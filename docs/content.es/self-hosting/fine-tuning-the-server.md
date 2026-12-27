@@ -2,7 +2,7 @@
 title: "Ajuste fino del servidor"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: 6578c474019fc6762a6e5437df81cc960c3ab01f6377c8cb172471d3e010bbd0
+source_hash: ff0d911bac57bbf43693f237ecd85ce9ed23c6dc0c055bf7398400576623c797
 ---
 {{< toc >}}
 
@@ -134,7 +134,7 @@ Los demás ajustes son sus límites. Estos son los valores predeterminados:
 * Todos deben ser mayores que 0. Con `enabled = true` en el archivo, `rportd` no arranca en caso contrario. Sin él, los
   túneles entre dispositivos quedan entonces desactivados, y el registro indica el motivo.
 * Los límites se aplican a cada túnel, no al servidor entero.
-* Estar activados no abre nada por sí solo. Un administrador debe crear cada túnel, y además debe figurar en el `rport.conf` de sus dos dispositivos.
+* Estar activados no abre nada por sí solo. Un administrador debe crear cada túnel.
 * Los túneles entre dispositivos no usan ningún puerto en el servidor.
 * Desactivados, el servidor rechaza sus conexiones y la API `/doors` responde `404`. Los túneles que creaste se conservan.
 
