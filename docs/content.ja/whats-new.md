@@ -2,13 +2,17 @@
 title: "新機能：Procyの最新アップデート"
 weight: 5
 slug: whats-new
-source_hash: 2cb092fc9d67219468bb334e2a5f75853785f0c4909e3c9ba701cfe2062dd9f2
+source_hash: d3b206c84f95a8f243e15573a73d0c235baa1c24a460f446a1d187211db8d5eb
 ---
 {{< toc >}}
 
 Procyの主な変更点を新しい順に紹介します。それぞれ詳細のページにリンクしています。ここに挙げた変更はどれも、古いクライアントやデバイスでも引き続き動作します。新しいクライアントが必要な機能については、その旨を記載しています。
 
 ## 2026年12月 {#december-2026}
+
+### デバイス間トンネルをProcyだけで設定 {#tunnels-between-devices-are-set-up-in-procy-alone}
+
+デバイス間トンネルを作成または変更するときに、`rport.conf` に行を書いたり、どちらかのデバイスを再起動したりする必要がなくなりました。Procyで一度入力するだけで、Procyが数秒以内に両方のデバイスに設定します。デバイスにはProcyクライアント0.46.0が必要で、セルフホストの場合はサーバー0.46.0も必要です。古いクライアントのデバイスは行を使って引き続き動作し、新しいトンネルにも行が必要です。Procyからコマンドや接続を受け付けないデバイスは、Procyからデバイス間トンネルも受け取りません。また、`[doors]` の下に `from_server = false` を書くと、デバイスのトンネルをそのデバイス自身のファイルで固定できます。[デバイス間トンネル](/docs/remote-access/tunnels-between-devices/)を参照してください。
 
 ### 組織全体の共有ストレージ（ベータ版） {#shared-storage-for-the-whole-organization-beta}
 

@@ -1220,7 +1220,7 @@ func (cl *ClientListener) capabilitiesPayloadFor(client *clientdata.Client) ([]b
 		caps = *cl.server.capabilities
 	}
 	if cl.server.doors != nil {
-		caps.DoorsVersion = sharedoors.VersionFailover
+		caps.DoorsVersion = sharedoors.VersionManaged
 	}
 	if cl.takesStorage(client) {
 		caps.StorageVersion = storage.Version

@@ -107,8 +107,8 @@ type ServiceOptions struct {
 }
 
 // Service relays doors' connections and keeps entry clients in sync with their doors. It only checks, relays,
-// counts and records: it never reads a connection's contents, never learns a key and never chooses a target (the
-// clients' configs do).
+// counts and records: it never reads a connection's contents and never learns a private key. Clients that take doors
+// from the server get their targets and each other's keys (fingerprints) from it; the others use only their own configs.
 type Service struct {
 	opts ServiceOptions
 	log  *logger.Logger
@@ -127,7 +127,7 @@ type Service struct {
 	// failure, retryPause when the entry waits it out (its longest pause between rounds and a margin), else retryQuiet;
 	// offlineFor how long an exit found offline is answered as offline without looking again
 	retryKeep, retryPause, retryQuiet, offlineFor time.Duration
-	synced                                        map[clientKey]struct{}       // the entry clients the timer syncs
+	synced                                        map[clientKey]bool           // the entry clients the timer syncs; whether they had doors
 	names                                         map[clientKey]clientNameRead // what ServiceOptions.StoredName answered
 	unknown                                       map[clientKey]*rateLimiter   // the doors a client asked for that aren't its own
 	keys                                          exitKeys                     // exitkey.go
@@ -245,7 +245,7 @@ func NewService(o ServiceOptions) (*Service, error) {
 		retryPause: 6 * time.Second, // client/doors roundMax (4 s) and a margin
 		retryQuiet: 2 * time.Second,
 		offlineFor: time.Second,
-		synced:     map[clientKey]struct{}{},
+		synced:     map[clientKey]bool{},
 		locks:      map[clientKey]*clientLock{},
 
 		readAgain:  readAgain,
@@ -520,6 +520,7 @@ func (s *Service) HandleEntryChannel(entry *clientdata.Client, ch ssh.NewChannel
 	}()
 	exit, err := s.openExit(setup, tid, *d, source, sharedoors.ExitOpen{
 		V: sharedoors.Version, DoorID: d.ID, EntryName: entry.GetName(), ConnectionID: key,
+		Target: d.Target, EntryKey: entry.GetDeviceKey(),
 	})
 	if err != nil {
 		code := exitCode(err)
@@ -965,6 +966,7 @@ func (s *Service) Sync(ctx context.Context, clientID string) {
 		def := sharedoors.Definition{
 			ID: d.ID, Name: d.Name, Listen: d.Listen, Target: d.Target, Sources: sources,
 			ExitName: s.clientName(ctx, d.ExitClientID), MaxConnections: s.opts.Limits.MaxConnections,
+			Shared: len(d.Entries()) > 1,
 		}
 		// the exits whose keys are known, also when there is one: an entry that does failover (version 2) uses only
 		// these, and never a key of its config that none of the door's exits has (one that was removed, say)
@@ -981,7 +983,7 @@ func (s *Service) Sync(ctx context.Context, clientID string) {
 	}
 	reply, err := sendWithin(conn, sharedoors.PutRequestType, payload, syncWait)
 	s.mu.Lock()
-	s.synced[ck] = struct{}{}
+	s.synced[ck] = len(put.Doors) > 0
 	for dk, ids := range s.entries { // the doors it no longer has
 		if dk.tid == tid && !slices.ContainsFunc(put.Doors, func(d sharedoors.Definition) bool { return d.ID == dk.id }) {
 			delete(ids, clientID)
@@ -1257,7 +1259,11 @@ func (s *Service) Run(ctx context.Context) {
 		defer wg.Done()
 		every(ctx, RecheckEvery, s.recheckTick, s.recheckUsed)
 	}()
-	every(ctx, SyncEvery, s.tick, s.syncAll)
+	n := 0
+	every(ctx, SyncEvery, s.tick, func(ctx context.Context) {
+		s.syncAll(ctx, n%idleSyncs == idleSyncs-1)
+		n++
+	})
 }
 
 // every calls do every d, or at each tick when there is one, until ctx is done.
@@ -1293,12 +1299,18 @@ func (s *Service) recheckUsed(ctx context.Context) {
 	}
 }
 
-// syncAll syncs every entry client that takes doors, syncsAtOnce at a time.
-func (s *Service) syncAll(ctx context.Context) {
+// idleSyncs: a client without doors, as most are, is synced by the timer only every idleSyncs-th time. A new door
+// reaches it at once by the change feed; the timer only makes up for a change that got lost.
+const idleSyncs = 12
+
+// syncAll syncs the entry clients that have doors, with idle all that take doors, syncsAtOnce at a time.
+func (s *Service) syncAll(ctx context.Context, idle bool) {
 	s.mu.Lock()
 	clients := make([]clientKey, 0, len(s.synced))
-	for ck := range s.synced {
-		clients = append(clients, ck)
+	for ck, has := range s.synced {
+		if has || idle {
+			clients = append(clients, ck)
+		}
 	}
 	s.mu.Unlock()
 	var wg sync.WaitGroup

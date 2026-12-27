@@ -8,8 +8,9 @@ aliases:
 {{< toc >}}
 
 {{< hint type=note >}}
-**Beta.** Tunnels between devices are new. They need version 0.33.0 or later of the Procy client on both devices, and of
-the Procy server if you host it yourself.
+**Beta.** Tunnels between devices are new. With version 0.46.0 or later of the Procy client on both devices, and of the
+Procy server if you host it yourself, you set them up in Procy alone. Clients from 0.33.0 on work too, but need
+[lines in their `rport.conf`](#lines-in-rportconf).
 {{< /hint >}}
 
 A tunnel between devices lets a machine that can't run Procy, such as a warehouse terminal or a controller, reach **one** service at
@@ -69,6 +70,8 @@ devices. Someone who controls the Procy server, or an administrator's account, c
 * **Saved sign-ins.** An SSH or Windows sign-in saved in Procy, or used through it, opens the device itself.
 * **Tunnels to the device and other connections** to the same target, if the device accepts them.
 * **Client updates** that come through Procy.
+* **The tunnel itself.** Procy tells the devices where a tunnel leads. Whoever controls Procy could change its target,
+  or lead it to another device.
 
 To close them, do this on **both** devices:
 
@@ -88,27 +91,30 @@ To close them, do this on **both** devices:
 
    Change these sections where they already exist in the file; a section may appear only once. Tunnels between devices
    keep working with all of these off. The terminal, remote desktop, drives, tunnels to the device and `procy` don't.
-2. If you keep connections on, set `tunnel_allowed` to a list that leaves out the tunnel's target. It doesn't apply
-   to tunnels between devices.
-3. Delete the device's saved sign-ins from Procy.
-4. Read the device keys on the devices themselves, as in [step 3](#3-read-both-device-keys).
-5. Install client updates on the device itself.
+2. Fix the tunnel in the file: put `from_server = false` under `[doors]`, and add the tunnel's
+   [lines](#lines-in-rportconf). Procy can then neither open another tunnel between devices there nor lead this one
+   somewhere else. With commands or connections off, as above, `false` is the default.
+3. If you keep connections on, set `tunnel_allowed` to a list that leaves out the tunnel's target. It doesn't apply
+   to tunnels that have lines.
+4. Delete the device's saved sign-ins from Procy.
+5. Read the device keys on the devices themselves, as in [read the device keys](#read-the-device-keys).
+6. Install client updates on the device itself.
 
 ## Set up a tunnel between devices
 
 {{< anchor "set-up-a-door" "1-prepare-the-server-and-the-devices" >}}
 
-You need to be an **administrator** in Procy, and to be able to edit `rport.conf` on both devices. Every tunnel is
-written in three places: in Procy, on the entry device and on the exit device. It works only when all three match. So
-the Procy server alone can't open one, or lead it somewhere else.
+You need to be an **administrator** in Procy. You enter the tunnel once, in Procy, and Procy sets it up on both devices.
+There is nothing to edit or restart on them.
 
 The examples use an entry device `warehouse-gateway` with the address `192.0.2.20`, LAN machines in `192.0.2.0/28`,
 and an exit device `erp-gateway` that runs on the target machine.
 
 ### 1. Update both clients
 
-[Update the client](/docs/devices/client-pairing/#updating-clients) on both devices to 0.34.0 or later. Version 0.33.0
-works too, with [one more line](#clients-of-version-0330). There is nothing to turn on.
+[Update the client](/docs/devices/client-pairing/#updating-clients) on both devices to 0.46.0 or later. There is nothing
+to turn on. If you can't update a device, or its `rport.conf` turns commands or connections from Procy off, it needs
+[lines in its `rport.conf`](#lines-in-rportconf); the tunnel's page in Procy says so.
 
 ### 2. Create the tunnel in Procy
 
@@ -122,17 +128,90 @@ Open **Tunnels**, choose **New tunnel**, and let it start at an address on a dev
 * **Allowed sources**: at least one address or network, for example `192.0.2.31` or `192.0.2.0/28`. For a tunnel that
   listens on `127.0.0.1`, use `127.0.0.1`. Networks wider than `/8` (IPv4) or `/32` (IPv6) are refused.
 * **Exit device**, **target** and **port**: for example `127.0.0.1` and `11112`. A host name is allowed as the target;
-  the exit device looks it up.
+  the exit device looks it up. If the exit device has a `tunnel_allowed` list in its `rport.conf`, it must allow the
+  target.
 
-In `rport.conf` and the API, the address and the port are one value, with IPv6 addresses in brackets:
+In the API and in `rport.conf`, the address and the port are one value, with IPv6 addresses in brackets:
 `[2001:db8::20]:11112`.
 
-Procy then shows the lines for each device's `rport.conf`. You can also do this [through the API](#api).
+The devices take the tunnel within seconds. You can also create it [through the API](#api).
 
-### 3. Read both device keys
+### 3. Let the entry device listen
 
-Each device has its own key. The lines from Procy already contain its fingerprint. Compare it with the one that the
-device prints, so that you don't have to rely on the server for it.
+{{< anchor "5-let-the-entry-device-listen" >}}
+
+The operating system of the entry device may still stop the LAN machines. If you can run commands on the device through
+Procy, you can do this step from there.
+
+**Windows: open the firewall** on the entry device, for the tunnel's port and the LAN machines only. In PowerShell as
+Administrator:
+
+```powershell
+New-NetFirewallRule -DisplayName 'Procy tunnel 11112' -Direction Inbound -Protocol TCP `
+  -LocalPort 11112 -RemoteAddress 192.0.2.0/28 -Action Allow
+```
+
+**Linux:** if the entry device has a firewall, allow the same there.
+
+**Linux with a port below 1024**, such as 515: the client doesn't run as root, so systemd has to allow it. Run
+`sudo systemctl edit rport` and add:
+
+```ini
+[Service]
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+```
+
+Then restart the client: `sudo systemctl restart rport`. Windows needs no such step.
+
+The exit device needs no open port, and the Procy server neither: tunnels between devices also work when your
+organization has [public ports](/docs/hosted/organizations/#public-ports) off.
+
+### 4. Check the tunnel
+
+{{< anchor "7-check-the-door" "7-check-the-tunnel" >}}
+
+1. The tunnel's status in Procy is **listening**. If not, see [status](#status).
+2. Connect the LAN machine to the entry device's address, here `192.0.2.20:11112`. To only test the port from a Windows
+   machine among the allowed sources:
+
+   ```powershell
+   Test-NetConnection 192.0.2.20 -Port 11112
+   ```
+
+   This shows that the entry device answers, not that the target does.
+3. Look at the connection in [tunnel activity](/docs/remote-access/tunnel-activity/). `allowed` means that the exit
+   device reached the target.
+
+## Lines in rport.conf
+
+Skip this section when the tunnel's page in Procy asks for nothing on the devices. A device needs a few lines for each
+of its tunnels when:
+
+* its client is older than 0.46.0 and can't be updated;
+* its `rport.conf` has `[remote-commands] enabled = false` or `[connections] accept_from_server = false`. It then takes
+  no tunnels between devices from Procy, unless you add `from_server = true` under `[doors]`;
+* its `rport.conf` allows only chosen commands, with an `allow`, `deny` or `order` of its own under `[remote-commands]`,
+  and scripts are off. The same applies then;
+* you want to fix its tunnels in the file, so that Procy can't change them. Add `from_server = false` under `[doors]`:
+
+  ```toml
+  [doors]
+    from_server = false
+  ```
+
+Such a device uses only the tunnels that are both in its lines and in Procy. The tunnel's other device doesn't need
+lines just because this one has them. The tunnel's page shows the lines for each device that needs them, filled in.
+
+When a client is updated to 0.46.0 or later and takes its tunnels from Procy, you can leave its lines where they are.
+The settings in Procy then take priority, with two exceptions: `sources` in the lines still lets only those machines in, and the
+targets in `[[doors.exit]]` stay allowed even if `tunnel_allowed` leaves them out.
+
+### Read the device keys
+
+{{< anchor "3-read-both-device-keys" >}}
+
+Each device has its own key. The lines from Procy already contain the fingerprint of the other device's key. Compare it
+with the one that the other device prints, so that you don't have to rely on the server for it.
 
 On Linux:
 
@@ -153,7 +232,9 @@ If every line starts with `#` and the key is `SHA256:…`, Procy doesn't know th
 key there and remove the first `#` of each line, or connect the other device once with a client of 0.33.0 or later and
 copy the lines again.
 
-### 4. Add the lines on each device
+### Add the lines
+
+{{< anchor "4-add-the-lines-on-each-device" >}}
 
 Edit `/etc/rport/rport.conf` on Linux. On Windows, open the file from PowerShell as Administrator:
 
@@ -182,7 +263,6 @@ On the **exit** device:
 ```
 
 The lines are enough: they turn tunnels between devices on for this client. Add the lines of further tunnels below them.
-A device without such lines listens on nothing and lets nothing in.
 
 A wrong value in these lines doesn't stop the client. It then runs without any tunnels between devices, and the tunnel's
 status and the client's log name the mistake.
@@ -200,30 +280,9 @@ A client of 0.33.0 uses the lines only with this section above them:
 the device stays offline until you correct the file on the device. Later versions keep working with the section. There,
 `enabled = false` turns all tunnels between devices off on this device, whatever lines the file has.
 
-### 5. Let the entry device listen
+### Restart the client
 
-**Windows: open the firewall** on the entry device, for the tunnel's port and the LAN machines only. In PowerShell as
-Administrator:
-
-```powershell
-New-NetFirewallRule -DisplayName 'Procy tunnel 11112' -Direction Inbound -Protocol TCP `
-  -LocalPort 11112 -RemoteAddress 192.0.2.0/28 -Action Allow
-```
-
-**Linux:** if the entry device has a firewall, allow the same there.
-
-**Linux with a port below 1024**, such as 515: the client doesn't run as root, so systemd has to allow it. Run
-`sudo systemctl edit rport` and add:
-
-```ini
-[Service]
-AmbientCapabilities=CAP_NET_BIND_SERVICE
-```
-
-Windows needs no such step. The exit device needs no open port, and the Procy server neither: tunnels between devices
-also work when your organization has [public ports](/docs/hosted/organizations/#public-ports) off.
-
-### 6. Restart both clients
+{{< anchor "6-restart-both-clients" >}}
 
 On Linux with systemd:
 
@@ -237,39 +296,26 @@ On Windows, in PowerShell as Administrator:
 Restart-Service rport
 ```
 
-### 7. Check the tunnel
-
-{{< anchor "7-check-the-door" >}}
-
-1. The tunnel's status in Procy is **listening**. If not, see [status](#status).
-2. Connect the LAN machine to the entry device's address, here `192.0.2.20:11112`. To only test the port from a Windows
-   machine among the allowed sources:
-
-   ```powershell
-   Test-NetConnection 192.0.2.20 -Port 11112
-   ```
-
-   This shows that the entry device answers, not that the target does.
-3. Look at the connection in [tunnel activity](/docs/remote-access/tunnel-activity/). `allowed` means that the exit
-   device reached the target.
-
 ## Status
 
 The first one that applies is shown, with a detail that names the device or setting.
 
 | Status | What to do |
 | --- | --- |
-| `listening` | Nothing. The entry device listens, and both configurations match. Procy doesn't test the target. |
+| `listening` | Nothing. The entry device listens, and the exit device lets it in. Procy doesn't test the target. |
 | `degraded` | A tunnel with [several devices](#failover-several-entry-or-exit-devices) works, but at least one of its devices doesn't. The detail, and the state of each device, say which. |
 | `disabled` | The tunnel is turned off in Procy. Turn it on. |
 | `entry_offline`, `exit_offline` | The device isn't connected to Procy. See [the client doesn't start](#the-client-doesnt-start). |
 | `entry_needs_update`, `exit_needs_update` | Update the client on that device to 0.33.0 or later. If the detail says the server is being updated, just wait. |
 | `entry_no_key`, `exit_no_key` | The client can't use its `device.key`. Its log says why, for example that other users can read the file. |
-| `entry_not_configured`, `exit_not_configured` | Its `rport.conf` lacks the lines, doesn't match, or has a wrong value. Correct it and restart the client. |
+| `entry_not_configured`, `exit_not_configured` | The device doesn't take the tunnel from Procy, and its `rport.conf` lacks [the lines](#lines-in-rportconf), doesn't match, or has a wrong value. Or `tunnel_allowed` on the exit device doesn't allow the target. The detail says which. Update the client or correct the file, then restart the client. |
 | `address_in_use` | Another program on the entry device uses the port. Stop it or choose another port. See below. |
 | `error` | The entry device can't listen. The detail says why. See below. |
 
 `listening` with a detail: `sources` on the entry device lets fewer machines in than the tunnel does.
+
+For a target that is a host name, the status doesn't check `tunnel_allowed`. Connections that it doesn't allow fail with
+`not_configured`.
 
 In a detail, settings are counted from 0: `doors.exit[1]` is the second `[[doors.exit]]`.
 
@@ -278,7 +324,7 @@ and on in Procy.
 
 Details of `error`:
 
-* `permission denied`: a [port below 1024](#5-let-the-entry-device-listen) on Linux.
+* `permission denied`: a [port below 1024](#3-let-the-entry-device-listen) on Linux.
 * `cannot assign requested address`: the entry device doesn't have that IP address.
 * `hasn't answered for this tunnel yet`: wait a moment and look again.
 * `couldn't ask the node of the entry device`: the server is being updated, or whoever runs it has to look at its log.
@@ -313,29 +359,30 @@ values in this table.
 | Connection closed | `source not allowed` | The address isn't an allowed source. These appear within about a minute, grouped. |
 | Connection closed | `exit_offline` | The exit device isn't connected. |
 | Connection closed | `exit_needs_update` | The exit device's client is too old, or the server was being updated. The tunnel's status says which. |
-| Connection closed | `exit_not_ready` | The exit device has no lines for tunnels, has them off, or can't use its key. The tunnel's status says which. |
+| Connection closed | `exit_not_ready` | The exit device takes no tunnels from Procy and has no lines, or can't use its key. The tunnel's status says which. |
 | Connection closed | `unreachable` | The target refused the connection or didn't answer within 10 seconds. |
-| Connection closed | `wrong_key` | `exit_key` on the entry device isn't the key of the exit device. |
+| Connection closed | `wrong_key` | The exit device's key isn't the one that the entry device expects: from `exit_key` in its lines, or from Procy. |
 | Connection closed | `exit_unknown` | The entry device asked for an exit device that the tunnel doesn't have (any more). |
-| Connection closed | `not_configured` | The exit device has no `[[doors.exit]]` with this target and the entry device's key. |
+| Connection closed | `not_configured` | `tunnel_allowed` or the `[[doors.exit]]` lines of the exit device don't allow this target for the entry device. |
 | Connection closed | `door limit: …` | The tunnel reached a [limit](#limits). |
 | Connection closed | `the organization's transfer limit` | The organization reached its [transfer cap](/docs/hosted/billing-and-usage/). |
 
-**The status is `listening`, but a machine is refused:** its address must be allowed in Procy **and** in `sources` on the
-entry device. The status names the difference when `sources` is the narrower list.
+**The status is `listening`, but a machine is refused:** its address must be allowed in Procy **and**, if the entry
+device has lines, in their `sources`. The status names the difference when `sources` is the narrower list.
 
 ## Change, turn off or delete a tunnel
 
 {{< anchor "change-turn-off-or-delete-a-door" >}}
 
-* **Turning a tunnel off or deleting it** takes effect without a restart, and ends its open connections. Afterwards,
-  remove a deleted tunnel's lines from both devices.
-* **Removing an allowed source** in Procy also takes effect without a restart, and ends that source's connections.
-* **Adding an allowed source:** change it in Procy, copy the new `sources` line to the entry device and restart its
-  client. If the entry device has no `sources` line, Procy's list alone applies.
+Changes in Procy take effect within seconds, without a restart:
+
+* **Turning a tunnel off, deleting it, or changing its address, target or devices** ends its open connections.
+* **Removing an allowed source** ends that source's connections.
+* **On a device with [lines](#lines-in-rportconf)**, change the lines too, and restart its client: for another address
+  or target, and for a new allowed source if the lines have `sources`. Remove a deleted tunnel's lines.
+* **On Windows**, change the entry device's firewall rule for another port or a new allowed source.
 * **Moving a device to another organization** isn't possible while a tunnel between devices uses it.
   Delete those tunnels first.
-* **Changing an address or the target:** change it in Procy and on the devices, then restart the clients.
 
 Changes are in the audit log as `client.door`, with the old and new values. Deleting a device from Procy deletes the
 tunnels between devices of which it is the only entry device or the only exit device. From a tunnel that has others of
@@ -377,12 +424,14 @@ connection is then closed at once, as without failover. At most as many connecti
 connections (100) wait at a time; more are refused at once, and the activity shows them as refused.
 
 To take an exit device out of a tunnel, remove it in Procy. The entry devices stop using it at once, even while their
-config still has its key; take the key out there later.
+lines still have its key; take the key out there later.
 
 In the examples below, an older application on the LAN reaches a database on port 5432 through two exit devices at
-the database's site. Each exit device needs the target and the keys of **all** entry devices. Each entry device lists
-all exit devices' keys: `exit_key` for the first, `exit_keys` for the others. The lines Procy shows for each device
-have them.
+the database's site. Add both exit devices to the tunnel in Procy; that is all.
+
+Only on devices with [lines](#lines-in-rportconf), each exit device needs the target and the keys of **all** entry
+devices, and each entry device lists all exit devices' keys: `exit_key` for the first, `exit_keys` for the others. The
+lines Procy shows for each device have them.
 
 ```toml
 [[doors.entry]]
@@ -407,8 +456,9 @@ otherwise it writes the reason to standard error and exits with 1. For 10 second
 closed, it still exits with 0 while the client keeps the addresses: when Procy restarts, every entry device loses it
 at once, and the address shouldn't move.
 
-With `shared_address = true` in a `[[doors.entry]]`, the client listens on that address as soon as it moves to the
-device, and only those entries count for the check:
+When a tunnel has several entry devices, each client listens on the address as soon as the address moves to its device. If an
+entry device has any tunnel with such a shared address, only those tunnels count for the check. On a device with
+[lines](#lines-in-rportconf), the entry says so with `shared_address = true`:
 
 ```toml
 [[doors.entry]]
@@ -480,7 +530,7 @@ Nothing on Windows needs SSH for this. Choose one of these:
   machines. The exit devices can be Windows.
 * **A Windows failover cluster**: add the Procy client (`rport` service) as a *Generic Service* role, with a *client
   access point* that has the shared address. The cluster moves the address and starts the service on the other node.
-  Give both nodes the same tunnels' lines, with `shared_address = true`.
+  Add both nodes to the tunnel as entry devices.
 * **An application that knows two destinations**: give each entry device its own address and tunnel, and enter both
   addresses in the application.
 
@@ -537,7 +587,9 @@ curl -s -u "$CREDS" -X POST "$PROCY/doors" -H 'Content-Type: application/json' -
 ```
 
 `entry_client_id` and `exit_client_id` are the devices' IDs, not their names. The answer has the tunnel's `id`, the
-`entry_config` and `exit_config` lines for the devices, both fingerprints, and `status` with `status_detail`.
+`entry_config` and `exit_config` lines for devices that need them, both fingerprints, and `status` with `status_detail`.
+In `devices`, `from_server` says for each device whether Procy sets the tunnel up on it: `on`, `off` (its `rport.conf`
+doesn't allow it) or `needs_update` (its client is older than 0.46.0).
 
 * `GET /doors` lists them; `filter[client_id]` limits the list to one device. `GET /doors/{id}` returns one.
 * `PUT /doors/{id}` replaces the **whole** tunnel, so send every field. `"enabled": false` turns it off; without

@@ -130,8 +130,7 @@ The other settings are their limits. These are the defaults:
 * All of them must be greater than 0. With `enabled = true` in the file, `rportd` doesn't start otherwise. Without it,
   tunnels between devices are then off, and the log says why.
 * The limits apply to each tunnel, not to the whole server.
-* Being on opens nothing by itself. An administrator must create each tunnel, and it must also be in the `rport.conf` of
-  both its devices.
+* Being on opens nothing by itself. An administrator must create each tunnel.
 * Tunnels between devices use no port on the server.
 * Turned off, the server refuses their connections and the `/doors` API answers `404`. The tunnels you created are kept.
 

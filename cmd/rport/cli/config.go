@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -32,6 +33,15 @@ func readAttributesFile(cfgPath string) (models.Attributes, error) {
 	return attributes, err
 }
 
+// runsAnything reports whether the server may run more than chosen commands: scripts, which no list limits, or commands
+// with the default lists. With lists of its own, the device allows only what they say.
+func runsAnything(c *clientconfig.Config) bool {
+	rc := c.RemoteCommands
+	return rc.Enabled && (c.RemoteScripts.Enabled ||
+		slices.Equal(rc.Allow, defaultCommandsAllow) && slices.Equal(rc.Order[:], defaultCommandsOrder) &&
+			(len(rc.Deny) == 0 || slices.Equal(rc.Deny, defaultCommandsDeny))) // the installer writes an empty deny list
+}
+
 func DecodeConfig(cfgPath string, pFlags *pflag.FlagSet, overrideConfigWithCLIArgs bool) (*chclient.ClientConfigHolder, error) {
 
 	viperCfg := preconfigureViperReader(cfgPath)
@@ -46,6 +56,12 @@ func DecodeConfig(cfgPath string, pFlags *pflag.FlagSet, overrideConfigWithCLIAr
 		return nil, err
 	}
 
+	switch hasEnabled := viperCfg.InConfig("doors.enabled"); {
+	case hasEnabled && !config.Doors.Enabled:
+		config.Doors.FromServer = false // enabled = false turns all of them off
+	case !viperCfg.InConfig("doors.from_server"):
+		config.Doors.SetFromServer(runsAnything(config.Config), config.Connections.AcceptsServer())
+	}
 	if !viperCfg.InConfig("doors.enabled") {
 		config.Doors.EnableByLines()
 	}

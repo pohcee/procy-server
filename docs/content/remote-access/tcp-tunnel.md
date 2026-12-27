@@ -96,27 +96,9 @@ the server's address.
 On the server, set the printer's host to `127.0.0.1` and its port to `11113`. Here too, Procy doesn't encrypt the part
 from the exit device `warehouse-gateway` to the printer.
 
-Each device is now the entry device of one tunnel and the exit device of the other. Its `rport.conf` has both parts. On
-`erp-gateway`:
-
-```toml
-[[doors.exit]]
-  # tunnel Warehouse to ERP, from the entry device warehouse-gateway
-  target = '127.0.0.1:11112'
-  entry_keys = ['SHA256:<key of warehouse-gateway>']
-
-[[doors.entry]]
-  # tunnel ERP to label printer, to the exit device warehouse-gateway
-  listen = '127.0.0.1:11113'
-  target = '192.0.2.40:515'
-  exit_key = 'SHA256:<key of warehouse-gateway>'
-  sources = ['127.0.0.1/32']
-```
-
-A client of 0.33.0 also needs the
-[`[doors]` section](/docs/remote-access/tunnels-between-devices/#clients-of-version-0330) above them.
-
-Restart both clients, and check that both tunnels are `listening`.
+Each device is now the entry device of one tunnel and the exit device of the other. Check in Procy that both tunnels are
+`listening`. A device with an older client needs [lines in its
+`rport.conf`](/docs/remote-access/tunnels-between-devices/#lines-in-rportconf) for both; the tunnels' pages show them.
 
 ## What to expect
 
@@ -125,10 +107,10 @@ Restart both clients, and check that both tunnels are `listening`.
   what it sends arrives complete.
 * **There is no failover yet.** Don't make a tunnel the only way for urgent work.
 * **A firewall on the entry device** has to let the terminals in, on the tunnel's port only. See
-  [Let the entry device listen](/docs/remote-access/tunnels-between-devices/#5-let-the-entry-device-listen). The exit
+  [Let the entry device listen](/docs/remote-access/tunnels-between-devices/#3-let-the-entry-device-listen). The exit
   device needs no open port.
 * **A port under 1024 on a Linux entry device**, for example when the terminals can only use the protocol's standard
-  port, needs [one more step](/docs/remote-access/tunnels-between-devices/#5-let-the-entry-device-listen). Or let the
+  port, needs [one more step](/docs/remote-access/tunnels-between-devices/#3-let-the-entry-device-listen). Or let the
   tunnel listen on a higher port: its port doesn't have to be the server's port.
 
 When a connection fails, see [when a connection fails](/docs/remote-access/tunnels-between-devices/#when-a-connection-fails).

@@ -2,12 +2,12 @@
 title: "Túneis entre dispositivos"
 weight: 11
 slug: tunnels-between-devices
-source_hash: a0a2fa1659007d65a036722e07f299d6da4d898f67de49c0a0c8a4209d854b2a
+source_hash: d4f45ead1ed8a90d1d6d07551469c7dc6d46a6a6328c698ea5ce27337f89d54e
 ---
 {{< toc >}}
 
 {{< hint type=note >}}
-**Beta.** Os túneis entre dispositivos são novidade. Eles precisam da versão 0.33.0 ou mais recente do cliente Procy nos dois dispositivos, e do servidor Procy, se você mesmo o hospeda.
+**Beta.** Os túneis entre dispositivos são novidade. Com a versão 0.46.0 ou mais recente do cliente Procy nos dois dispositivos, e do servidor Procy, se você mesmo o hospeda, você os configura só no Procy. Clientes a partir da 0.33.0 também funcionam, mas precisam de [linhas no seu `rport.conf`](#lines-in-rportconf).
 {{< /hint >}}
 
 Um túnel entre dispositivos permite que uma máquina que não consegue executar o Procy, como um terminal de depósito ou um controlador, alcance **um** serviço em outro local. A máquina se conecta a um endereço em um dispositivo próximo. A conexão sai em um segundo dispositivo, que a repassa ao serviço.
@@ -57,6 +57,7 @@ Um túnel entre dispositivos protege o tráfego que passa por ele. Ele não fech
 * **Logins salvos.** Um login SSH ou do Windows salvo no Procy, ou usado por meio dele, abre o próprio dispositivo.
 * **Túneis até o dispositivo e outras conexões** com o mesmo destino, se o dispositivo os aceitar.
 * **Atualizações do cliente** que chegam pelo Procy.
+* **O próprio túnel.** O Procy informa aos dispositivos aonde um túnel leva, então essa pessoa poderia alterar o destino dele ou levá-lo a outro dispositivo.
 
 Para fechá-las, faça isto nos **dois** dispositivos:
 
@@ -75,22 +76,23 @@ Para fechá-las, faça isto nos **dois** dispositivos:
    ```
 
    Altere essas seções onde elas já existirem no arquivo; uma seção só pode aparecer uma vez. Os túneis entre dispositivos continuam funcionando com tudo isso desativado. O terminal, a área de trabalho remota, as unidades, os túneis até o dispositivo e o `procy` não.
-2. Se você mantiver as conexões ativadas, defina `tunnel_allowed` com uma lista que deixe de fora o destino do túnel. Ela não se aplica aos túneis entre dispositivos.
-3. Exclua do Procy os logins salvos do dispositivo.
-4. Leia as chaves dos dispositivos nos próprios dispositivos, como no [passo 3](#3-read-both-device-keys).
-5. Instale as atualizações do cliente no próprio dispositivo.
+2. Fixe o túnel no arquivo: coloque `from_server = false` em `[doors]` e adicione as [linhas](#lines-in-rportconf) do túnel. Assim, o Procy não consegue nem abrir outro túnel entre dispositivos ali nem levar este a outro lugar. Com os comandos ou as conexões desativados, como acima, `false` é o padrão.
+3. Se você mantiver as conexões ativadas, defina `tunnel_allowed` com uma lista que deixe de fora o destino do túnel. Ela não se aplica aos túneis que têm linhas.
+4. Exclua do Procy os logins salvos do dispositivo.
+5. Leia as chaves dos dispositivos nos próprios dispositivos, como em [ler as chaves dos dispositivos](#read-the-device-keys).
+6. Instale as atualizações do cliente no próprio dispositivo.
 
 ## Configurar um túnel entre dispositivos {#set-up-a-tunnel-between-devices}
 
 {{< anchor "set-up-a-door" "1-prepare-the-server-and-the-devices" >}}
 
-Você precisa ser **administrador** no Procy e poder editar o `rport.conf` nos dois dispositivos. Cada túnel é escrito em três lugares: no Procy, no dispositivo de entrada e no dispositivo de saída. Ele só funciona quando os três correspondem. Assim, o servidor Procy sozinho não consegue abrir um túnel nem levá-lo a outro lugar.
+Você precisa ser **administrador** no Procy. Você informa o túnel uma vez, no Procy, e o Procy o configura nos dois dispositivos. Não há nada a editar nem a reiniciar neles.
 
 Os exemplos usam um dispositivo de entrada `warehouse-gateway` com o endereço `192.0.2.20`, máquinas da LAN em `192.0.2.0/28` e um dispositivo de saída `erp-gateway` que roda na máquina de destino.
 
 ### 1. Atualizar os dois clientes {#1-update-both-clients}
 
-[Atualize o cliente](/docs/devices/client-pairing/#updating-clients) nos dois dispositivos para a versão 0.34.0 ou mais recente. A versão 0.33.0 também funciona, com [mais uma linha](#clients-of-version-0330). Não há nada a ativar.
+[Atualize o cliente](/docs/devices/client-pairing/#updating-clients) nos dois dispositivos para a versão 0.46.0 ou mais recente. Não há nada a ativar. Se não for possível atualizar um dispositivo, ou se o `rport.conf` dele desativar os comandos ou as conexões a partir do Procy, ele precisa de [linhas no seu `rport.conf`](#lines-in-rportconf); a página do túnel no Procy avisa isso.
 
 ### 2. Criar o túnel no Procy {#2-create-the-tunnel-in-procy}
 
@@ -101,15 +103,75 @@ Abra **Túneis**, escolha **Novo túnel** e faça-o começar em um endereço de 
 * **Nome**: de 1 a 100 caracteres.
 * **Dispositivo de entrada**, **endereço** e **porta**: um dos endereços IP do próprio dispositivo e uma porta livre, por exemplo `192.0.2.20` e `11112`. Nomes não são aceitos aqui.
 * **Origens permitidas**: pelo menos um endereço ou rede, por exemplo `192.0.2.31` ou `192.0.2.0/28`. Para um túnel que escuta em `127.0.0.1`, use `127.0.0.1`. Redes maiores que `/8` (IPv4) ou `/32` (IPv6) são recusadas.
-* **Dispositivo de saída**, **destino** e **porta**: por exemplo `127.0.0.1` e `11112`. Um nome de host é permitido como destino; o dispositivo de saída o resolve.
+* **Dispositivo de saída**, **destino** e **porta**: por exemplo `127.0.0.1` e `11112`. Um nome de host é permitido como destino; o dispositivo de saída o resolve. Se o dispositivo de saída tiver uma lista `tunnel_allowed` no seu `rport.conf`, ela precisa permitir o destino.
 
-No `rport.conf` e na API, o endereço e a porta formam um único valor, com os endereços IPv6 entre colchetes: `[2001:db8::20]:11112`.
+Na API e no `rport.conf`, o endereço e a porta formam um único valor, com os endereços IPv6 entre colchetes: `[2001:db8::20]:11112`.
 
-O Procy mostra então as linhas para o `rport.conf` de cada dispositivo. Você também pode fazer isso [pela API](#api).
+Os dispositivos recebem o túnel em segundos. Você também pode criá-lo [pela API](#api).
 
-### 3. Ler as chaves dos dois dispositivos {#3-read-both-device-keys}
+### 3. Deixar o dispositivo de entrada escutar {#3-let-the-entry-device-listen}
 
-Cada dispositivo tem a sua própria chave. As linhas do Procy já contêm a impressão digital dela. Compare-a com a que o dispositivo exibe, para não ter que confiar no servidor para isso.
+{{< anchor "5-let-the-entry-device-listen" >}}
+
+O sistema operacional do dispositivo de entrada ainda pode barrar as máquinas da LAN. Se você puder executar comandos no dispositivo pelo Procy, pode fazer este passo por lá.
+
+**Windows: libere o firewall** no dispositivo de entrada, somente para a porta do túnel e as máquinas da LAN. No PowerShell como Administrador:
+
+```powershell
+New-NetFirewallRule -DisplayName 'Procy tunnel 11112' -Direction Inbound -Protocol TCP `
+  -LocalPort 11112 -RemoteAddress 192.0.2.0/28 -Action Allow
+```
+
+**Linux:** se o dispositivo de entrada tiver um firewall, permita o mesmo nele.
+
+**Linux com uma porta abaixo de 1024**, como a 515: o cliente não roda como root, então o systemd precisa permitir isso. Execute `sudo systemctl edit rport` e adicione:
+
+```ini
+[Service]
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+```
+
+Depois, reinicie o cliente: `sudo systemctl restart rport`. O Windows não precisa desse passo.
+
+O dispositivo de saída não precisa de nenhuma porta aberta, nem o servidor Procy: os túneis entre dispositivos também funcionam quando a sua organização tem as [portas públicas](/docs/hosted/organizations/#public-ports) desativadas.
+
+### 4. Verificar o túnel {#4-check-the-tunnel}
+
+{{< anchor "7-check-the-door" "7-check-the-tunnel" >}}
+
+1. O status do túnel no Procy é **listening**. Se não for, veja [status](#status).
+2. Conecte a máquina da LAN ao endereço do dispositivo de entrada, aqui `192.0.2.20:11112`. Para testar apenas a porta a partir de uma máquina Windows entre as origens permitidas:
+
+   ```powershell
+   Test-NetConnection 192.0.2.20 -Port 11112
+   ```
+
+   Isso mostra que o dispositivo de entrada responde, não que o destino responde.
+3. Veja a conexão na [atividade dos túneis](/docs/remote-access/tunnel-activity/). `allowed` significa que o dispositivo de saída alcançou o destino.
+
+## Linhas no rport.conf {#lines-in-rportconf}
+
+Pule esta seção quando a página do túnel no Procy não pedir nada nos dispositivos. Um dispositivo precisa de algumas linhas para cada um dos seus túneis quando:
+
+* o cliente dele é anterior à 0.46.0 e não pode ser atualizado;
+* o `rport.conf` dele tem `[remote-commands] enabled = false` ou `[connections] accept_from_server = false`. Ele então não recebe túneis entre dispositivos do Procy, a menos que você adicione `from_server = true` em `[doors]`;
+* o `rport.conf` dele permite só determinados comandos, com valores próprios de `allow`, `deny` ou `order` em `[remote-commands]`, e os scripts estão desativados. Nesse caso vale o mesmo;
+* você quer fixar os túneis dele no arquivo, para que o Procy não possa alterá-los. Adicione `from_server = false` em `[doors]`:
+
+  ```toml
+  [doors]
+    from_server = false
+  ```
+
+Um dispositivo assim usa somente os túneis que estão tanto nas linhas dele quanto no Procy. Nem por isso o outro dispositivo do túnel precisa de linhas. A página do túnel mostra as linhas, já preenchidas, para cada dispositivo que precisa delas.
+
+Quando um cliente é atualizado para a 0.46.0 ou mais recente e recebe os túneis do Procy, você pode deixar as linhas dele onde estão. Vale então o que o Procy diz, com duas exceções: o `sources` nas linhas continua deixando entrar somente essas máquinas, e os destinos em `[[doors.exit]]` continuam permitidos mesmo que `tunnel_allowed` os deixe de fora.
+
+### Ler as chaves dos dispositivos {#read-the-device-keys}
+
+{{< anchor "3-read-both-device-keys" >}}
+
+Cada dispositivo tem a sua própria chave. As linhas do Procy já contêm a impressão digital da chave do outro dispositivo. Compare-a com a que o outro dispositivo exibe, para não ter que confiar no servidor para isso.
 
 No Linux:
 
@@ -127,7 +189,9 @@ Ele exibe uma linha que começa com `SHA256:`. A chave do dispositivo de **saíd
 
 Se todas as linhas começarem com `#` e a chave for `SHA256:…`, o Procy ainda não conhece a chave do outro dispositivo. Coloque ali a chave exibida e remova o primeiro `#` de cada linha, ou conecte o outro dispositivo uma vez com um cliente 0.33.0 ou mais recente e copie as linhas de novo.
 
-### 4. Adicionar as linhas em cada dispositivo {#4-add-the-lines-on-each-device}
+### Adicionar as linhas {#add-the-lines}
+
+{{< anchor "4-add-the-lines-on-each-device" >}}
 
 Edite `/etc/rport/rport.conf` no Linux. No Windows, abra o arquivo pelo PowerShell como Administrador:
 
@@ -155,7 +219,7 @@ No dispositivo de **saída**:
   entry_keys = ['SHA256:<key of warehouse-gateway>']
 ```
 
-As linhas bastam: elas ativam os túneis entre dispositivos para esse cliente. Adicione as linhas de outros túneis abaixo delas. Um dispositivo sem essas linhas não escuta em nada e não deixa nada entrar.
+As linhas bastam: elas ativam os túneis entre dispositivos para esse cliente. Adicione as linhas de outros túneis abaixo delas.
 
 Um valor errado nessas linhas não impede o cliente de rodar. Ele passa a funcionar sem nenhum túnel entre dispositivos, e o status do túnel e o log do cliente indicam o erro.
 
@@ -170,27 +234,9 @@ Um cliente 0.33.0 só usa as linhas com esta seção acima delas:
 
 **`[doors]` só pode aparecer uma vez no arquivo.** Com uma segunda, o cliente não consegue ler o arquivo e não inicia, e o dispositivo fica offline até você corrigir o arquivo no dispositivo. As versões posteriores continuam funcionando com a seção. Nelas, `enabled = false` desativa todos os túneis entre dispositivos nesse dispositivo, quaisquer que sejam as linhas do arquivo.
 
-### 5. Deixar o dispositivo de entrada escutar {#5-let-the-entry-device-listen}
+### Reiniciar o cliente {#restart-the-client}
 
-**Windows: libere o firewall** no dispositivo de entrada, somente para a porta do túnel e as máquinas da LAN. No PowerShell como Administrador:
-
-```powershell
-New-NetFirewallRule -DisplayName 'Procy tunnel 11112' -Direction Inbound -Protocol TCP `
-  -LocalPort 11112 -RemoteAddress 192.0.2.0/28 -Action Allow
-```
-
-**Linux:** se o dispositivo de entrada tiver um firewall, permita o mesmo nele.
-
-**Linux com uma porta abaixo de 1024**, como a 515: o cliente não roda como root, então o systemd precisa permitir isso. Execute `sudo systemctl edit rport` e adicione:
-
-```ini
-[Service]
-AmbientCapabilities=CAP_NET_BIND_SERVICE
-```
-
-O Windows não precisa desse passo. O dispositivo de saída não precisa de nenhuma porta aberta, nem o servidor Procy: os túneis entre dispositivos também funcionam quando a sua organização tem as [portas públicas](/docs/hosted/organizations/#public-ports) desativadas.
-
-### 6. Reiniciar os dois clientes {#6-restart-both-clients}
+{{< anchor "6-restart-both-clients" >}}
 
 No Linux com systemd:
 
@@ -204,37 +250,25 @@ No Windows, no PowerShell como Administrador:
 Restart-Service rport
 ```
 
-### 7. Verificar o túnel {#7-check-the-tunnel}
-
-{{< anchor "7-check-the-door" >}}
-
-1. O status do túnel no Procy é **listening**. Se não for, veja [status](#status).
-2. Conecte a máquina da LAN ao endereço do dispositivo de entrada, aqui `192.0.2.20:11112`. Para testar apenas a porta a partir de uma máquina Windows entre as origens permitidas:
-
-   ```powershell
-   Test-NetConnection 192.0.2.20 -Port 11112
-   ```
-
-   Isso mostra que o dispositivo de entrada responde, não que o destino responde.
-3. Veja a conexão na [atividade dos túneis](/docs/remote-access/tunnel-activity/). `allowed` significa que o dispositivo de saída alcançou o destino.
-
 ## Status {#status}
 
 É mostrado o primeiro que se aplica, com um detalhe que indica o dispositivo ou a configuração.
 
 | Status | O que fazer |
 | --- | --- |
-| `listening` | Nada. O dispositivo de entrada está escutando, e as duas configurações correspondem. O Procy não testa o destino. |
+| `listening` | Nada. O dispositivo de entrada está escutando, e o dispositivo de saída o deixa entrar. O Procy não testa o destino. |
 | `degraded` | Um túnel com [vários dispositivos](#failover-several-entry-or-exit-devices) funciona, mas pelo menos um dos seus dispositivos não. O detalhe, e o estado de cada dispositivo, dizem qual. |
 | `disabled` | O túnel está desativado no Procy. Ative-o. |
 | `entry_offline`, `exit_offline` | O dispositivo não está conectado ao Procy. Veja [o cliente não inicia](#the-client-doesnt-start). |
 | `entry_needs_update`, `exit_needs_update` | Atualize o cliente nesse dispositivo para a versão 0.33.0 ou mais recente. Se o detalhe disser que o servidor está sendo atualizado, apenas aguarde. |
 | `entry_no_key`, `exit_no_key` | O cliente não consegue usar o seu `device.key`. O log dele diz o motivo, por exemplo que outros usuários conseguem ler o arquivo. |
-| `entry_not_configured`, `exit_not_configured` | O `rport.conf` dele não tem as linhas, não corresponde ou tem um valor errado. Corrija-o e reinicie o cliente. |
+| `entry_not_configured`, `exit_not_configured` | O dispositivo não recebe o túnel do Procy, e o `rport.conf` dele não tem [as linhas](#lines-in-rportconf), não corresponde ou tem um valor errado. Ou o `tunnel_allowed` no dispositivo de saída não permite o destino. O detalhe diz qual. Atualize o cliente ou corrija o arquivo, e depois reinicie o cliente. |
 | `address_in_use` | Outro programa no dispositivo de entrada usa a porta. Pare-o ou escolha outra porta. Veja abaixo. |
 | `error` | O dispositivo de entrada não consegue escutar. O detalhe diz o motivo. Veja abaixo. |
 
 `listening` com um detalhe: o `sources` no dispositivo de entrada deixa entrar menos máquinas do que o túnel.
+
+Se o destino for um nome de host, o status não verifica o `tunnel_allowed`. As conexões que essa lista não permite falham com `not_configured`.
 
 Em um detalhe, as configurações são contadas a partir de 0: `doors.exit[1]` é o segundo `[[doors.exit]]`.
 
@@ -242,7 +276,7 @@ Depois que você libera uma porta que estava em uso, o cliente tenta de novo em 
 
 Detalhes de `error`:
 
-* `permission denied`: uma [porta abaixo de 1024](#5-let-the-entry-device-listen) no Linux.
+* `permission denied`: uma [porta abaixo de 1024](#3-let-the-entry-device-listen) no Linux.
 * `cannot assign requested address`: o dispositivo de entrada não tem esse endereço IP.
 * `hasn't answered for this tunnel yet`: aguarde um momento e olhe de novo.
 * `couldn't ask the node of the entry device`: o servidor está sendo atualizado, ou quem o administra precisa olhar o log dele.
@@ -275,25 +309,27 @@ A máquina da LAN só vê que a conexão foi fechada ou recusada. O motivo está
 | Conexão fechada | `source not allowed` | O endereço não é uma origem permitida. Essas entradas aparecem em cerca de um minuto, agrupadas. |
 | Conexão fechada | `exit_offline` | O dispositivo de saída não está conectado. |
 | Conexão fechada | `exit_needs_update` | O cliente do dispositivo de saída é antigo demais, ou o servidor estava sendo atualizado. O status do túnel diz qual. |
-| Conexão fechada | `exit_not_ready` | O dispositivo de saída não tem linhas para túneis, está com eles desativados ou não consegue usar a sua chave. O status do túnel diz qual. |
+| Conexão fechada | `exit_not_ready` | O dispositivo de saída não recebe túneis do Procy e não tem linhas para eles, está com eles desativados ou não consegue usar a sua chave. O status do túnel diz qual. |
 | Conexão fechada | `unreachable` | O destino recusou a conexão ou não respondeu em 10 segundos. |
-| Conexão fechada | `wrong_key` | O `exit_key` no dispositivo de entrada não é a chave do dispositivo de saída. |
+| Conexão fechada | `wrong_key` | A chave do dispositivo de saída não é a que o dispositivo de entrada espera: a do `exit_key` nas linhas dele, ou a do Procy. |
 | Conexão fechada | `exit_unknown` | O dispositivo de entrada pediu um dispositivo de saída que o túnel não tem (mais). |
-| Conexão fechada | `not_configured` | O dispositivo de saída não tem nenhum `[[doors.exit]]` com esse destino e a chave do dispositivo de entrada. |
+| Conexão fechada | `not_configured` | O dispositivo de saída não deixa o dispositivo de entrada alcançar esse destino: o `tunnel_allowed` o deixa de fora, ou um dispositivo com linhas não tem nenhum `[[doors.exit]]` com esse destino e a chave do dispositivo de entrada. |
 | Conexão fechada | `door limit: …` | O túnel atingiu um [limite](#limits). |
 | Conexão fechada | `the organization's transfer limit` | A organização atingiu o seu [limite de transferência](/docs/hosted/billing-and-usage/). |
 
-**O status é `listening`, mas uma máquina é recusada:** o endereço dela precisa estar permitido no Procy **e** no `sources` do dispositivo de entrada. O status indica a diferença quando o `sources` é a lista mais restrita.
+**O status é `listening`, mas uma máquina é recusada:** o endereço dela precisa estar permitido no Procy **e**, se o dispositivo de entrada tiver linhas, no `sources` delas. O status indica a diferença quando o `sources` é a lista mais restrita.
 
 ## Alterar, desativar ou excluir um túnel {#change-turn-off-or-delete-a-tunnel}
 
 {{< anchor "change-turn-off-or-delete-a-door" >}}
 
-* **Desativar ou excluir um túnel** tem efeito sem reinício e encerra as suas conexões abertas. Depois, remova dos dois dispositivos as linhas de um túnel excluído.
-* **Remover uma origem permitida** no Procy também tem efeito sem reinício e encerra as conexões dessa origem.
-* **Adicionar uma origem permitida:** altere-a no Procy, copie a nova linha `sources` para o dispositivo de entrada e reinicie o cliente dele. Se o dispositivo de entrada não tiver uma linha `sources`, vale somente a lista do Procy.
+As alterações no Procy têm efeito em segundos, sem reinício:
+
+* **Desativar ou excluir um túnel, ou alterar o seu endereço, destino ou dispositivos** encerra as suas conexões abertas.
+* **Remover uma origem permitida** encerra as conexões dessa origem.
+* **Em um dispositivo com [linhas](#lines-in-rportconf)**, altere também as linhas e reinicie o cliente dele: para outro endereço ou destino, e para uma nova origem permitida se as linhas tiverem `sources`. Remova as linhas de um túnel excluído.
+* **No Windows**, altere a regra de firewall do dispositivo de entrada para outra porta ou uma nova origem permitida.
 * **Mover um dispositivo para outra organização** não é possível enquanto um túnel entre dispositivos o usar. Exclua esses túneis primeiro.
-* **Alterar um endereço ou o destino:** altere-o no Procy e nos dispositivos, e depois reinicie os clientes.
 
 As alterações ficam no log de auditoria como `client.door`, com os valores antigos e novos. Excluir um dispositivo do Procy exclui os túneis entre dispositivos dos quais ele é o único dispositivo de entrada ou o único dispositivo de saída. De um túnel que tem outros dispositivos com o mesmo papel, ele é apenas removido; quando era o primeiro, o seguinte toma o seu lugar. A caixa de diálogo lista as duas coisas antes de você confirmar, e o log de auditoria tem cada alteração.
 
@@ -315,9 +351,11 @@ Medido em um teste: quando o primeiro dispositivo de saída para, ou o destino d
 
 Quando todos falham, uma nova conexão espera enquanto a interrupção é recente: o dispositivo de entrada tenta de novo por até 30 segundos. Um dispositivo de saída que está fora do ar há mais tempo que `reconnect_grace` (30 segundos) recebe uma tentativa por conexão, e a conexão é então fechada na hora, como sem failover. No máximo tantas conexões de um túnel quanto o seu limite de conexões abertas (100) esperam ao mesmo tempo; as demais são recusadas na hora, e a atividade as mostra como recusadas.
 
-Para tirar um dispositivo de saída de um túnel, remova-o no Procy. Os dispositivos de entrada param de usá-lo na hora, mesmo que a configuração deles ainda tenha a chave dele; retire a chave de lá depois.
+Para tirar um dispositivo de saída de um túnel, remova-o no Procy. Os dispositivos de entrada param de usá-lo na hora, mesmo que as linhas deles ainda tenham a chave dele; retire a chave de lá depois.
 
-Nos exemplos abaixo, um aplicativo mais antigo na LAN alcança um banco de dados na porta 5432 por meio de dois dispositivos de saída no local do banco de dados. Cada dispositivo de saída precisa do destino e das chaves de **todos** os dispositivos de entrada. Cada dispositivo de entrada lista as chaves de todos os dispositivos de saída: `exit_key` para o primeiro, `exit_keys` para os outros. As linhas que o Procy mostra para cada dispositivo já as têm.
+Nos exemplos abaixo, um aplicativo mais antigo na LAN alcança um banco de dados na porta 5432 por meio de dois dispositivos de saída no local do banco de dados. Adicione os dois dispositivos de saída ao túnel no Procy; é só isso.
+
+Somente em dispositivos com [linhas](#lines-in-rportconf), cada dispositivo de saída precisa do destino e das chaves de **todos** os dispositivos de entrada, e cada dispositivo de entrada lista as chaves de todos os dispositivos de saída: `exit_key` para o primeiro, `exit_keys` para os outros. As linhas que o Procy mostra para cada dispositivo já as têm.
 
 ```toml
 [[doors.entry]]
@@ -338,7 +376,7 @@ rport --doors-health -c /etc/rport/rport.conf
 
 Ele exibe `ok` e sai com 0 quando o cliente está rodando, está conectado ao Procy e escuta nos endereços dos seus túneis; caso contrário, escreve o motivo na saída de erro padrão e sai com 1. Durante 10 segundos depois que a conexão com o Procy foi fechada, ele ainda sai com 0 enquanto o cliente mantém os endereços: quando o Procy reinicia, todos os dispositivos de entrada perdem a conexão ao mesmo tempo, e o endereço não deve mudar de lugar.
 
-Com `shared_address = true` em um `[[doors.entry]]`, o cliente escuta nesse endereço assim que ele passa para o dispositivo, e somente essas entradas contam para a verificação:
+Quando um túnel tem vários dispositivos de entrada, cada cliente escuta no endereço assim que ele passa para o dispositivo. Se um dispositivo de entrada tiver algum túnel com um endereço compartilhado assim, somente esses túneis contam para a verificação. Em um dispositivo com [linhas](#lines-in-rportconf), a entrada indica isso com `shared_address = true`:
 
 ```toml
 [[doors.entry]]
@@ -396,7 +434,7 @@ Como isso se comporta, conforme medido em um teste com essa configuração:
 Nada no Windows precisa de SSH para isso. Escolha uma destas opções:
 
 * **Dois pequenos dispositivos de entrada Linux** (máquinas virtuais bastam) com o keepalived como acima, ao lado das máquinas Windows. Os dispositivos de saída podem ser Windows.
-* **Um cluster de failover do Windows**: adicione o cliente Procy (serviço `rport`) como uma função de *Serviço Genérico*, com um *ponto de acesso para cliente* que tenha o endereço compartilhado. O cluster move o endereço e inicia o serviço no outro nó. Dê aos dois nós as mesmas linhas dos túneis, com `shared_address = true`.
+* **Um cluster de failover do Windows**: adicione o cliente Procy (serviço `rport`) como uma função de *Serviço Genérico*, com um *ponto de acesso para cliente* que tenha o endereço compartilhado. O cluster move o endereço e inicia o serviço no outro nó. Adicione os dois nós ao túnel como dispositivos de entrada.
 * **Um aplicativo que conhece dois destinos**: dê a cada dispositivo de entrada o seu próprio endereço e túnel, e informe os dois endereços no aplicativo.
 
 ### Reinícios e atualizações do Procy {#restarts-and-updates-of-procy}
@@ -441,7 +479,7 @@ curl -s -u "$CREDS" -X POST "$PROCY/doors" -H 'Content-Type: application/json' -
 }'
 ```
 
-`entry_client_id` e `exit_client_id` são os IDs dos dispositivos, não os nomes deles. A resposta tem o `id` do túnel, as linhas `entry_config` e `exit_config` para os dispositivos, as duas impressões digitais e `status` com `status_detail`.
+`entry_client_id` e `exit_client_id` são os IDs dos dispositivos, não os nomes deles. A resposta tem o `id` do túnel, as linhas `entry_config` e `exit_config` para os dispositivos que precisam delas, as duas impressões digitais e `status` com `status_detail`. Em `devices`, `from_server` diz para cada dispositivo se o Procy configura o túnel nele: `on`, `off` (o `rport.conf` dele não permite) ou `needs_update` (o cliente dele é anterior à 0.46.0).
 
 * `GET /doors` os lista; `filter[client_id]` limita a lista a um dispositivo. `GET /doors/{id}` retorna um.
 * `PUT /doors/{id}` substitui o túnel **inteiro**, então envie todos os campos. `"enabled": false` o desativa; sem `enabled`, o túnel é ativado.

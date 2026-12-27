@@ -10,6 +10,13 @@ import (
 	"github.com/spf13/viper"
 )
 
+// The defaults of [remote-commands].
+var (
+	defaultCommandsAllow = []string{"^/usr/bin/.*", "^/usr/local/bin/.*", `^C:\\Windows\\System32\\.*`}
+	defaultCommandsDeny  = []string{`(\||<|>|;|,|\n|&)`}
+	defaultCommandsOrder = []string{"allow", "deny"}
+)
+
 func BindPFlagsToViperConfig(pFlags *pflag.FlagSet, viperCfg *viper.Viper) {
 
 	// map config fields to CLI args:
@@ -123,9 +130,9 @@ func SetViperConfigDefaults(viperCfg *viper.Viper) {
 	viperCfg.SetDefault("connection.keep_alive", "3m")
 	viperCfg.SetDefault("connection.keep_alive_timeout", "30s")
 
-	viperCfg.SetDefault("remote-commands.allow", []string{"^/usr/bin/.*", "^/usr/local/bin/.*", `^C:\\Windows\\System32\\.*`})
-	viperCfg.SetDefault("remote-commands.deny", []string{`(\||<|>|;|,|\n|&)`})
-	viperCfg.SetDefault("remote-commands.order", []string{"allow", "deny"})
+	viperCfg.SetDefault("remote-commands.allow", defaultCommandsAllow)
+	viperCfg.SetDefault("remote-commands.deny", defaultCommandsDeny)
+	viperCfg.SetDefault("remote-commands.order", defaultCommandsOrder)
 	viperCfg.SetDefault("remote-commands.send_back_limit", 4194304)
 	viperCfg.SetDefault("remote-commands.enabled", true)
 	viperCfg.SetDefault("remote-scripts.enabled", false)

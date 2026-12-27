@@ -80,7 +80,7 @@ type Client struct {
 	filesAPI           files.FileAPI
 	watchdog           *Watchdog
 	deviceKey          session.Key               // zero when it can't be used: then ConnectVersion is 0
-	doors              *clientdoors.Manager      // nil without [doors] enabled
+	doors              *clientdoors.Manager      // nil without any doors, its own or the server's
 	resume             resume                    // resumable connections of people; outlives every connection to the server
 	healthStop         func()                    // ends the doors' health file and waits until it is removed
 	storage            *clientstorage.Manager    // nil without [storage] enabled or without a secrets key
@@ -180,11 +180,14 @@ func NewClient(config *ClientConfigHolder, filesAPI files.FileAPI) (*Client, err
 		client.Errorf("Tunnels between devices are off: this device's key %s can't be used. The other device of each pins this "+
 			"key, so rport never makes a new one by itself.", DeviceKeyPath(config.Client.DataDir))
 	}
-	if config.Doors.Enabled {
+	if config.Doors.Any() {
 		client.doors, err = clientdoors.NewManager(config.Doors, client.deviceKey, logger.Fork("doors"))
 		if err != nil {
 			return nil, err
 		}
+		client.doors.AllowTargets(func(target string) ([]string, bool, error) {
+			return TunnelAllowedAddrs(client.configHolder.Client.TunnelAllowed, target)
+		})
 	}
 	client.setupStorage()
 	return client, nil

@@ -2,7 +2,7 @@
 title: "Una aplicación a través de un túnel"
 weight: 12
 slug: tcp-tunnel
-source_hash: 1ab4ebe3f3cb7ba12ed6753d5b6a0c6e07d1c4726bdd42c4f906eecd667bc94f
+source_hash: 920143868859ff3254341fb024a5c63e91cc9180a95c4e74da52a4be3defcecb
 ---
 {{< toc >}}
 
@@ -95,25 +95,10 @@ almacén. Ahora el dispositivo de entrada es el que está junto al servidor:
 En el servidor, configura como host de la impresora `127.0.0.1` y como puerto `11113`. También aquí, Procy no cifra el
 tramo del dispositivo de salida `warehouse-gateway` a la impresora.
 
-Ahora cada dispositivo es el dispositivo de entrada de un túnel y el de salida del otro. Su `rport.conf` contiene ambas partes. En `erp-gateway`:
-
-```toml
-[[doors.exit]]
-  # túnel Almacén a ERP, desde el dispositivo de entrada warehouse-gateway
-  target = '127.0.0.1:11112'
-  entry_keys = ['SHA256:<key of warehouse-gateway>']
-
-[[doors.entry]]
-  # túnel ERP a impresora de etiquetas, hacia el dispositivo de salida warehouse-gateway
-  listen = '127.0.0.1:11113'
-  target = '192.0.2.40:515'
-  exit_key = 'SHA256:<key of warehouse-gateway>'
-  sources = ['127.0.0.1/32']
-```
-
-Un cliente de la versión 0.33.0 también necesita la [sección `[doors]`](/docs/remote-access/tunnels-between-devices/#clients-of-version-0330) encima de ellas.
-
-Reinicia ambos clientes y comprueba que los dos túneles están en `listening`.
+Ahora cada dispositivo es el dispositivo de entrada de un túnel y el de salida del otro. Comprueba en Procy que los dos
+túneles están en `listening`. Un dispositivo con un cliente más antiguo necesita [líneas en su
+`rport.conf`](/docs/remote-access/tunnels-between-devices/#lines-in-rportconf) para ambos; las páginas de los túneles
+las muestran.
 
 ## Qué esperar {#what-to-expect}
 
@@ -123,11 +108,11 @@ Reinicia ambos clientes y comprueba que los dos túneles están en `listening`.
 * **Todavía no hay conmutación por error.** No hagas de un túnel la única vía para el trabajo urgente.
 * **Un cortafuegos en el dispositivo de entrada** tiene que dejar entrar a los terminales, solo en el puerto del túnel.
   Consulta [Dejar que el dispositivo de entrada
-  escuche](/docs/remote-access/tunnels-between-devices/#5-let-the-entry-device-listen). El dispositivo de salida no
+  escuche](/docs/remote-access/tunnels-between-devices/#3-let-the-entry-device-listen). El dispositivo de salida no
   necesita ningún puerto abierto.
 * **Un puerto por debajo de 1024 en un dispositivo de entrada Linux**, por ejemplo cuando los terminales solo pueden
   usar el puerto estándar del protocolo, requiere [un paso
-  más](/docs/remote-access/tunnels-between-devices/#5-let-the-entry-device-listen). O deja que el túnel escuche en un
+  más](/docs/remote-access/tunnels-between-devices/#3-let-the-entry-device-listen). O deja que el túnel escuche en un
   puerto más alto: su puerto no tiene por qué ser el del servidor.
 
 Cuando una conexión falla, consulta [cuando una conexión

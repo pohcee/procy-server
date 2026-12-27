@@ -65,7 +65,7 @@ type Health struct {
 	Entries []EntryHealth `json:"entries"`
 }
 
-// EntryHealth is one [[doors.entry]].
+// EntryHealth is one address: of a [[doors.entry]], or of a door that the server set.
 type EntryHealth struct {
 	Listen string `json:"listen"`
 	Shared bool   `json:"shared_address,omitempty"`
@@ -84,17 +84,27 @@ func (m *Manager) Health() Health {
 	for k, l := range m.listeners {
 		listeners[k] = l
 	}
+	shared := map[string]bool{} // each address, whether it moves between entries
+	for a, s := range m.wanted {
+		shared[a] = s
+	}
+	for a, e := range m.entries {
+		shared[a] = e.shared
+		if l, ok := m.listeners[a]; ok && l.def().shared {
+			shared[a] = true
+		}
+	}
 	m.mu.Unlock()
 	if h.Connected {
 		h.ServerAnsweredAt = m.heard(conn).UTC()
 	}
-	addrs := make([]string, 0, len(m.entries))
-	for a := range m.entries {
+	addrs := make([]string, 0, len(shared))
+	for a := range shared {
 		addrs = append(addrs, a)
 	}
 	slices.Sort(addrs)
 	for _, a := range addrs {
-		e := EntryHealth{Listen: a, Shared: m.entries[a].shared, State: healthNotListening}
+		e := EntryHealth{Listen: a, Shared: shared[a], State: healthNotListening}
 		if l, ok := listeners[a]; ok {
 			e.State = l.state()
 		}
@@ -103,14 +113,22 @@ func (m *Manager) Health() Health {
 	return h
 }
 
-// RunHealth writes HealthFile in dir every healthEvery until ctx ends, and removes it then.
+// RunHealth writes HealthFile in dir every healthEvery until ctx ends, and removes it then. A client that only might
+// get doors from the server has no file until it is the entry of one.
 func (m *Manager) RunHealth(ctx context.Context, dir string) {
 	path := filepath.Join(dir, HealthFile)
 	t := time.NewTicker(healthEvery)
 	defer t.Stop()
+	written := true // one that an earlier run left
 	for {
-		if err := writeHealth(path, m.Health()); err != nil {
-			m.log.Errorf("Tunnels between devices: writing %s: %v", path, err)
+		if m.hasOwn() || m.isEntry() {
+			if err := writeHealth(path, m.Health()); err != nil {
+				m.log.Errorf("Tunnels between devices: writing %s: %v", path, err)
+			}
+			written = true
+		} else if written {
+			_ = os.Remove(path)
+			written = false
 		}
 		select {
 		case <-ctx.Done():
@@ -119,6 +137,16 @@ func (m *Manager) RunHealth(ctx context.Context, dir string) {
 		case <-t.C:
 		}
 	}
+}
+
+// hasOwn reports whether the config has doors of its own.
+func (m *Manager) hasOwn() bool { return len(m.entries)+len(m.exits) > 0 || !m.fromServer }
+
+// isEntry reports whether the server set a door whose entry this client is.
+func (m *Manager) isEntry() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.wanted) > 0
 }
 
 // writeHealth replaces path with h, never leaving a half-written file.
@@ -268,6 +296,9 @@ func (m *Manager) pingLoop(conn Conn, stop <-chan struct{}) {
 			return
 		case <-t.C:
 		}
+		if !m.hasOwn() && !m.isEntry() {
+			continue // no doors here: the client's own keepalive is enough
+		}
 		sent := m.now()
 		done := make(chan error, 1)
 		go func() {
@@ -345,8 +376,8 @@ func (m *Manager) heard(conn Conn) time.Time {
 func (m *Manager) hasFailoverTunnel() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for a, l := range m.listeners {
-		if len(l.def().exits) > 1 || m.entries[a].shared {
+	for _, l := range m.listeners {
+		if d := l.def(); len(d.exits) > 1 || d.shared {
 			return true
 		}
 	}

@@ -96,8 +96,9 @@ func (q *doorChanges) wait() {
 	q.wg.Wait()
 }
 
-// doorsAPI serves /doors: the tunnels between devices of the organization, called doors here (share/doors/PROTOCOL.md). A door stores what both
-// sites' configs must match; the API never takes a key, and a door is used only when both configs have it.
+// doorsAPI serves /doors: the tunnels between devices of the organization, called doors here (share/doors/PROTOCOL.md). Devices take a
+// door from here (their client's [doors] from_server); one that doesn't uses it only when its own config has it. The API
+// never takes a key.
 type doorsAPI struct {
 	store   doors.Store
 	changes *doorChanges
@@ -164,7 +165,7 @@ type doorView struct {
 	ExitName         string    `json:"exit_name"`
 	EntryFingerprint string    `json:"entry_fingerprint"` // as the device reported it; "" when unknown
 	ExitFingerprint  string    `json:"exit_fingerprint"`
-	EntryConfig      string    `json:"entry_config"` // TOML for the entry's rport.conf
+	EntryConfig      string    `json:"entry_config"` // TOML for the entry's rport.conf, if it needs it (Devices)
 	ExitConfig       string    `json:"exit_config"`
 	OpenConnections  int       `json:"open_connections"`
 	Today            doorToday `json:"today"`

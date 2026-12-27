@@ -68,7 +68,8 @@ func TestDoorEndToEnd(t *testing.T) {
 	// the exit got the door's ID, the entry's name and the record's key, and never an address
 	p.exit.mu.Lock()
 	require.Len(t, p.exit.exitOpens, 1)
-	assert.Equal(t, sharedoors.ExitOpen{V: 1, DoorID: "d1", EntryName: p.entry.id + "-name", ConnectionID: r.Key}, p.exit.exitOpens[0])
+	assert.Equal(t, sharedoors.ExitOpen{V: 1, DoorID: "d1", EntryName: p.entry.id + "-name", ConnectionID: r.Key}, p.exit.exitOpens[0],
+		"an exit before doors set from the server gets no address")
 	p.exit.mu.Unlock()
 
 	h.meter.Sample(context.Background())

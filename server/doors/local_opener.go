@@ -25,7 +25,8 @@ type LocalOpener struct {
 
 var _ ExitOpener = (*LocalOpener)(nil)
 
-// OpenExit opens a ChannelExit channel with req to d's exit client.
+// OpenExit opens a ChannelExit channel with req to d's exit client; the target and the entry's key go only to one that
+// may use them.
 func (o *LocalOpener) OpenExit(ctx context.Context, d Door, _ netip.Addr, req sharedoors.ExitOpen) (io.ReadWriteCloser, error) {
 	if d.TenantID != "" {
 		ctx = tenant.WithID(ctx, d.TenantID)
@@ -47,6 +48,9 @@ func (o *LocalOpener) OpenExit(ctx context.Context, d Door, _ netip.Addr, req sh
 			return nil, ErrExitOld
 		}
 		return nil, ErrExitNotReady
+	}
+	if exit.GetDoorsVersion() < sharedoors.VersionManaged { // it takes nothing from the server but names for its log
+		req.Target, req.EntryKey = "", ""
 	}
 	data, err := json.Marshal(req)
 	if err != nil {

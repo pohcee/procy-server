@@ -2,7 +2,7 @@
 title: "Nouveautés"
 weight: 5
 slug: whats-new
-source_hash: 2cb092fc9d67219468bb334e2a5f75853785f0c4909e3c9ba701cfe2062dd9f2
+source_hash: d3b206c84f95a8f243e15573a73d0c235baa1c24a460f446a1d187211db8d5eb
 ---
 {{< toc >}}
 
@@ -10,6 +10,15 @@ Les principaux changements de Procy, du plus récent au plus ancien. Chacun renv
 de fonctionner avec chacun des changements listés ici : lorsqu’une fonctionnalité nécessite un client plus récent, c’est indiqué.
 
 ## Décembre 2026 {#december-2026}
+
+### Les tunnels entre appareils se configurent dans Procy seul {#tunnels-between-devices-are-set-up-in-procy-alone}
+
+Créer ou modifier un tunnel entre appareils ne demande plus de lignes dans `rport.conf` ni de redémarrage sur l’un ou l’autre
+appareil : vous le saisissez une fois, et Procy le met en place sur les deux appareils en quelques secondes. Cela nécessite le client
+Procy 0.46.0 sur les appareils, et le serveur 0.46.0 si vous l’hébergez vous-même. Les appareils dotés de clients plus anciens
+continuent de fonctionner avec leurs lignes, et en ont toujours besoin pour les nouveaux tunnels. Un appareil qui n’accepte ni
+commandes ni connexions de Procy n’en accepte pas non plus de tunnels entre appareils, et `from_server = false` sous `[doors]` fige
+les tunnels d’un appareil dans son propre fichier. Voir [tunnels entre appareils](/docs/remote-access/tunnels-between-devices/).
 
 ### Un stockage partagé pour toute l’organisation (bêta) {#shared-storage-for-the-whole-organization-beta}
 

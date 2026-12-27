@@ -134,13 +134,17 @@ type InterpreterAliasEncoding struct {
 }
 
 // DoorsConfig is [doors]: the tunnels between this client and others ("doors" in the configuration, the API and the
-// code), as the entry ([[doors.entry]]) or the exit ([[doors.exit]]). The config is the authority: the server can't
-// create, redirect or widen a door.
+// code). With FromServer, Procy sets them and the file needs nothing. Without it the config is the authority: the
+// client is only the entry of a [[doors.entry]] or the exit of a [[doors.exit]], and the server can't create, redirect
+// or widen a door.
 type DoorsConfig struct {
 	// Enabled, when the file doesn't set it, is whether the file has an entry or an exit (EnableByLines).
-	Enabled bool        `json:"enabled" mapstructure:"enabled"`
-	Entry   []DoorEntry `json:"entry" mapstructure:"entry"`
-	Exit    []DoorExit  `json:"exit" mapstructure:"exit"`
+	Enabled bool `json:"enabled" mapstructure:"enabled"`
+	// FromServer is from_server: doors are taken from the server, without lines in the file. When the file doesn't set
+	// it, it follows the settings that already let the server do as much (SetFromServer).
+	FromServer bool        `json:"from_server,omitempty" mapstructure:"from_server"`
+	Entry      []DoorEntry `json:"entry" mapstructure:"entry"`
+	Exit       []DoorExit  `json:"exit" mapstructure:"exit"`
 	// ReconnectGrace is reconnect_grace: how long an entry keeps its addresses after its connection to the server
 	// ended, holding new connections until it is connected again. nil: DefaultReconnectGrace; 0: it stops listening
 	// at once, as before 0.36. Not reported.
@@ -154,6 +158,16 @@ type DoorsConfig struct {
 func (c *DoorsConfig) EnableByLines() {
 	c.Enabled = len(c.Entry) > 0 || len(c.Exit) > 0
 }
+
+// SetFromServer sets FromServer for a file that doesn't: on when the server may run commands on this device, not only
+// chosen ones, and make connections through it, since it could do all that a door does then anyway. A device that is locked down in either way
+// takes no doors from the server.
+func (c *DoorsConfig) SetFromServer(runsAnything, acceptFromServer bool) {
+	c.FromServer = runsAnything && acceptFromServer
+}
+
+// Any reports whether the client has doors at all: its own lines, or the server's.
+func (c DoorsConfig) Any() bool { return c.Enabled || c.FromServer }
 
 // DefaultReconnectGrace is DoorsConfig.ReconnectGrace when the file doesn't set it.
 const DefaultReconnectGrace = 30 * time.Second

@@ -114,6 +114,9 @@ type Capabilities struct {
 	// DoorMembers: a tunnel between devices takes several entry and exit devices (entry_client_ids, exit_client_ids
 	// in /doors). Reported only when true: an older server refuses those fields.
 	DoorMembers bool `json:"door_members,omitempty"`
+	// DoorsFromServer: devices take their tunnels between devices from this server, without lines in their rport.conf
+	// (from_server of each device in /doors). Reported only when true.
+	DoorsFromServer bool `json:"doors_from_server,omitempty"`
 	// DeviceAccess: who can reach a device and why (GET /api/v1/clients/{client_id}/access), the preview of client
 	// group rules (POST /client-groups/preview) and their label rule, adding and removing one device of a group
 	// (/client-groups/{id}/clients), and user groups' access, members and client groups (/user-groups/{name}/access,

@@ -13,6 +13,10 @@ const (
 	// failover (several entry and exit devices per door, PROTOCOL.md section 7), and the version of an EntryOpen that
 	// names its exit (ExitID). Each side uses it only when the other said it.
 	VersionFailover = 2
+	// VersionManaged (3) is ConnectionRequest.DoorsVersion and Capabilities.DoorsVersion of a side that also has doors
+	// set from the server (PROTOCOL.md section 8): the client's file needs no lines for them. Whether the device allows
+	// it is its [doors] from_server. No message says 3 as its own version: EntryOpen stays 1 or 2, ExitOpen 1.
+	VersionManaged = 3
 
 	ChannelEntry   = "procy-door"        // SSH channel, entry client → server; data EntryOpen
 	ChannelExit    = "procy-door-exit"   // SSH channel, server → exit client; data ExitOpen
@@ -48,16 +52,21 @@ type EntryOpen struct {
 // MaxConnID is the longest EntryOpen.ConnID.
 const MaxConnID = 64
 
-// ExitOpen is the data of a ChannelExit channel, for the exit's log only; it never names an address.
+// ExitOpen is the data of a ChannelExit channel. Without Target it is for the exit's log only.
 type ExitOpen struct {
 	V            int    `json:"v"` // Version
 	DoorID       string `json:"door_id"`
 	EntryName    string `json:"entry_name"`
 	ConnectionID string `json:"connection_id"`
+	// Target and EntryKey (only to a client with VersionManaged) are the door's target, normalized, and the key of
+	// the entry as the server knows it. An exit whose [doors] from_server is on takes the connection when the entry
+	// proves that key and asks for that target; any other exit ignores them.
+	Target   string `json:"target,omitempty"`
+	EntryKey string `json:"entry_key,omitempty"`
 }
 
-// Definition is a door as the server sends it to its entry client. The entry uses it only when it matches its own
-// config exactly, after normalization.
+// Definition is a door as the server sends it to its entry client. An entry whose [doors] from_server is on uses it as
+// it is; any other only when it matches its own config exactly, after normalization.
 type Definition struct {
 	ID       string   `json:"id"`
 	Name     string   `json:"name"`
@@ -66,12 +75,15 @@ type Definition struct {
 	Sources  []string `json:"sources"`
 	ExitName string   `json:"exit_name"` // for the log
 	// Exits (from a server with VersionFailover) are the door's exit devices in the order in which the entry tries
-	// them, with the key each one reported. The entry uses only those whose key is in its own config; the list can
-	// narrow and order what the config allows, never add to it.
+	// them, with the key each one reported. An entry without from_server uses only those whose key is in its own
+	// config: there, the list can narrow and order what the config allows, never add to it.
 	Exits []Exit `json:"exits,omitempty"`
 	// MaxConnections (from a server with VersionFailover) is the door's most open connections. The entry lets at most
 	// as many wait for an exit (in setup, or held while it reconnects); 0: DefaultMaxConnections.
 	MaxConnections int `json:"max_connections,omitempty"`
+	// Shared (from a server with VersionManaged): the door has several entries, so Listen may be an address that moves
+	// between them. An entry with from_server then waits for it while another one holds it, as with shared_address.
+	Shared bool `json:"shared,omitempty"`
 }
 
 // DefaultMaxConnections is Definition.MaxConnections when the server doesn't say.

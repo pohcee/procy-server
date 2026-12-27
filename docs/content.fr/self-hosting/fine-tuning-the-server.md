@@ -2,7 +2,7 @@
 title: "Réglage fin du serveur"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: 6578c474019fc6762a6e5437df81cc960c3ab01f6377c8cb172471d3e010bbd0
+source_hash: ff0d911bac57bbf43693f237ecd85ce9ed23c6dc0c055bf7398400576623c797
 ---
 {{< toc >}}
 
@@ -137,8 +137,7 @@ Les autres paramètres sont leurs limites. Voici les valeurs par défaut :
 * Toutes doivent être supérieures à 0. Avec `enabled = true` dans le fichier, `rportd` ne démarre pas dans le cas
   contraire. Sans cette ligne, les tunnels entre appareils sont alors désactivés, et le journal indique pourquoi.
 * Les limites s’appliquent à chaque tunnel, pas au serveur entier.
-* Le fait qu’ils soient activés n’ouvre rien en soi. Un administrateur doit créer chaque tunnel, et celui-ci doit aussi
-  figurer dans le `rport.conf` de ses deux appareils.
+* Le fait qu’ils soient activés n’ouvre rien en soi. Un administrateur doit créer chaque tunnel.
 * Les tunnels entre appareils n’utilisent aucun port sur le serveur.
 * Lorsqu’ils sont désactivés, le serveur refuse leurs connexions et l’API `/doors` répond `404`. Les tunnels que vous avez créés sont conservés.
 

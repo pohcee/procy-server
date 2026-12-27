@@ -49,8 +49,11 @@ apart: a `procy-door-exit` channel accepts only `procy-door/1`, a `procy-connect
 | `put_doors` | global request, want reply | server → entry client | `Put` (the full list of `Definition`s); reply `PutReply` (a `Status` per door) |
 | `door_denials` | global request, no reply | entry → server | `Denials`: per door, source and minute; at most 500 items, the rest counted in a last item with `source_ip` "" |
 
-A door channel carries a door ID, never an address, in both directions. The exit client never reads a
-`procy-door-exit` channel's data as an address; the entry never takes a target from the server: a `Definition`
+The rest of this section, and sections 3 and 7, describe a client that uses only the doors of its own file; section 8
+says what differs for one that takes them from the server.
+
+An entry's door channel carries a door ID, never an address. The exit client uses nothing of a
+`procy-door-exit` channel's data but for its log; the entry never takes a target from the server: a `Definition`
 whose listen or target isn't in the entry's config, after normalization, isn't used, and its status
 (`not_configured`) says which setting differs. States: `listening`, `not_configured`, `address_in_use`, `no_key`,
 `error`.
@@ -322,6 +325,45 @@ device process of the release before that starts while the grant is given refuse
 DEFINER function), so don't restart old nodes between the migration and their update. Rollback: revoke the two
 functions, then run the older release; the table stays and is ignored, and the doors keep their first entry and
 exit.
+
+## 8. Doors set from the server (version 3)
+
+Decided 2026-12-27: a tunnel is set in one place, Procy, and not also in a file on each device. This replaces the rule
+that every door needs a config edit at both sites. That rule stays for clients that don't take doors from the server.
+
+`DoorsVersion` 3 (`doors.VersionManaged`), in the connection request and in the capabilities, says that the side knows
+this. Whether the device allows it is `[doors] from_server` in its file, reported as `from_server` in `DoorsConfig`
+(omitted when off). When the file doesn't set it, it is on if the
+server may run commands freely (`[remote-commands] enabled`, with scripts on or with the default `allow`, `deny` and
+`order`) and may connect through the device (`[connections] accept_from_server`): it can then already do what a door does. `[doors] enabled = false` turns this off too. A client without lines whose `from_server`
+is on also reports `DoorsVersion` 3 and takes `put_doors`; its `enabled` stays false.
+
+**The entry** uses each `Definition` as it is: it listens on `listen` (an IP), asks for `target`, allows `sources`, and pins
+the keys of `exits`. A `[[doors.entry]]` of its file for the same address no longer decides the target or the keys; its
+`sources` still narrow the server's, and its `shared_address` still counts. `Definition.shared` (the door has several
+entries) has the effect of `shared_address`. A changed target ends the connections to the old one. Without a key of any
+exit the state is `error`, and the server sends the door again when it knows one (section 7).
+
+**The exit** gets `target` and `entry_key` in `ExitOpen` (still `v` 1), which the server sends only to a client of version 3.
+It takes the connection when the proven key is `entry_key` and the entry asks for `target`, and dials it only if
+`tunnel_allowed` allows it (the addresses that were checked are the ones dialed): through a door, the server
+reaches nothing that it couldn't reach through a tunnel to the device. A `[[doors.exit]]` with the target and the key
+is still a permission of its own, without `tunnel_allowed`. Everything else is refused with `not_configured`.
+
+**In a cluster**, `PeerOpen.entry_key` is the key that the entry reported to its node. The exit's node doesn't pass it on: it
+gives the exit the key it has stored for the entry, and reads that again (at most once a second) when the other
+node's differs, so that a reinstalled entry works at once.
+
+**What this changes in trust.** The keys and targets come from the server, so whoever controls the Procy server can point
+a door at another device or target, as they could open a tunnel or run a command. Procy servers still relay only
+what the two devices encrypted. A site that wants its devices to decide sets `from_server = false` and keeps the lines.
+
+**Old and new.** A client before version 3 ignores `shared`, isn't sent `target` and `entry_key`, and needs its lines. A version-3 client on an older server uses only its lines. The API says for each device
+whether it takes the door from the server: `from_server` `on`, `off` or `needs_update`. While a cluster is being updated,
+an exit connected to a node before version 3 refuses doors without lines (`not_configured`) though its status is fine;
+that ends when the node is updated.
+
+A client without any door has no health file and sends no pings for doors.
 
 ## Claim
 

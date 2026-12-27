@@ -2,7 +2,7 @@
 title: "Eine Anwendung durch einen Tunnel"
 weight: 12
 slug: tcp-tunnel
-source_hash: 1ab4ebe3f3cb7ba12ed6753d5b6a0c6e07d1c4726bdd42c4f906eecd667bc94f
+source_hash: 920143868859ff3254341fb024a5c63e91cc9180a95c4e74da52a4be3defcecb
 ---
 {{< toc >}}
 
@@ -76,31 +76,13 @@ Legen Sie einen zweiten Tunnel in die andere Richtung an, hier damit der Server 
 
 Stellen Sie auf dem Server den Host des Druckers auf `127.0.0.1` und seinen Port auf `11113` ein. Auch hier verschlüsselt Procy den Teil vom Ausgangsgerät `warehouse-gateway` zum Drucker nicht.
 
-Jedes Gerät ist jetzt Eingangsgerät des einen und Ausgangsgerät des anderen Tunnels. Seine `rport.conf` enthält beide Teile. Auf `erp-gateway`:
-
-```toml
-[[doors.exit]]
-  # Tunnel Lager zum ERP, vom Eingangsgerät warehouse-gateway
-  target = '127.0.0.1:11112'
-  entry_keys = ['SHA256:<key of warehouse-gateway>']
-
-[[doors.entry]]
-  # Tunnel ERP zum Etikettendrucker, zum Ausgangsgerät warehouse-gateway
-  listen = '127.0.0.1:11113'
-  target = '192.0.2.40:515'
-  exit_key = 'SHA256:<key of warehouse-gateway>'
-  sources = ['127.0.0.1/32']
-```
-
-Ein Client der Version 0.33.0 braucht darüber außerdem den [Abschnitt `[doors]`](/docs/remote-access/tunnels-between-devices/#clients-of-version-0330).
-
-Starten Sie beide Clients neu und prüfen Sie, ob beide Tunnel `listening` sind.
+Jedes Gerät ist jetzt Eingangsgerät des einen und Ausgangsgerät des anderen Tunnels. Prüfen Sie in Procy, ob beide Tunnel `listening` sind. Ein Gerät mit einem älteren Client braucht für beide [Zeilen in seiner `rport.conf`](/docs/remote-access/tunnels-between-devices/#lines-in-rportconf); die Seiten der Tunnel zeigen sie an.
 
 ## Was zu erwarten ist {#what-to-expect}
 
 * **Eine offene Verbindung endet, wenn sich eines der beiden Geräte neu mit Procy verbindet.** Bei gehostetem Procy ist damit mindestens einmal täglich zu rechnen. Ob unterbrochene Arbeit erneut gesendet wird, hängt von der Anwendung ab; prüfen Sie daher, ob sie sich neu verbindet und ob das, was sie sendet, vollständig ankommt.
 * **Es gibt noch kein Failover.** Machen Sie einen Tunnel nicht zum einzigen Weg für dringende Arbeit.
-* **Eine Firewall auf dem Eingangsgerät** muss die Terminals hereinlassen, nur auf dem Port des Tunnels. Siehe [Das Eingangsgerät lauschen lassen](/docs/remote-access/tunnels-between-devices/#5-let-the-entry-device-listen). Das Ausgangsgerät braucht keinen offenen Port.
-* **Ein Port unter 1024 auf einem Linux-Eingangsgerät**, zum Beispiel wenn die Terminals nur den Standardport des Protokolls verwenden können, erfordert [einen weiteren Schritt](/docs/remote-access/tunnels-between-devices/#5-let-the-entry-device-listen). Oder lassen Sie den Tunnel auf einem höheren Port lauschen: Sein Port muss nicht der Port des Servers sein.
+* **Eine Firewall auf dem Eingangsgerät** muss die Terminals hereinlassen, nur auf dem Port des Tunnels. Siehe [Das Eingangsgerät lauschen lassen](/docs/remote-access/tunnels-between-devices/#3-let-the-entry-device-listen). Das Ausgangsgerät braucht keinen offenen Port.
+* **Ein Port unter 1024 auf einem Linux-Eingangsgerät**, zum Beispiel wenn die Terminals nur den Standardport des Protokolls verwenden können, erfordert [einen weiteren Schritt](/docs/remote-access/tunnels-between-devices/#3-let-the-entry-device-listen). Oder lassen Sie den Tunnel auf einem höheren Port lauschen: Sein Port muss nicht der Port des Servers sein.
 
 Wenn eine Verbindung fehlschlägt, siehe [Wenn eine Verbindung fehlschlägt](/docs/remote-access/tunnels-between-devices/#when-a-connection-fails). Erscheint die Verbindung in der [Tunnelaktivität](/docs/remote-access/tunnel-activity/) als `allowed`, weist der Server die Anwendung aber ab, prüfen Sie die Einstellungen des Servers für die Adresse des Absenders.

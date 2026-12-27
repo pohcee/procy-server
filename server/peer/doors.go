@@ -136,7 +136,8 @@ func (o *DoorOpener) OpenExit(ctx context.Context, d doors.Door, source netip.Ad
 	callCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	opening := context.AfterFunc(ctx, cancel)
 	s, err := o.client.openDoor(callCtx, loc, doors.PeerOpen{Tenant: d.TenantID, DoorID: d.ID,
-		EntryClientID: d.EntryClientID, ExitClientID: d.ExitClientID, ConnectionID: req.ConnectionID, SourceIP: source.Unmap().String()})
+		EntryClientID: d.EntryClientID, ExitClientID: d.ExitClientID, ConnectionID: req.ConnectionID, SourceIP: source.Unmap().String(),
+		EntryKey: req.EntryKey})
 	if !opening() { // ctx ended
 		cancel()
 		return nil, fmt.Errorf("%w: %v", doors.ErrExitOffline, ctx.Err())
