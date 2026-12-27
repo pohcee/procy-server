@@ -354,11 +354,11 @@ values in this table.
 | Connection closed | `source not allowed` | The address isn't an allowed source. These appear within about a minute, grouped. |
 | Connection closed | `exit_offline` | The exit device isn't connected. |
 | Connection closed | `exit_needs_update` | The exit device's client is too old, or the server was being updated. The tunnel's status says which. |
-| Connection closed | `exit_not_ready` | The exit device takes no tunnels from Procy and has no lines for them, has tunnels between devices off, or can't use its key. The tunnel's status says which. |
+| Connection closed | `exit_not_ready` | The exit device takes no tunnels from Procy and has no lines, or can't use its key. The tunnel's status says which. |
 | Connection closed | `unreachable` | The target refused the connection or didn't answer within 10 seconds. |
 | Connection closed | `wrong_key` | The exit device's key isn't the one that the entry device expects: from `exit_key` in its lines, or from Procy. |
 | Connection closed | `exit_unknown` | The entry device asked for an exit device that the tunnel doesn't have (any more). |
-| Connection closed | `not_configured` | The exit device doesn't let the entry device reach this target: `tunnel_allowed` leaves it out, or a device with lines has no `[[doors.exit]]` with this target and the entry device's key. |
+| Connection closed | `not_configured` | `tunnel_allowed` or the `[[doors.exit]]` lines of the exit device don't allow this target for the entry device. |
 | Connection closed | `door limit: …` | The tunnel reached a [limit](#limits). |
 | Connection closed | `the organization's transfer limit` | The organization reached its [transfer cap](/docs/hosted/billing-and-usage/). |
 
