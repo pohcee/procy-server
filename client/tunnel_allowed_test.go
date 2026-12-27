@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/pohcee/procy-server/share/clientconfig"
 )
 
 func TestIsAllowed(t *testing.T) {
@@ -268,7 +270,7 @@ func TestParseTunnelAllowed(t *testing.T) {
 		t.Run(tc.Input, func(t *testing.T) {
 			t.Parallel()
 
-			ipnet, port, err := ParseTunnelAllowed(tc.Input)
+			ipnet, port, err := clientconfig.ParseTunnelAllowed(tc.Input)
 			if tc.ExpectedError != "" {
 				assert.EqualError(t, err, tc.ExpectedError)
 			} else {

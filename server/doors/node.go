@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"slices"
 	"sync"
+	"time"
 
 	sharedoors "github.com/pohcee/procy-server/share/doors"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -39,6 +40,9 @@ type PeerOpen struct {
 	ExitClientID string `json:"exit_client_id,omitempty"`
 	ConnectionID string `json:"connection_id"`
 	SourceIP     string `json:"source_ip"`
+	// EntryKey is the key the entry reported to the caller's node; "" from a node before doors set from the server. It
+	// is never passed on as it is: when it isn't the one known here, the stored one is read again (entryKeyOf).
+	EntryKey string `json:"entry_key,omitempty"`
 }
 
 // maxConnectionID is the most characters of a connection ID another node may give.
@@ -145,6 +149,7 @@ func (s *Service) OpenForPeer(ctx context.Context, o PeerOpen) (io.ReadWriteClos
 	}()
 	rwc, err := (&LocalOpener{Clients: s.opts.Clients}).OpenExit(ctx, *d, source, sharedoors.ExitOpen{
 		V: sharedoors.Version, DoorID: d.ID, EntryName: s.clientName(ctx, d.EntryClientID), ConnectionID: o.ConnectionID,
+		Target: d.Target, EntryKey: s.entryKeyOf(ctx, d.EntryClientID, o.EntryKey),
 	})
 	if err != nil {
 		s.unserve(dk, c)
@@ -158,6 +163,27 @@ func (s *Service) OpenForPeer(ctx context.Context, o PeerOpen) (io.ReadWriteClos
 	}()
 	return st, nil
 }
+
+// entryKeyOf is the key of the entry client id, connected to another node, for the exit client: as stored, at most
+// SyncEvery old. When the entry's node says another one (the entry was reinstalled), it is read again, at most every
+// entryKeyAgain.
+func (s *Service) entryKeyOf(ctx context.Context, id, said string) string {
+	if s.opts.StoredClient == nil {
+		return s.clientKeyOf(ctx, id)
+	}
+	n := s.stored(ctx, id)
+	if said != "" && said != n.key && time.Since(n.at) > entryKeyAgain {
+		_, tid := tenantContext(ctx)
+		s.mu.Lock()
+		delete(s.names, clientKey{tid, id})
+		s.mu.Unlock()
+		n = s.stored(ctx, id)
+	}
+	return n.key
+}
+
+// entryKeyAgain: see entryKeyOf.
+const entryKeyAgain = time.Second
 
 // servedStream is a stream to an exit client for another node.
 type servedStream struct {

@@ -79,6 +79,8 @@ func (x candidate) label() string {
 // activeDoor is a definition from the server that matches this client's config.
 type activeDoor struct {
 	doors.Definition
+	target  doors.Address // Definition.Target, normalized
+	shared  bool          // the address moves between entries
 	sources []netip.Prefix
 	exits   []candidate // in the server's order; at least one
 }
@@ -230,14 +232,14 @@ func (l *listener) state() string {
 	}
 }
 
-// update takes a changed definition of the same address and target, and ends the connections it no longer allows.
+// update takes a changed definition of the same address, and ends the connections it no longer allows.
 func (l *listener) update(door activeDoor) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	old := l.door
 	l.door = door
 	for c := range l.conns {
-		if door.ID != old.ID || !l.allowedLocked(c.src) {
+		if door.ID != old.ID || door.target != old.target || !l.allowedLocked(c.src) {
 			c.end()
 		}
 	}
@@ -401,7 +403,7 @@ func (l *listener) handle(lan net.Conn) {
 		lanConn = closeWriteless{lan}
 	}
 	l.m.log.Debugf("Tunnel between devices %s: %s connected to %s through %s, encrypted to the exit", door.ID, src,
-		l.conf.target, x.label())
+		door.target, x.label())
 	sent, received := session.Relay(lanConn, inner)
 	l.m.log.Debugf("Tunnel between devices %s: the connection from %s ended (%d bytes sent, %d received)", door.ID, src, sent, received)
 }
@@ -620,7 +622,7 @@ func (l *listener) attempt(ctx context.Context, conn Conn, failover bool, door a
 		Key:     l.m.key,
 		PeerKey: x.key,
 		ALPN:    session.ALPNDoor,
-		Hello:   session.Hello{Target: l.conf.target.String()},
+		Hello:   session.Hello{Target: door.target.String()},
 	})
 	raw.setupDone.Store(true)
 	timedOut := ctx.Err() != nil
@@ -636,7 +638,7 @@ func (l *listener) attempt(ctx context.Context, conn Conn, failover bool, door a
 			res.Code = doors.CodeSetupFailed
 		}
 		l.m.log.Errorf("Tunnel between devices %s: the connection from %s to %s through %s failed: %v", door.ID, src,
-			l.conf.target, x.label(), err)
+			door.target, x.label(), err)
 	}
 	if !timedOut {
 		payload, _ := json.Marshal(res)

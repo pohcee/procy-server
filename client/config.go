@@ -233,7 +233,7 @@ func (c *ClientConfigHolder) parseRemotes() error {
 	}
 
 	for _, ta := range c.Client.TunnelAllowed {
-		_, _, err := ParseTunnelAllowed(ta)
+		_, _, err := clientconfig.ParseTunnelAllowed(ta)
 		if err != nil {
 			return fmt.Errorf(`invalid "tunnel_allowed" config: %v`, err)
 		}

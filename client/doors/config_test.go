@@ -43,7 +43,7 @@ func TestDoorsConfigLoads(t *testing.T) {
 	conf, err := cli.DecodeConfig(path, nil, false)
 	require.NoError(t, err)
 	assert.Equal(t, clientconfig.DoorsConfig{
-		Enabled: true,
+		Enabled: true, FromServer: true,
 		Entry: []clientconfig.DoorEntry{{Listen: "192.0.2.20:11112", Target: "127.0.0.1:11112", ExitKey: keyA,
 			Sources: []string{"192.0.2.31", "192.0.2.0/28"}}},
 		Exit: []clientconfig.DoorExit{{Target: "127.0.0.1:515", EntryKeys: []string{keyB, keyC}}},
@@ -86,7 +86,9 @@ func TestDoorsEnabledByTheLines(t *testing.T) {
 			if !strings.Contains(tc.conf, "doors.") {
 				b, err := json.Marshal(conf.Config)
 				require.NoError(t, err)
-				assert.Equal(t, tc.want, strings.Contains(string(b), `"doors"`), "without lines nothing is reported: %s", b)
+				off := strings.Contains(tc.conf, "enabled = false")
+				assert.Equal(t, !off, strings.Contains(string(b), `"from_server":true`), "%s", b)
+				assert.Equal(t, !off, strings.Contains(string(b), `"doors"`), "turned off, nothing is reported: %s", b)
 			}
 		})
 	}
@@ -203,10 +205,39 @@ func TestDoorsConfigMistakeKeepsTheClient(t *testing.T) {
 
 func TestReported(t *testing.T) {
 	c := validDoors()
-	assert.Equal(t, 2, doors.Reported(c, 1), "failover")
+	assert.Equal(t, 3, doors.Reported(c, 1), "failover, and doors set from the server")
 	assert.Equal(t, 0, doors.Reported(c, 0), "no device key")
 	c.Enabled = false
 	assert.Equal(t, 0, doors.Reported(c, 1))
+	assert.Equal(t, 3, doors.Reported(clientconfig.DoorsConfig{FromServer: true}, 1), "no lines, doors from the server")
+	assert.Equal(t, 0, doors.Reported(clientconfig.DoorsConfig{FromServer: true}, 0), "no device key")
+}
+
+// Doors come from the server by default only where the server may already run commands and make connections; the file
+// has the last word.
+func TestDoorsFromServerDefault(t *testing.T) {
+	for name, tc := range map[string]struct {
+		conf string
+		want bool
+	}{
+		"nothing":                          {"", true},
+		"commands off":                     {"[remote-commands]\n  enabled = false\n", false},
+		"connections by the server off":    {"[connections]\n  accept_from_server = false\n", false},
+		"commands off, asked for":          {"[remote-commands]\n  enabled = false\n[doors]\n  from_server = true\n", true},
+		"turned off":                       {"[doors]\n  from_server = false\n", false},
+		"all doors off":                    {"[doors]\n  enabled = false\n", false},
+		"all doors off, though asked for":  {"[doors]\n  enabled = false\n  from_server = true\n", false},
+		"enabled = true changes nothing":   {"[doors]\n  enabled = true\n", true},
+		"enabled = true with commands off": {"[remote-commands]\n  enabled = false\n[doors]\n  enabled = true\n", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "rport.conf")
+			require.NoError(t, os.WriteFile(path, []byte("[client]\n  server = 'https://procy.example'\n"+tc.conf), 0o600))
+			conf, err := cli.DecodeConfig(path, nil, false)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, conf.Doors.FromServer)
+		})
+	}
 }
 
 // Several exits: exit_keys, alone or after exit_key; the first is reported as exit_key, for a server before 0.36.

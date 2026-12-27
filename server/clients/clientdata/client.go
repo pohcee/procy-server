@@ -389,6 +389,20 @@ func (c *Client) DoorsConnection() (conn ssh.Conn, ok bool) {
 	return c.Connection, c.DoorsVersion >= 1 && c.ConnectVersion >= 1 && c.DeviceKey != ""
 }
 
+// GetDoorsVersion is what the client said at connect about doors (share/doors).
+func (c *Client) GetDoorsVersion() int {
+	c.flock.RLock()
+	defer c.flock.RUnlock()
+	return c.DoorsVersion
+}
+
+// GetDeviceKey is the fingerprint of the client's device key as it reported it; "" when it has none.
+func (c *Client) GetDeviceKey() string {
+	c.flock.RLock()
+	defer c.flock.RUnlock()
+	return c.DeviceKey
+}
+
 // StorageConnection is the client's connection and whether the client said on that very connection that it takes
 // cloud storage: StorageVersion >= 1 and a SecretsKey that is standard base64 of 32 bytes (an X25519 public key).
 // Only then may put_storage be sent on it; a client before cloud storage logs an unknown request.

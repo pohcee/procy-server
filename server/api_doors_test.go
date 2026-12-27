@@ -597,5 +597,6 @@ func TestDoorsAPIGroups(t *testing.T) {
 // lists only to such a server (a server of 0.35 refuses unknown fields).
 func TestDoorMembersCapability(t *testing.T) {
 	assert.True(t, newDoorsAPI(t).al.statusCapabilities().DoorMembers)
+	assert.True(t, newDoorsAPI(t).al.statusCapabilities().DoorsFromServer)
 	assert.False(t, newStatusTestListener(&chconfig.Config{}, nil).statusCapabilities().DoorMembers)
 }

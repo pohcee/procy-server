@@ -46,6 +46,12 @@ func DecodeConfig(cfgPath string, pFlags *pflag.FlagSet, overrideConfigWithCLIAr
 		return nil, err
 	}
 
+	switch hasEnabled := viperCfg.InConfig("doors.enabled"); {
+	case hasEnabled && !config.Doors.Enabled:
+		config.Doors.FromServer = false // enabled = false turns all of them off
+	case !viperCfg.InConfig("doors.from_server"):
+		config.Doors.SetFromServer(config.RemoteCommands.Enabled, config.Connections.AcceptsServer())
+	}
 	if !viperCfg.InConfig("doors.enabled") {
 		config.Doors.EnableByLines()
 	}

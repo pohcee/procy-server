@@ -2,8 +2,10 @@ package doors
 
 import (
 	"fmt"
+	"net"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/hashicorp/go-version"
@@ -21,6 +23,9 @@ const FirstClientVersion = "0.33.0"
 // file has a [[doors.entry]] or [[doors.exit]] (clientconfig.DoorsConfig.EnableByLines). In its report, enabled = false
 // with such lines is the file's own setting.
 const FirstClientOnByLines = "0.34.0"
+
+// FirstClientManaged is the first release whose client takes doors from the server, without lines in its file.
+const FirstClientManaged = "0.46.0"
 
 // Values of StatusView.Status, in the order in which they are checked: the first that applies is the status.
 const (
@@ -46,6 +51,31 @@ type ClientView struct {
 	Config       *clientconfig.DoorsConfig // its reported [doors]; nil when it reported no configuration
 	Name         string
 	Version      string // of its rport client
+	// TunnelAllowed is its [client] tunnel_allowed, which applies to the doors that the server sets on it as an exit.
+	TunnelAllowed []string
+}
+
+// managed reports whether the server sets v's doors: its file needs no lines for them.
+func (v ClientView) managed() bool {
+	return v.Config != nil && v.Config.FromServer && v.Config.Error == "" && v.DoorsVersion >= sharedoors.VersionManaged
+}
+
+// Values of DeviceStatus.FromServer.
+const (
+	FromServerOn          = "on"           // the server sets the device's doors: nothing has to be done on it
+	FromServerOff         = "off"          // its own settings don't allow that: it needs the lines
+	FromServerNeedsUpdate = "needs_update" // its client is from before that: it needs the lines, or an update
+)
+
+func (v ClientView) fromServer() string {
+	switch {
+	case v.managed():
+		return FromServerOn
+	case olderThan(v, FirstClientManaged):
+		return FromServerNeedsUpdate
+	default:
+		return FromServerOff
+	}
 }
 
 // ClientViewOf is the view of c; the zero view for nil (an unknown device).
@@ -61,6 +91,7 @@ func ClientViewOf(c *clientdata.Client) ClientView {
 	if c.ClientConfiguration != nil {
 		doors := c.ClientConfiguration.Doors
 		v.Config = &doors
+		v.TunnelAllowed = c.ClientConfiguration.Client.TunnelAllowed
 	}
 	return v
 }
@@ -131,7 +162,8 @@ func status(d Door, entry, exit ClientView, reply *sharedoors.Status) (string, s
 	}
 }
 
-func doorsOn(v ClientView) bool { return v.Config != nil && v.Config.Enabled }
+// doorsOn reports whether v's client has doors: its own lines, or the server's.
+func doorsOn(v ClientView) bool { return v.Config != nil && v.Config.Any() }
 
 func updateDetail(role string, v ClientView) string {
 	return fmt.Sprintf("the %s device %s runs rport %s; tunnels between devices need %s or later", role, v.Name, v.Version, FirstClientVersion)
@@ -151,6 +183,44 @@ func noKeyDetail(role string, v ClientView) string {
 	return fmt.Sprintf("the %s device %s can't read its device.key; see its log", role, v.Name)
 }
 
+// linesOn reports whether v's client uses the lines of its own file.
+func linesOn(v ClientView) bool { return v.Config != nil && v.Config.Enabled }
+
+// hasExitLine reports whether the exit's own file lets every one of entries in to d's target.
+func hasExitLine(d Door, exit ClientView, entries ...ClientView) bool {
+	if !linesOn(exit) {
+		return false
+	}
+	for _, e := range entries {
+		if !slices.ContainsFunc(exit.Config.Exit, func(x clientconfig.DoorExit) bool {
+			return sameAddress(x.Target, d.Target) && slices.Contains(x.EntryKeys, e.DeviceKey)
+		}) {
+			return false
+		}
+	}
+	return true
+}
+
+// targetBlocked says that tunnel_allowed of the exit, whose doors the server sets, doesn't allow d's target; "" when it
+// does, or when the target is a name, which only the exit can resolve.
+func targetBlocked(d Door, exit ClientView) string {
+	if len(exit.TunnelAllowed) == 0 {
+		return ""
+	}
+	target, err := sharedoors.ParseAddress(d.Target)
+	if err != nil {
+		return ""
+	}
+	ip, isIP := target.IP()
+	if !isIP {
+		return ""
+	}
+	if ok, err := clientconfig.IPsAllowed(exit.TunnelAllowed, []net.IP{ip.AsSlice()}, strconv.Itoa(target.Port)); err == nil && ok {
+		return ""
+	}
+	return fmt.Sprintf("tunnel_allowed in the rport.conf of the exit device %s doesn't allow %s", exit.Name, d.Target)
+}
+
 // notEnabled is why v, whose client is new enough, takes no doors.
 func notEnabled(role string, v ClientView) string {
 	if v.Config != nil && v.Config.Error != "" {
@@ -164,7 +234,10 @@ func notEnabled(role string, v ClientView) string {
 		if old {
 			detail += ", and enabled = true under [doors]"
 		}
-		return detail
+		if olderThan(v, FirstClientManaged) {
+			return detail + fmt.Sprintf(", or update its rport to %s or later, which takes tunnels from Procy", FirstClientManaged)
+		}
+		return detail + ", or let Procy set its tunnels with from_server = true under [doors]"
 	case old:
 		return fmt.Sprintf("[doors] isn't enabled in the rport.conf of the %s device %s: add enabled = true under [doors], "+
 			"which a client before %s needs", role, v.Name, FirstClientOnByLines)
@@ -182,7 +255,10 @@ func sameAddress(a, b string) bool {
 
 // entryMismatch says which setting of the entry's config differs from d; "" when it matches.
 func entryMismatch(d Door, entry, exit ClientView) string {
-	if !doorsOn(entry) {
+	if entry.managed() {
+		return ""
+	}
+	if !linesOn(entry) {
 		return notEnabled("entry", entry)
 	}
 	i := slices.IndexFunc(entry.Config.Entry, func(e clientconfig.DoorEntry) bool { return sameAddress(e.Listen, d.Listen) })
@@ -236,7 +312,10 @@ func narrowerSources(d Door, entry ClientView) string {
 
 // exitMismatch says which setting of the exit's config differs from d; "" when it matches.
 func exitMismatch(d Door, entry, exit ClientView) string {
-	if !doorsOn(exit) {
+	if exit.managed() && !hasExitLine(d, exit, entry) {
+		return targetBlocked(d, exit)
+	}
+	if !linesOn(exit) {
 		return notEnabled("exit", exit)
 	}
 	found := false

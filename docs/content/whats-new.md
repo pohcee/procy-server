@@ -10,6 +10,15 @@ working with every change listed here: where a feature needs a newer client, it 
 
 ## December 2026
 
+### Tunnels between devices are set up in Procy alone
+
+Creating or changing a tunnel between devices no longer needs lines in `rport.conf` or a restart on either device: you
+enter it once, and Procy sets it up on both devices within seconds. It needs the Procy client 0.46.0 on the devices, and
+server 0.46.0 if you host it yourself. Devices with older clients keep working with their lines, and still need them
+for new tunnels. A device that takes no commands or connections from Procy takes no tunnels between devices from it
+either, and `from_server = false` under `[doors]` fixes a device's tunnels in its own file. See [tunnels between
+devices](/docs/remote-access/tunnels-between-devices/).
+
 ### Shared storage for the whole organization (beta)
 
 One storage place for all sites and people of an organization. Devices copy folders into it, each into its own folder,

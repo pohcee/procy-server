@@ -71,7 +71,7 @@ func TestDoorsVersionReported(t *testing.T) {
 	c, _ := doorsClient(t, t.TempDir(), testDoorsConfig(true))
 	req, err := c.connectionRequest(context.Background())
 	require.NoError(t, err)
-	assert.Equal(t, doors.VersionFailover, req.DoorsVersion)
+	assert.Equal(t, doors.VersionManaged, req.DoorsVersion)
 
 	c, _ = doorsClient(t, t.TempDir(), testDoorsConfig(false))
 	req, err = c.connectionRequest(context.Background())

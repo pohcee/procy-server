@@ -29,8 +29,10 @@ type DeviceStatus struct {
 	Fingerprint string `json:"fingerprint"` // as the device reported it; "" when unknown
 	Status      string `json:"status"`      // a Status… value: listening or ready when nothing is missing
 	Detail      string `json:"detail"`
-	Config      string `json:"config"` // the lines for its rport.conf
-	Open        int    `json:"open"`   // the open connections it is the entry of; 0 for an exit
+	Config      string `json:"config"` // the lines for its rport.conf, which it doesn't need with FromServerOn
+	// FromServer is whether the device takes its doors from the server: a FromServer… value.
+	FromServer string `json:"from_server"`
+	Open       int    `json:"open"` // the open connections it is the entry of; 0 for an exit
 
 	works bool // new connections can go through it, if maybe not as well as they could
 }
@@ -118,7 +120,7 @@ func deviceStatuses(d Door, views DoorViews, replies map[string]EntryReply) []De
 	out := make([]DeviceStatus, 0, len(entries)+len(exits))
 	for _, id := range entries {
 		v := views[id]
-		ds := DeviceStatus{ClientID: id, Role: RoleEntry, Name: v.Name, Fingerprint: v.DeviceKey,
+		ds := DeviceStatus{ClientID: id, Role: RoleEntry, Name: v.Name, Fingerprint: v.DeviceKey, FromServer: v.fromServer(),
 			Config: entryLines(d, v, views), Open: replies[id].Open}
 		ds.Status, ds.Detail = entryStatus(d, id, views, replies)
 		ds.works = ds.Status == StatusListening || ds.Detail == failoverDetail(v.Name)
@@ -126,7 +128,8 @@ func deviceStatuses(d Door, views DoorViews, replies map[string]EntryReply) []De
 	}
 	for _, id := range exits {
 		v := views[id]
-		ds := DeviceStatus{ClientID: id, Role: RoleExit, Name: v.Name, Fingerprint: v.DeviceKey, Config: exitLines(d, v, views)}
+		ds := DeviceStatus{ClientID: id, Role: RoleExit, Name: v.Name, Fingerprint: v.DeviceKey, FromServer: v.fromServer(),
+			Config: exitLines(d, v, views)}
 		ds.Status, ds.Detail = exitStatus(d, id, views)
 		ds.works = ds.Status == StatusReady
 		out = append(out, ds)
@@ -184,7 +187,10 @@ func entryStatus(d Door, id string, views DoorViews, replies map[string]EntryRep
 // groupEntryMismatch says which setting of the entry's config differs from d; "" when it matches. Its keys must
 // include each exit's that is known; an entry that can't switch exits needs only the first's.
 func groupEntryMismatch(d Door, entry ClientView, views DoorViews) string {
-	if !doorsOn(entry) {
+	if entry.managed() {
+		return ""
+	}
+	if !linesOn(entry) {
 		return notEnabled("entry", entry)
 	}
 	i := slices.IndexFunc(entry.Config.Entry, func(e clientconfig.DoorEntry) bool { return sameAddress(e.Listen, d.Listen) })
@@ -220,7 +226,19 @@ func exitStatus(d Door, id string, views DoorViews) (string, string) {
 	if st, detail := deviceProblem(RoleExit, v); st != "" {
 		return st, detail
 	}
-	if !doorsOn(v) {
+	if v.managed() {
+		entries := make([]ClientView, 0, len(d.Entries()))
+		for _, e := range d.Entries() {
+			entries = append(entries, views[e])
+		}
+		if !hasExitLine(d, v, entries...) {
+			if detail := targetBlocked(d, v); detail != "" {
+				return StatusExitNotConfigured, detail
+			}
+		}
+		return StatusReady, ""
+	}
+	if !linesOn(v) {
 		return StatusExitNotConfigured, notEnabled("exit", v)
 	}
 	var keys []string

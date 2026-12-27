@@ -83,7 +83,11 @@ type siteOptions struct {
 	exitConf   func(target, entryKey string) string // replaces the exit's door lines
 	serverConf string                               // more rportd.conf sections
 	clientConf string                               // more rport.conf sections, for the entry and the exit
+	fromServer bool                                 // the clients' files have no door lines: the server sets the door
 }
+
+// ownOnly keeps a client to the doors of its own file.
+const ownOnly = "\n[doors]\n  from_server = false\n"
 
 func startSiteWith(t *testing.T, o siteOptions) *site {
 	root := helpers.FindProjectRoot(t)
@@ -101,12 +105,17 @@ func startSiteWith(t *testing.T, o siteOptions) *site {
 	s.exit.Configure("")
 	entryKey, exitKey := s.entry.DeviceKey(), s.exit.DeviceKey()
 	require.Contains(t, entryKey, "SHA256:")
-	s.entry.Configure(entryConf(s.listen, s.target, exitKey) + o.clientConf)
-	exitExtra := o.exitConf
-	if exitExtra == nil {
-		exitExtra = exitConf
+	if o.fromServer {
+		s.entry.Configure(o.clientConf)
+		s.exit.Configure(o.clientConf)
+	} else {
+		s.entry.Configure(ownOnly + entryConf(s.listen, s.target, exitKey) + o.clientConf)
+		exitExtra := o.exitConf
+		if exitExtra == nil {
+			exitExtra = exitConf
+		}
+		s.exit.Configure(ownOnly + exitExtra(s.target, entryKey) + o.clientConf)
 	}
-	s.exit.Configure(exitExtra(s.target, entryKey) + o.clientConf)
 	t.Cleanup(s.logOnFailure)
 	s.exit.Start()
 	s.entry.Start()
@@ -334,5 +343,93 @@ func TestExitNotConfigured(t *testing.T) {
 			} `json:"today"`
 		}
 		return s.Get("/doors/"+d.ID, &v) == http.StatusOK && v.Today.Failed > 0
+	})
+}
+
+// Neither client's file says anything about the door: it is made, changed and turned off in Procy only, without a
+// restart of a client.
+func TestDoorFromServer(t *testing.T) {
+	s := startSiteWith(t, siteOptions{fromServer: true})
+	s.entry.WaitConnected()
+	s.exit.WaitConnected()
+	d := s.createDoor()
+	s.waitStatus(d.ID, "listening", 30*time.Second)
+	capture := startCapture(t, s.ServerPort)
+	echoBothWays(t, s.listen, payload(1<<20))
+	if capture != nil {
+		assert.False(t, capture.has(t, marker), "the marker isn't readable on the server's client port")
+	}
+
+	var all struct {
+		Devices []struct {
+			Role   string `json:"role"`
+			Status string `json:"status"`
+			From   string `json:"from_server"`
+		} `json:"devices"`
+	}
+	require.Equal(t, http.StatusOK, s.Get("/doors/"+d.ID, &all))
+	require.Len(t, all.Devices, 2)
+	for _, x := range all.Devices {
+		assert.Equal(t, "on", x.From, x.Role)
+	}
+
+	put := func(listen, target string, enabled bool) {
+		t.Helper()
+		require.Equal(t, http.StatusOK, s.Do(http.MethodPut, "/doors/"+d.ID, jsonBody(map[string]any{
+			"name": "warehouse to erp", "entry_client_id": s.entry.ID, "listen": listen, "sources": []string{"127.0.0.0/8"},
+			"exit_client_id": s.exit.ID, "target": target, "enabled": enabled,
+		}), "application/json", nil))
+	}
+	closed := func(addr string) {
+		t.Helper()
+		s.WaitFor("the entry to stop listening on "+addr, 10*time.Second, func() bool {
+			c, err := net.DialTimeout("tcp", addr, time.Second)
+			if err == nil {
+				c.Close()
+			}
+			return err != nil
+		})
+	}
+	old := s.listen
+	s.listen = "127.0.0.1:" + strconv.Itoa(helpers.FreeFixedPort(t))
+	put(s.listen, "127.0.0.1:"+strconv.Itoa(helpers.EchoServer(t)), true)
+	s.waitListening(10 * time.Second)
+	closed(old)
+
+	s.entry.Restart()
+	s.waitListening(10 * time.Second)
+	s.RestartServer()
+	s.entry.WaitConnected()
+	s.exit.WaitConnected()
+	s.waitListening(10 * time.Second)
+
+	put(s.listen, s.target, false)
+	closed(s.listen)
+}
+
+// The exit's tunnel_allowed applies to a door that the server sets.
+func TestDoorFromServerTunnelAllowed(t *testing.T) {
+	s := startSiteWith(t, siteOptions{fromServer: true})
+	s.exit.Configure("")
+	b, err := os.ReadFile(s.exit.Conf)
+	require.NoError(t, err)
+	b = bytes.Replace(b, []byte("[client]\n"), []byte("[client]\n  tunnel_allowed = ['127.0.0.1:1']\n"), 1)
+	require.Contains(t, string(b), "tunnel_allowed")
+	require.NoError(t, os.WriteFile(s.exit.Conf, b, 0o600))
+	s.exit.Restart()
+	d := s.createDoor()
+	got := s.waitStatus(d.ID, "exit_not_configured", 30*time.Second)
+	assert.Contains(t, got.StatusDetail, "tunnel_allowed")
+	s.WaitFor("the entry to listen", 10*time.Second, func() bool {
+		c, err := net.DialTimeout("tcp", s.listen, time.Second)
+		if err != nil {
+			return false
+		}
+		defer c.Close()
+		_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+		_, _ = c.Write([]byte("hello"))
+		got, _ := io.ReadAll(c)
+		assert.Empty(t, got)
+		return true
 	})
 }

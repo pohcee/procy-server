@@ -107,8 +107,8 @@ type ServiceOptions struct {
 }
 
 // Service relays doors' connections and keeps entry clients in sync with their doors. It only checks, relays,
-// counts and records: it never reads a connection's contents, never learns a key and never chooses a target (the
-// clients' configs do).
+// counts and records: it never reads a connection's contents and never learns a private key. Clients that take doors
+// from the server get their targets and each other's keys (fingerprints) from it; the others use only their own configs.
 type Service struct {
 	opts ServiceOptions
 	log  *logger.Logger
@@ -520,6 +520,7 @@ func (s *Service) HandleEntryChannel(entry *clientdata.Client, ch ssh.NewChannel
 	}()
 	exit, err := s.openExit(setup, tid, *d, source, sharedoors.ExitOpen{
 		V: sharedoors.Version, DoorID: d.ID, EntryName: entry.GetName(), ConnectionID: key,
+		Target: d.Target, EntryKey: entry.GetDeviceKey(),
 	})
 	if err != nil {
 		code := exitCode(err)
@@ -965,6 +966,7 @@ func (s *Service) Sync(ctx context.Context, clientID string) {
 		def := sharedoors.Definition{
 			ID: d.ID, Name: d.Name, Listen: d.Listen, Target: d.Target, Sources: sources,
 			ExitName: s.clientName(ctx, d.ExitClientID), MaxConnections: s.opts.Limits.MaxConnections,
+			Shared: len(d.Entries()) > 1,
 		}
 		// the exits whose keys are known, also when there is one: an entry that does failover (version 2) uses only
 		// these, and never a key of its config that none of the door's exits has (one that was removed, say)

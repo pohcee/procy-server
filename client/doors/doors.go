@@ -1,6 +1,7 @@
 // Package doors is the client's side of doors, the tunnels between devices (share/doors/PROTOCOL.md): the entry listens on the addresses
-// its config and the server agree on and sends each connection, encrypted with session.Dial, to the exit it pins;
+// the server and its config agree on and sends each connection, encrypted with session.Dial, to the exit it pins;
 // the exit accepts with session.Accept and dials only the targets of its own config, for the keys of its own config.
+// With [doors] from_server, the server's doors need nothing in the config.
 package doors
 
 import (
@@ -8,11 +9,11 @@ import (
 	"github.com/pohcee/procy-server/share/doors"
 )
 
-// Reported is ConnectionRequest.DoorsVersion: doors.VersionFailover when [doors] is enabled and the client has a
-// device key (connectVersion >= 1), else 0. The config was validated at start.
+// Reported is ConnectionRequest.DoorsVersion: doors.VersionManaged when the client has doors, from its config or from
+// the server, and a device key (connectVersion >= 1), else 0. The config was validated at start.
 func Reported(cfg clientconfig.DoorsConfig, connectVersion int) int {
-	if cfg.Enabled && connectVersion >= 1 {
-		return doors.VersionFailover
+	if cfg.Any() && connectVersion >= 1 {
+		return doors.VersionManaged
 	}
 	return 0
 }

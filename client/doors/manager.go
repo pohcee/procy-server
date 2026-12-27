@@ -67,6 +67,11 @@ type Manager struct {
 	key     session.Key
 	entries map[string]entryConf // by normalized listen address
 	exits   map[string]exitConf  // by normalized target
+	// fromServer is [doors] from_server: doors of a server with doors.VersionManaged need no lines
+	fromServer bool
+	// allowed checks a target the server names against tunnel_allowed and gives the addresses to dial; nil: every such
+	// target is refused
+	allowed func(target string) (addrs []string, ok bool, err error)
 	now     func() time.Time
 	setup   time.Duration // setupTimeout; tests shorten it before the first connection
 	grace   time.Duration // [doors] reconnect_grace; 0: listeners stop when the connection ends
@@ -77,6 +82,8 @@ type Manager struct {
 	gone        Conn                      // the last connection that ended: a late Connected of it is ignored
 	ready       bool                      // the current connection's server has doors
 	failover    bool                      // the current connection's server does failover (doors.VersionFailover)
+	managed     bool                      // the current connection's server sets doors, and this client lets it
+	wanted      map[string]bool           // the addresses of the last Put that aren't in the config; true: shared
 	oldLogged   bool                      // the "server has no doors" line was logged for the current run of such servers
 	listeners   map[string]*listener      // by normalized listen address
 	denials     map[denialKey]int         // at most maxDenialKeys
@@ -135,7 +142,15 @@ func NewManager(cfg clientconfig.DoorsConfig, key session.Key, l *logger.Logger)
 		}
 		m.exits[target.String()] = xc
 	}
+	m.fromServer = cfg.FromServer
 	return m, nil
+}
+
+// AllowTargets gives the check of the targets that the server names for this client as an exit ([client]
+// tunnel_allowed): the addresses to dial, or false. The server reaches nothing through a door that it couldn't reach
+// through a tunnel to this device. Call it before the first connection.
+func (m *Manager) AllowTargets(check func(target string) (addrs []string, ok bool, err error)) {
+	m.allowed = check
 }
 
 // Connected starts a new connection to a server. Listeners of an earlier connection are held for the reconnect grace
@@ -151,8 +166,9 @@ func (m *Manager) Connected(conn Conn, serverDoorsVersion int) {
 	m.conn = conn
 	m.ready = serverDoorsVersion >= doors.Version
 	m.failover = serverDoorsVersion >= doors.VersionFailover
+	m.managed = m.fromServer && serverDoorsVersion >= doors.VersionManaged
 	if !m.ready {
-		if !m.oldLogged {
+		if !m.oldLogged && len(m.entries)+len(m.exits) > 0 {
 			m.log.Infof("Tunnels between devices: the server doesn't support them, so this client doesn't listen for any. " +
 				"Everything else works as before.")
 			m.oldLogged = true
@@ -188,6 +204,7 @@ func (m *Manager) Disconnected(conn Conn) {
 	m.gone = conn
 	m.ready = false
 	m.failover = false
+	m.managed = false
 	m.mu.Unlock()
 	if ready {
 		m.sendDenials(conn)
@@ -241,8 +258,8 @@ func (m *Manager) Put(req doors.Put) doors.PutReply {
 }
 
 // PutOn takes the full list of the entry's doors from the server of conn: it starts, changes and stops listeners,
-// and answers the state of each door. A door is used only when its listen address and target equal those of an
-// entry of this client's config, after normalization. ErrNotReady when conn isn't current or its server has no
+// and answers the state of each door. Unless the server sets this client's doors (from_server), a door is used only when
+// its listen address and target equal those of an entry of this client's config, after normalization. ErrNotReady when conn isn't current or its server has no
 // doors.
 func (m *Manager) PutOn(conn Conn, req doors.Put) (doors.PutReply, error) {
 	m.mu.Lock()
@@ -252,6 +269,7 @@ func (m *Manager) PutOn(conn Conn, req doors.Put) (doors.PutReply, error) {
 	}
 	reply := doors.PutReply{Doors: make([]doors.Status, 0, len(req.Doors))}
 	keep := map[string]bool{}
+	m.wanted = map[string]bool{}
 	for _, d := range req.Doors {
 		st := m.putOneLocked(conn, d, keep)
 		reply.Doors = append(reply.Doors, st)
@@ -283,12 +301,22 @@ func (m *Manager) putOneLocked(conn Conn, d doors.Definition, keep map[string]bo
 	if err != nil {
 		return fail(doors.StateNotConfigured, "listen %q isn't an address: %v", d.Listen, err)
 	}
+	target, targetErr := doors.ParseAddress(d.Target)
 	ec, ok := m.entries[listen.String()]
-	if !ok {
+	switch {
+	case m.managed:
+		if _, isIP := listen.IP(); !isIP || targetErr != nil {
+			return fail(doors.StateError, "listen %q or target %q can't be used", d.Listen, d.Target)
+		}
+		// the server's target and keys; what the file says about the address may still narrow the sources, and make
+		// it a shared one
+		ec.listen, ec.target, ec.shared = listen, target, ec.shared || d.Shared
+		if !ok {
+			m.wanted[listen.String()] = ec.shared
+		}
+	case !ok:
 		return fail(doors.StateNotConfigured, "listen %s isn't in this client's config", listen)
-	}
-	target, err := doors.ParseAddress(d.Target)
-	if err != nil || target != ec.target {
+	case targetErr != nil || target != ec.target:
 		return fail(doors.StateNotConfigured, "target %s differs from this client's config for listen %s (%s)",
 			d.Target, listen, ec.target)
 	}
@@ -299,8 +327,11 @@ func (m *Manager) putOneLocked(conn Conn, d doors.Definition, keep map[string]bo
 	if keep[listen.String()] {
 		return fail(doors.StateError, "another tunnel listens on %s", listen)
 	}
-	def := activeDoor{Definition: d, sources: sources}
+	def := activeDoor{Definition: d, sources: sources, target: target, shared: ec.shared}
 	if def.exits, err = m.candidates(ec, d); err != nil {
+		if m.managed { // nothing is missing in the config: Procy sends the door again when it knows a key
+			return fail(doors.StateError, "%v", err)
+		}
 		return fail(doors.StateNotConfigured, "%v", err)
 	}
 	if l, ok := m.listeners[listen.String()]; ok && l.heldOrOf(conn) {
@@ -323,7 +354,8 @@ func (m *Manager) putOneLocked(conn Conn, d doors.Definition, keep map[string]bo
 	return st
 }
 
-// candidates are the exits of d that ec may use: with a server that does failover, those of d.Exits whose key is in
+// candidates are the exits of d that ec may use: with a server that sets this client's doors, those of d.Exits; with
+// one that does failover, those of d.Exits whose key is in
 // ec's own config, in the server's order (none when it sends no exits); with one that doesn't, the one exit it
 // reaches, pinned to ec's first key.
 func (m *Manager) candidates(ec entryConf, d doors.Definition) ([]candidate, error) {
@@ -338,7 +370,7 @@ func (m *Manager) candidates(ec entryConf, d doors.Definition) ([]candidate, err
 	}
 	var out []candidate
 	for _, x := range d.Exits {
-		if slices.Contains(ec.keys, x.Key) && x.ID != "" && !slices.ContainsFunc(out, func(c candidate) bool { return c.id == x.ID }) {
+		if (m.managed && validKey(x.Key) || !m.managed && slices.Contains(ec.keys, x.Key)) && x.ID != "" && !slices.ContainsFunc(out, func(c candidate) bool { return c.id == x.ID }) {
 			out = append(out, candidate{id: x.ID, name: x.Name, key: x.Key})
 		}
 	}
@@ -351,6 +383,11 @@ func (m *Manager) candidates(ec entryConf, d doors.Definition) ([]candidate, err
 			ec.listen, strings.Join(names, ", "))
 	}
 	return out, nil
+}
+
+func validKey(k string) bool {
+	_, err := session.ParseFingerprint(k)
+	return err == nil
 }
 
 // deny counts a connection refused because of its source.

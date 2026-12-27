@@ -23,7 +23,8 @@ import (
 //     noKeyAgain, doubling up to SyncEvery while it stays so.
 // The same waits bring the doors again to an entry that didn't answer put_doors, and to one that answered a door
 // address_in_use: without them its status would stay so until the next sync of every entry, SyncEvery later.
-// None of this lets a key through that the entry's config doesn't name: the entry checks every key against its own.
+// None of this lets a key through to an entry without [doors] from_server that its config doesn't name: it checks every
+// key against its own.
 
 // noKeyAgain is the first wait before an entry that got a door without any exit's key gets it again; it doubles up
 // to SyncEvery.
