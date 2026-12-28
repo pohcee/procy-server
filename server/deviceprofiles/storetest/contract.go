@@ -127,6 +127,30 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		assert.Equal(t, []string{"Notebooks"}, names(list))
 	})
 
+	t.Run("tunnels", func(t *testing.T) {
+		_, s := setup(t)
+		p := NewProfile("Sites", nil, []string{"c1"})
+		p.Tunnels = []deviceprofiles.Tunnel{{Name: " ERP ", Direction: deviceprofiles.FromDevice, ClientIDs: []string{"c2"},
+			ListenHost: deviceprofiles.ListenLAN, Port: 8080, Sources: []string{"192.0.2.31"}, Target: "127.0.0.1:80"}}
+		require.NoError(t, s.Insert(a, p))
+		require.NotEmpty(t, p.Tunnels[0].ID)
+		assert.Equal(t, "ERP", p.Tunnels[0].Name)
+		assert.True(t, *p.Tunnels[0].Enabled)
+		assert.Equal(t, []string{"192.0.2.31/32"}, p.Tunnels[0].Sources)
+		got, err := s.Get(a, p.ID)
+		require.NoError(t, err)
+		assert.Equal(t, p, got)
+		p.Tunnels[0].Port = 8081
+		_, err = s.Update(a, p)
+		require.NoError(t, err)
+		list, err := s.List(a)
+		require.NoError(t, err)
+		assert.Equal(t, p.Tunnels, list[0].Tunnels)
+		p.Tunnels[0].Target = "nowhere"
+		_, err = s.Update(a, p)
+		assert.ErrorContains(t, err, "tunnels[0]: target")
+	})
+
 	t.Run("limit", func(t *testing.T) {
 		_, s := setup(t)
 		for i := range deviceprofiles.MaxProfiles {

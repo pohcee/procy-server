@@ -4,11 +4,13 @@ import (
 	"context"
 	"sync/atomic"
 
+	"github.com/pohcee/procy-server/server/auditlog"
 	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/cluster"
 	"github.com/pohcee/procy-server/server/deviceprofiles"
+	"github.com/pohcee/procy-server/server/doors"
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
@@ -47,14 +49,40 @@ func (al *APIListener) initDeviceProfiles(ctx context.Context, repos *Repositori
 	if repos.DeviceProfiles == nil || al.dispatcher == nil || al.config.Storage.Role == chconfig.StorageRoleDevice {
 		return
 	}
+	var tunnels *deviceprofiles.Tunnels
+	if al.doors != nil {
+		tunnels = &deviceprofiles.Tunnels{Store: al.doors.store, PerEntry: al.config.Doors.MaxPerClient, Changed: al.profileDoorChanged,
+			Audit: al.auditProfileDoor}
+	}
 	svc, err := deviceprofiles.NewService(ctx, deviceprofiles.Options{Store: repos.DeviceProfiles,
-		Devices: settingsDevices{al.clientService}, Groups: al.clientGroupProvider, Pusher: al.dispatcher, Cluster: c,
+		Devices: settingsDevices{al.clientService}, Groups: al.clientGroupProvider, Pusher: al.dispatcher, Cluster: c, Tunnels: tunnels,
 		MonitoringOff: !al.config.Monitoring.Enabled, Log: al.Logger.Fork("device-settings")})
 	if err != nil {
 		al.Errorf("device profiles are off: %v", err)
 		return
 	}
 	al.deviceProfiles = svc
+}
+
+// profileDoorChanged applies a change of a tunnel that a device profile made.
+func (al *APIListener) profileDoorChanged(ctx context.Context, id string) {
+	if al.doors.service != nil {
+		al.doors.service.Changed(ctx, id)
+	}
+}
+
+// auditProfileDoor records what a device profile did with a tunnel, without a user: who changed the profile (or the
+// device) has an entry of their own.
+func (al *APIListener) auditProfileDoor(ctx context.Context, before, after *doors.Door) {
+	action, d := auditlog.ActionUpdate, after
+	switch {
+	case before == nil:
+		action = auditlog.ActionCreate
+	case after == nil:
+		action, d = auditlog.ActionDelete, before
+	}
+	al.auditLog.Entry(auditlog.ApplicationClientDoor, action).WithContext(ctx).WithID(d.ID).WithClientID(d.EntryClientID).
+		WithRequest(doorAuditValues{Old: before, New: after}).Save()
 }
 
 // deviceSettingsChanged looks at a device's settings soon ("": at those of every device of the organization), after a

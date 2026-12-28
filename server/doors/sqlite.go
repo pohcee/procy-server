@@ -34,7 +34,7 @@ func NewSQLiteStore(db *sqlx.DB, maxPerClient int, l *logger.Logger) *SQLiteStor
 }
 
 const sqliteColumns = `tenant_id, id, name, entry_client_id, listen, sources, exit_client_id, target, enabled,
-	created_at, created_by, updated_at, updated_by`
+	created_at, created_by, updated_at, updated_by, profile_id, profile_tunnel_id, profile_client_id`
 
 // row is a Door as stored: Sources as JSON text.
 type row struct {
@@ -189,6 +189,9 @@ func (s *SQLiteStore) checkEntry(ctx context.Context, tx *sqlx.Tx, tid tenant.ID
 
 func uniqueViolation(err error) error {
 	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed") {
+		if strings.Contains(err.Error(), "profile_id") {
+			return ErrProfileHas
+		}
 		return ErrListenTaken
 	}
 	return err
@@ -218,7 +221,7 @@ func (s *SQLiteStore) Insert(ctx context.Context, d *Door) error {
 		}
 		_, err := tx.NamedExecContext(ctx, `INSERT INTO doors (`+sqliteColumns+`) VALUES (:tenant_id, :id, :name,
 			:entry_client_id, :listen, :sources, :exit_client_id, :target, :enabled, :created_at, :created_by,
-			:updated_at, :updated_by)`, r)
+			:updated_at, :updated_by, :profile_id, :profile_tunnel_id, :profile_client_id)`, r)
 		if err != nil {
 			return uniqueViolation(err)
 		}

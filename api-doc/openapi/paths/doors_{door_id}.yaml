@@ -95,7 +95,7 @@ put:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
     '409':
-      description: '`listen_taken`'
+      description: '`listen_taken`, or `managed_by_profile`: a device profile made the tunnel; change it there'
       content:
         application/json:
           schema:
@@ -137,6 +137,12 @@ delete:
             $ref: ../components/schemas/ErrorPayload.yaml
     '404':
       description: No such tunnel
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: '`managed_by_profile`: a device profile made the tunnel; change it there'
       content:
         application/json:
           schema:

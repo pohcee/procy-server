@@ -129,6 +129,8 @@ type Capabilities struct {
 	// DeviceProfiles: settings of devices are kept on this server (/device-profiles, /clients/{client_id}/settings).
 	// Reported only when true.
 	DeviceProfiles bool `json:"device_profiles,omitempty"`
+	// ProfileTunnels: device profiles have tunnels between devices (tunnels in /device-profiles).
+	ProfileTunnels bool `json:"profile_tunnels,omitempty"`
 }
 
 // FromConfig returns the capabilities offered by a server running with cfg.

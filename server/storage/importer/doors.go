@@ -5,10 +5,11 @@ package importer
 var doorCols = []col{
 	c("id", kText), c("name", kText), c("entry_client_id", kText), c("listen", kText), c("sources", kText), c("exit_client_id", kText),
 	c("target", kText), c("enabled", kBool), c("created_at", kTime), c("created_by", kText), c("updated_at", kTime), c("updated_by", kText),
+	c("profile_id", kText), c("profile_tunnel_id", kText), c("profile_client_id", kText),
 }
 
 // writeDoors copies the doors whose two devices the target has, with their ids. A door whose address on its entry
-// device another door of the target has is skipped.
+// device another door of the target has is skipped. One that a device profile made stays the profile's if the target has the profile.
 func (im *importer) writeDoors(w *writer) error {
 	count := im.count(entDoors)
 	d := im.dbs[fileClients]
@@ -26,6 +27,15 @@ func (im *importer) writeDoors(w *writer) error {
 			count.Skipped++
 			orphans++
 			return nil
+		}
+		if n := len(vals) - 3; vals[n] != "" {
+			ok, err := w.exists("SELECT 1 FROM device_profiles WHERE tenant_id = $1 AND id = $2", vals[n])
+			if err != nil {
+				return err
+			}
+			if !ok {
+				vals[n], vals[n+1], vals[n+2] = "", "", ""
+			}
 		}
 		added, err := w.insertOne("doors", names(doorCols), vals)
 		if err != nil {

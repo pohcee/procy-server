@@ -1,0 +1,62 @@
+type: object
+description: >-
+  A tunnel between devices that each device of the profile gets one of, with the same devices at the other end. The server
+  makes these tunnels (`/doors`), changes them with the profile, and deletes them when the profile no longer has the
+  tunnel or no longer is for the device.
+required:
+  - name
+  - direction
+  - client_ids
+  - listen_host
+  - port
+  - sources
+  - target
+properties:
+  id:
+    type: string
+    description: Made by the server. Send it back in a PUT, so that the devices keep their tunnels; leave it out for a new one
+  name:
+    type: string
+    maxLength: 60
+    description: The device's name follows it in the name of each tunnel
+  enabled:
+    type: boolean
+    default: true
+  direction:
+    type: string
+    enum: [from_device, to_device]
+    description: >-
+      `from_device`: each device of the profile is the entry, and `client_ids` are the exits. `to_device`: each device of
+      the profile is the exit, and `client_ids` are the entries.
+  client_ids:
+    type: array
+    minItems: 1
+    maxItems: 8
+    description: The devices at the other end, in order (failover). A device of the profile that is among them doesn't get the tunnel
+    items:
+      type: string
+  listen_host:
+    type: string
+    description: >-
+      The IP address the entry listens on. With `from_device` also `lan`: each device's own address on the network card of
+      its default route (its client must be 0.47.0 or newer).
+    example: lan
+  port:
+    type: integer
+    description: The port the entry listens on
+  port_to:
+    type: integer
+    description: >-
+      Only with `to_device`: each device gets a port of its own from `port` to `port_to` (up to 1000), and keeps it. Left
+      out: `port`, which is enough for one device
+  sources:
+    type: array
+    description: The addresses and networks that may connect, as in a tunnel's `sources`
+    items:
+      type: string
+    example:
+      - 192.0.2.0/24
+  target:
+    type: string
+    description: What the exit connects to, as in a tunnel's `target`
+    example: 127.0.0.1:11112

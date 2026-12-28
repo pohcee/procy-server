@@ -51,6 +51,8 @@ type Options struct {
 	Devices Devices
 	Groups  Groups
 	Pusher  Pusher
+	// Tunnels makes the tunnels of profiles; nil: profiles have none here.
+	Tunnels *Tunnels
 	// Cluster says which tenants there are and who runs the periodic work; nil: cluster.Standalone.
 	Cluster cluster.Coordinator
 	// Debounce is how long a change waits for more changes before the devices are sent their settings (default 1 s).
@@ -102,6 +104,10 @@ type Service struct {
 	seen map[deviceKey]string
 
 	slots chan struct{}
+
+	// tunnelsDue are the tenants whose tunnels are compared soon; tunnelsRun has one of a tenant at a time
+	tunnelsDue map[tenant.ID]bool
+	tunnelsRun map[tenant.ID]*sync.Mutex
 }
 
 // deviceKey is a device; with id "" every device of the tenant.
@@ -149,7 +155,8 @@ func NewService(life context.Context, o Options) (*Service, error) {
 		life = context.Background()
 	}
 	return &Service{o: o, life: life, dirty: map[tenant.ID]*batch{}, waiting: map[deviceKey]job{},
-		retried: map[deviceKey]int{}, seen: map[deviceKey]string{}, slots: make(chan struct{}, pushParallel)}, nil
+		retried: map[deviceKey]int{}, seen: map[deviceKey]string{}, slots: make(chan struct{}, pushParallel),
+		tunnelsDue: map[tenant.ID]bool{}, tunnelsRun: map[tenant.ID]*sync.Mutex{}}, nil
 }
 
 // Store is the service's store.
@@ -227,6 +234,7 @@ func (s *Service) fire(tid tenant.ID) {
 }
 
 func (s *Service) plan(tid tenant.ID, all bool, ids map[string]bool) {
+	s.tunnelsSoon(tid, tunnelsDelay)
 	ctx := tenant.WithID(s.life, tid)
 	jobs, err := s.jobs(ctx, all, ids)
 	if err != nil {
@@ -289,6 +297,7 @@ func (s *Service) send(ctx context.Context, k deviceKey) {
 	s.mu.Lock()
 	delete(s.retried, k)
 	s.mu.Unlock()
+	s.tunnelsSoon(k.tid, tunnelsDelay) // the device said its addresses
 }
 
 func (s *Service) retry(k deviceKey) {

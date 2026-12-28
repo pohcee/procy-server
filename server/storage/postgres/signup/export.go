@@ -32,7 +32,7 @@ var exportQueries = []struct {
 	{"clients", `SELECT id, client_auth_id, disconnected_at, details::json AS details FROM clients WHERE tenant_id = $1 ORDER BY id`},
 	{"client_groups", `SELECT id, description, params::json AS params, allowed_user_groups::json AS allowed_user_groups
 		FROM client_groups WHERE tenant_id = $1 ORDER BY id`},
-	{"device_profiles", `SELECT p.id, p.name, p.description, p.position, p.settings::json AS settings, p.created_at, p.created_by,
+	{"device_profiles", `SELECT p.id, p.name, p.description, p.position, p.settings::json AS settings, p.tunnels::json AS tunnels, p.created_at, p.created_by,
 		p.updated_at, p.updated_by,
 		coalesce((SELECT json_agg(g.group_id ORDER BY g.group_id) FROM device_profile_groups g WHERE g.tenant_id = p.tenant_id AND g.profile_id = p.id), '[]') AS client_group_ids,
 		coalesce((SELECT json_agg(c.client_id ORDER BY c.client_id) FROM device_profile_clients c WHERE c.tenant_id = p.tenant_id AND c.profile_id = p.id), '[]') AS client_ids
@@ -41,7 +41,7 @@ var exportQueries = []struct {
 	{"stored_tunnels", `SELECT id, client_id, created_at, name, scheme, remote_ip, remote_port, public_port, acl,
 		further_options::json AS further_options FROM stored_tunnels WHERE tenant_id = $1 ORDER BY client_id, id`},
 	{"doors", `SELECT d.id, d.name, d.entry_client_id, d.listen, d.sources::json AS sources, d.exit_client_id, d.target, d.enabled,
-		d.created_at, d.created_by, d.updated_at, d.updated_by,
+		d.created_at, d.created_by, d.updated_at, d.updated_by, d.profile_id,
 		coalesce((SELECT json_agg(json_build_object('client_id', m.client_id, 'role', m.role, 'position', m.position) ORDER BY m.role, m.position)
 			FROM door_members m WHERE m.tenant_id = d.tenant_id AND m.door_id = d.id), '[]') AS members
 		FROM doors d WHERE d.tenant_id = $1 ORDER BY d.name, d.id`},

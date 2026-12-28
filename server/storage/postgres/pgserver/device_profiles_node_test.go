@@ -3,8 +3,10 @@ package pgserver
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -122,4 +124,57 @@ func TestDeviceProfilesInCluster(t *testing.T) {
 	stop()
 	s.settingsClient(doorEntry, addr, false)
 	s.eventually("it refuses them", 20*time.Second, func() bool { return s.settings(doorEntry).State == deviceprofiles.StateRefused })
+}
+
+// Two api processes: each device of a profile gets its tunnel once, it carries connections, follows the profile, and
+// ends with it.
+func TestProfileTunnelsInCluster(t *testing.T) {
+	s := newDoorSite(t)
+	s.node(nodeSettings{nodeID: "api-2", cluster: s.certs.cluster(t, "api-2", "", peer.RoleAPI)})
+	s.apiNode(doorsOn)
+	fromServer := clientconfig.DoorsConfig{Enabled: true, FromServer: true}
+	s.client(doorEntry, s.deviceNode("dev-a", "device", doorsOn), fromServer)
+	s.client(doorExit, s.deviceNode("dev-b", "device", doorsOn), fromServer)
+	_, port, err := net.SplitHostPort(s.listen)
+	require.NoError(t, err)
+	listen, err := strconv.Atoi(port)
+	require.NoError(t, err)
+	tunnel := map[string]any{"name": "ERP", "direction": "from_device", "client_ids": []string{doorExit}, "listen_host": "127.0.0.1", "port": listen,
+		"sources": []string{"127.0.0.0/8"}, "target": s.target.Addr().String()}
+	in := map[string]any{"name": "Sites", "client_ids": []string{doorEntry, doorExit}, "tunnels": []any{tunnel}}
+	code, out := s.api.do(t, http.MethodPost, "/device-profiles", s.token, in)
+	require.Equal(t, http.StatusCreated, code, out["_raw"])
+	p := out["data"].(map[string]any)
+	path := "/device-profiles/" + p["id"].(string)
+	tunnel["id"] = p["tunnels"].([]any)[0].(map[string]any)["id"]
+
+	doors := func() []any {
+		code, out := s.api.do(t, http.MethodGet, "/doors", s.token, nil)
+		require.Equal(t, http.StatusOK, code, out["_raw"])
+		list, _ := out["data"].([]any)
+		return list
+	}
+	s.eventually("the tunnel is there", 20*time.Second, func() bool { return len(doors()) == 1 })
+	id := doors()[0].(map[string]any)["id"].(string)
+	s.waitStatus(id, "listening", 20*time.Second)
+	assert.Equal(t, "Sites", s.door(id)["profile_name"])
+	lan, target := s.open()
+	send(t, lan, target, markedPayload(1<<20))
+
+	tunnel["enabled"] = false
+	code, out = s.api.do(t, http.MethodPut, path, s.token, in)
+	require.Equal(t, http.StatusOK, code, out["_raw"])
+	s.waitStatus(id, "disabled", 20*time.Second)
+	s.eventually("the entry stops listening", 20*time.Second, func() bool { return !s.listens() })
+	delete(tunnel, "enabled")
+	code, out = s.api.do(t, http.MethodPut, path, s.token, in)
+	require.Equal(t, http.StatusOK, code, out["_raw"])
+	s.waitStatus(id, "listening", 20*time.Second)
+
+	code, _ = s.api.do(t, http.MethodDelete, path, s.token, nil)
+	require.Equal(t, http.StatusNoContent, code)
+	s.eventually("the tunnel is gone", 20*time.Second, func() bool { return len(doors()) == 0 && !s.listens() })
+	var n int
+	require.NoError(t, s.db.Owner.Get(&n, "SELECT count(*) FROM auditlog WHERE application = 'client.door' AND action = 'create'"))
+	assert.Equal(t, 1, n, "made once, not by each api process")
 }
