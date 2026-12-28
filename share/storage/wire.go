@@ -133,7 +133,11 @@ const (
 	BackupFailed     = "failed"      // won't be tried again until the next run (e.g. no set, or it changed)
 )
 
-// BackupRun is the state of a backup's last run.
+// BackupRun is the state of a backup's last run. Files and Bytes are the set's files as they are in the bucket: the
+// objects below prefix + Set (+ "/" for a folder) whose names don't end with "/", and the sum of their sizes; skipped
+// files and links aren't uploaded or counted. An empty folder in the set gets a "folder/" object of 0 bytes, as with
+// copies; those aren't counted. Each RunRequested is acted on once; a newer one that comes while a run goes is taken
+// by that run (Requested changes). MadeAt and Files/Bytes are set while the run waits for the set to be finished.
 type BackupRun struct {
 	// Requested is the RunRequested that started it: which run of the server's this is.
 	Requested time.Time `json:"requested"`
