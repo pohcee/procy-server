@@ -27,7 +27,9 @@ properties:
     items:
       $ref: DeviceProfileTunnel.yaml
   storage:
-    description: The copies and cloud drives that each of its devices gets (servers with the `profile_storage` capability)
+    description: >-
+      The copies, cloud drives and backups that each of its devices gets (servers with the `profile_storage`
+      capability; backups with `backups`)
     allOf:
       - $ref: DeviceProfileStorage.yaml
   created_at:
@@ -87,7 +89,7 @@ properties:
       properties:
         kind:
           type: string
-          enum: [copy, drive]
+          enum: [copy, drive, backup]
         item_id:
           type: string
           description: The `id` in `storage`
@@ -95,7 +97,9 @@ properties:
           type: string
         id:
           type: string
-          description: The device's copy or cloud drive (`/clients/{client_id}/storage`); "" when there is none
+          description: >-
+            The device's copy or cloud drive (`/clients/{client_id}/storage`) or backup (`/backups/{backup_id}`); ""
+            when there is none
         prefix:
           type: string
           description: Its folder in the location

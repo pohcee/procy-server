@@ -1,11 +1,12 @@
 type: object
-description: A copy or cloud drive that uses a storage location, shared storage, or another storage location
+description: A copy, cloud drive or backup that uses a storage location, shared storage, or another storage location
 properties:
   kind:
     type: string
     enum:
       - copy
       - drive
+      - backup
       - shared_storage
       - location
     description: >-

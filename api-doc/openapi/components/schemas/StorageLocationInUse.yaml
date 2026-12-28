@@ -1,8 +1,9 @@
 type: object
 description: >-
-  The answer (409) to the deletion of a storage location that copies or cloud drives still use, or that shared
-  storage is on in. `errors` has code
-  `location_in_use`.
+  The answer (409) to the deletion or change of a storage location that copies, cloud drives or backups still use,
+  or that shared storage is on in; also to turning `add_only` on while items it doesn't allow use the location, or
+  off (or `access` to `device`) while backups use it. `errors` has code `location_in_use`; `used_by` lists the items
+  in the way.
 properties:
   errors:
     type: array

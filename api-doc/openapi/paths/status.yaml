@@ -171,6 +171,19 @@ get:
                         description: >-
                           Cloud storage: storage locations, copies of folders to them and cloud drives (`/storage`
                           and `/clients/{client_id}/storage`). Present only when true.
+                      backups:
+                        type: boolean
+                        description: >-
+                          Backups: the newest set of a device folder copied to an add-only storage location on a
+                          schedule (`/backups`, schedules of type `backup`, `storage.backups` in `/device-profiles`,
+                          `add_only` and access `procy` of storage locations). Present only when true.
+                      storage_procy_account:
+                        type: string
+                        description: >-
+                          The server's Google account for customers (`[cloud_storage] customer_account`): the email an
+                          organization gives access to its bucket for a storage location without a key (access
+                          `procy`). Left out when not set.
+                        example: procy-customers@example-project.iam.gserviceaccount.com
                       shared_storage:
                         type: boolean
                         description: >-

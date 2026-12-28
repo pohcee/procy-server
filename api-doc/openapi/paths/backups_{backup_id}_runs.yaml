@@ -1,0 +1,38 @@
+get:
+  tags:
+    - Cloud Storage
+  summary: List the runs of a backup
+  description: |-
+    Newest first, at most 100. Whoever can see the backup's device.
+  operationId: BackupRunsList
+  parameters:
+    - name: backup_id
+      in: path
+      description: backup ID
+      required: true
+      schema:
+        type: string
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: ../components/schemas/BackupRun.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such backup, its device isn't visible, or cloud storage is turned off on this server
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

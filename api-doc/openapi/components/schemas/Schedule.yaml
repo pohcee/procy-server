@@ -23,8 +23,23 @@ properties:
     example: '* * * * *'
   type:
     type: string
-    description: '''command'', ''script'' or ''library'''
+    description: >-
+      'command', 'script', 'library' or 'backup'. A 'backup' schedule runs one backup (`backup_id`) or the backups
+      that a device profile's entry made on all its devices (`profile_backup_id`), exactly one of the two; `client_ids`,
+      `group_ids`, `tags`, `command` and `script` are not used. Only administrators may make or change one. Each run is
+      a multi-job with one job per device: `running` until the backup's run ends (a device that isn't connected starts
+      when it connects), then `successful` (summary e.g. `2026-12-28_nightly: 1532 files, 5.4 GB, 14m37s` or `nothing
+      new: 2026-12-28_nightly was copied before`) or `failed` (why). A backup whose run is still going is skipped (its
+      job says so).
     example: command
+  backup_id:
+    type: string
+    description: The backup to run (`/backups/{backup_id}`), only for type 'backup'
+  profile_backup_id:
+    type: string
+    description: >-
+      The `id` of a device profile's entry in `storage.backups`: runs the backups it made on all the profile's devices.
+      Only for type 'backup'
   library_entry_id:
     type: string
     description: >-

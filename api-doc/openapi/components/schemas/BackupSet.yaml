@@ -1,0 +1,59 @@
+type: object
+description: A set that a backup copied to the bucket
+properties:
+  id:
+    type: string
+  name:
+    type: string
+    example: 2026-12-28_nightly
+  made_at:
+    type: string
+    format: date-time
+  completed_at:
+    type: string
+    format: date-time
+    nullable: true
+  files:
+    type: integer
+    format: int64
+    example: 1532
+  bytes:
+    type: integer
+    format: int64
+    example: 5368709120
+  state:
+    type: string
+    enum:
+      - complete
+      - smaller
+      - deleting
+      - deleted
+    description: >-
+      `smaller`: less than half the bytes of the set before it. `deleting`: the server deletes its objects; a deletion
+      that fails is tried again (`message` says why).
+  kept_as:
+    type: string
+    enum:
+      - weekly
+      - latest
+      - ''
+    description: >-
+      `weekly`: the newest set of a kept week (also when it is kept for both). `latest`: one of the newest
+      `keep_latest`. `""`: deleted or being deleted, or made in another location or folder of the backup than its
+      current one.
+  accepted:
+    type: boolean
+    description: A smaller set that was accepted
+  bucket:
+    type: string
+    example: example-backups
+  prefix:
+    type: string
+    description: Where its objects are, `prefix` + `name` (+ `/…` for a folder)
+    example: procy/web-01/Nightly/
+  deleted_at:
+    type: string
+    format: date-time
+    nullable: true
+  message:
+    type: string

@@ -1,7 +1,7 @@
 type: object
 description: >-
   A storage location (a folder of a Google Cloud Storage bucket) as it is created or replaced. A PUT replaces all
-  settings; its key may be left out to keep the stored one.
+  settings; its key and `add_only` may be left out to keep the stored ones.
 required:
   - name
   - bucket
@@ -26,11 +26,16 @@ properties:
     enum:
       - key
       - device
+      - procy
     default: key
     description: >-
       `key`: the server makes short-lived tokens from the service account key, downscoped to the bucket and prefix,
       and sends them to devices. `device`: each device uses its own Google credentials; the location has no key.
-      Switching a location to `device` drops its key.
+      Switching a location to `device` drops its key. `procy`: no key; the server makes the tokens of its own Google
+      account for customers (`storage_procy_account` in `GET /status`; otherwise 400 `procy_unavailable`). The
+      organization gives that account access to the bucket (Storage Object Admin, and reading the bucket's labels)
+      and marks the bucket with the label `procy-organization=<organization id>` (403 `bucket_not_marked` without
+      it). Devices see a `procy` location as `key`.
   key:
     type: string
     writeOnly: true
@@ -38,3 +43,11 @@ properties:
       The service account key (JSON) with an RSA private key and Google's `token_uri`. Required for a new `key`
       location; left out (or `""`) of a PUT, the stored key is kept. Must be empty for `device`. Kept encrypted in
       the vault (which must be unlocked) and never answered or written to the audit log.
+  add_only:
+    type: boolean
+    default: false
+    description: >-
+      Devices may add files and read them, but never replace or delete one (their write tokens are Google's
+      objectCreator and objectViewer). Only for `key` and `procy` (400 `invalid_storage` for `device`). Only upload
+      copies that keep deleted files, download copies, read-only cloud drives and backups may use it; a backup needs
+      one. Left out of a PUT, the location's value is kept.

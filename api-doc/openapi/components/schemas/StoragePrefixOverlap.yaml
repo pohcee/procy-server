@@ -1,9 +1,9 @@
 type: object
 description: >-
-  The answer (409) to a copy or cloud drive whose folder overlaps another copy or cloud drive of the same storage
-  location (on any device of the organization): the same folder, one inside it or one around it (`""` overlaps
-  everything), where at least one of the two writes to the bucket (a copy that uploads or syncs both ways, a cloud
-  drive that isn't read-only). `errors` has code `prefix_overlap`; `used_by` lists the copies and drives in the way.
+  The answer (409) to a copy, cloud drive or backup whose folder overlaps another item of the same storage location
+  (on any device of the organization): the same folder, one inside it or one around it (`""` overlaps everything),
+  where at least one of the two writes to the bucket (a copy that uploads or syncs both ways, a cloud drive that
+  isn't read-only, a backup). `errors` has code `prefix_overlap`; `used_by` lists the items in the way.
 properties:
   errors:
     type: array

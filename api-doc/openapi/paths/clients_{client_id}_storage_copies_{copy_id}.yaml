@@ -84,7 +84,8 @@ put:
               data:
                 $ref: ../components/schemas/StorageCopy.yaml
     '400':
-      description: '`invalid_storage`: invalid copy; the title starts with the field'
+      description: >-
+        `invalid_storage`: invalid copy; the title starts with the field. `add_only`: the location is add-only and only upload copies that keep deleted files and download copies may use it
       content:
         application/json:
           schema:

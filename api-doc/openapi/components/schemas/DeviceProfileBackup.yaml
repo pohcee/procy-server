@@ -1,0 +1,73 @@
+type: object
+description: >-
+  A backup that each device of the profile gets (fields as in `/backups`). A change goes to every device's backup;
+  whether a backup is paused stays each device's.
+required:
+  - name
+  - location_id
+  - prefix
+  - source_path
+properties:
+  id:
+    type: string
+    description: Made by the server. Send it back in a PUT, so that the devices keep theirs; leave it out for a new one
+  name:
+    type: string
+    minLength: 1
+    maxLength: 100
+    example: Nightly
+  location_id:
+    type: string
+    description: An add-only storage location of the organization (400 `add_only`); not shared storage
+  prefix:
+    type: string
+    maxLength: 200
+    description: >-
+      The folder in the location; `{device}` as the whole name of one folder is required (400 `device_folder`) and
+      becomes a folder of the device's own, as for copies.
+    example: '{device}/Nightly/'
+  source_path:
+    type: string
+    description: An absolute folder on the devices
+    example: D:\Backups
+  pattern:
+    type: string
+    default: '*'
+    description: Which entries of `source_path` are sets, as in `/backups`
+  settle_s:
+    type: integer
+    minimum: 60
+    maximum: 86400
+    default: 600
+  rate_kbps:
+    type: integer
+    minimum: 0
+    maximum: 10000000
+    default: 0
+    description: 0 is no limit
+  skip:
+    type: array
+    maxItems: 100
+    items:
+      type: string
+      maxLength: 256
+  keep_weekly:
+    type: integer
+    minimum: 0
+    maximum: 52
+    default: 4
+    description: Not 0 together with `keep_latest`
+  keep_latest:
+    type: integer
+    minimum: 0
+    maximum: 100
+    default: 0
+  alert_after_h:
+    type: integer
+    minimum: 0
+    maximum: 8760
+    default: 192
+    description: 0 = off
+  paused:
+    type: boolean
+    default: false

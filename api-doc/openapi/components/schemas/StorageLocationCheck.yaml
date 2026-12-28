@@ -3,7 +3,10 @@ description: >-
   What a storage location's key may do in its bucket and folder. For a `key` location the server, with the key's own
   token, lists one object under the prefix, writes and deletes a 1-byte `<prefix>.procy-check-<random>` and reads
   the bucket's soft delete policy. A `device` location answers only `{"device": true}`: each device checks its own
-  access (see its copies' and drives' status).
+  access (see its copies' and drives' status). A `procy` location is checked the same way with the server's account
+  for customers, after reading the bucket's label (`marked`). An add-only location is checked with the location's own
+  access, and in between the server tries to delete the check object with a device's add-only token
+  (`device_delete`).
 properties:
   read:
     type: boolean
@@ -22,3 +25,17 @@ properties:
   device:
     type: boolean
     description: Only for a `device` location, then the only field
+  add_only:
+    type: boolean
+    description: The location is add-only (true); left out otherwise
+  device_delete:
+    type: boolean
+    nullable: true
+    description: >-
+      Add-only locations only: whether a device's add-only token could delete the check object; `false` is the good
+      result. `null` when it couldn't be tried (e.g. writing failed)
+  marked:
+    type: boolean
+    description: >-
+      `procy` locations only: the bucket has the label `procy-organization=<organization id>`. When false, `error`
+      says the command that sets it, and nothing else is tried

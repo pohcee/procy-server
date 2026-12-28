@@ -62,8 +62,9 @@ tags:
   - name: Cloud Storage
     description: >-
       Storage locations (folders of the customer's Google Cloud Storage buckets), copies of device folders and shared
-      drives to them, and cloud drives (a location as a drive on a device). File contents go directly between the
-      devices and the bucket; Procy servers never receive them. On unless rportd.conf has
+      drives to them, cloud drives (a location as a drive on a device), and backups (the newest set of files that a
+      device's own backup software made, copied to an add-only location on a schedule; `GET /status` reports `"backups": true` when present).
+      File contents go directly between the devices and the bucket; Procy servers never receive them. On unless rportd.conf has
       `[cloud_storage] enabled = false`; then every route answers 404 (`GET /status` reports `"storage": true` when
       on).
   - name: Shared Storage
@@ -585,6 +586,22 @@ paths:
     $ref: paths/clients_{client_id}_storage_drives.yaml
   /clients/{client_id}/storage/drives/{drive_id}:
     $ref: paths/clients_{client_id}_storage_drives_{drive_id}.yaml
+  /backups:
+    $ref: paths/backups.yaml
+  /backups/{backup_id}:
+    $ref: paths/backups_{backup_id}.yaml
+  /backups/{backup_id}/run:
+    $ref: paths/backups_{backup_id}_run.yaml
+  /backups/{backup_id}/pause:
+    $ref: paths/backups_{backup_id}_pause.yaml
+  /backups/{backup_id}/resume:
+    $ref: paths/backups_{backup_id}_resume.yaml
+  /backups/{backup_id}/accept:
+    $ref: paths/backups_{backup_id}_accept.yaml
+  /backups/{backup_id}/runs:
+    $ref: paths/backups_{backup_id}_runs.yaml
+  /backups/{backup_id}/sets:
+    $ref: paths/backups_{backup_id}_sets.yaml
   /clients/{client_id}/ssh-username:
     $ref: paths/clients_{client_id}_ssh-username.yaml
   /credentials/convert-legacy:

@@ -1,0 +1,44 @@
+post:
+  tags:
+    - Cloud Storage
+  summary: Pause a backup
+  description: |-
+    Sets `paused`. A paused backup sends no alerts and starts no runs (a schedule's run records it as failed: "the
+    backup is paused"). No body. Answers the backup. Administrators only. Written to the audit log
+    (`storage.backup`, `pause`).
+  operationId: BackupPause
+  parameters:
+    - name: backup_id
+      in: path
+      description: backup ID
+      required: true
+      schema:
+        type: string
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/Backup.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such backup, its device isn't visible, or cloud storage is turned off on this server
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

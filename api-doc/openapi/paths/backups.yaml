@@ -1,0 +1,93 @@
+get:
+  tags:
+    - Cloud Storage
+  summary: List the backups
+  description: |-
+    Every backup of the devices the user can see (administrators: all), with its state, last run, newest set and
+    what is kept.
+  operationId: BackupsList
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: ../components/schemas/Backup.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: Cloud storage is turned off on this server
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+post:
+  tags:
+    - Cloud Storage
+  summary: Create a backup
+  description: |-
+    Copies the newest set (a folder or file in `source_path` that matches `pattern`) of a device to a folder of an
+    add-only storage location, when a schedule of type `backup` fires or on Run now. Keeps one set per week
+    (`keep_weekly`) or the newest few (`keep_latest`), and emails administrators when sets stop arriving
+    (`alert_after_h`). The device's client must be 0.50.0 or newer to be sent it (`state` `unsupported` before).
+    Administrators only. Written to the audit log (`storage.backup`).
+  operationId: BackupCreate
+  requestBody:
+    content:
+      application/json:
+        schema:
+          $ref: ../components/schemas/BackupInput.yaml
+    required: true
+  responses:
+    '201':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/Backup.yaml
+    '400':
+      description: >-
+        `invalid_storage`: invalid backup; the title starts with the field (`source_path: …`). `add_only`:
+        the location isn't add-only (`location_id: a backup needs an add-only storage location`)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator, or no access to the client
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such client, or cloud storage is turned off on this server
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: >-
+        `prefix_overlap`: the folder overlaps another copy, cloud drive or backup of the location (the answer
+        lists them in `used_by`)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/StoragePrefixOverlap.yaml

@@ -598,8 +598,9 @@ Emails to the organization's administrators, in their language, once per inciden
 
 ## Schedules of type backup
 
-`POST /schedules` with `"type": "backup"` and `details` `{"backup_id": "b9d2…"}`, or `{"profile_backup_id": "…"}` for
-the backups that a device profile's entry made on all its devices (exactly one of the two; `client_ids`, `group_ids`,
+`POST /schedules` with `"type": "backup"` and `"backup_id": "b9d2…"`, or `"profile_backup_id": "…"` for the backups
+that a device profile's entry made on all its devices (fields of the schedule itself, like `library_entry_id`; exactly
+one of the two; `client_ids`, `group_ids`,
 `tags`, `command`, `script` are not used). Only administrators may make or change one. Each run is a multi-job with
 one job per device, in the run history: the job is `running` until the backup's run ends, then `successful` (result
 summary e.g. `"2026-12-28_nightly: 1532 files, 5.4 GB, 14m37s"`, or `"nothing new: 2026-12-28_nightly was copied
@@ -622,5 +623,5 @@ device leaving the profile, or the entry going, deletes the device's backup sett
 
 ## Status
 
-`GET /status` adds `"backups": true` (this server has backups) and `"storage_procy_account": "<email>"` (the account for
+`GET /status` adds to `capabilities` `"backups": true` (this server has backups) and `"storage_procy_account": "<email>"` (the account for
 locations without a key; left out when `[cloud_storage] customer_account` isn't set).
