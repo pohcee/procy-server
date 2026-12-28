@@ -2,7 +2,7 @@
 title: "Postgres et clusters (aperçu)"
 weight: 60
 slug: postgres
-source_hash: d489ac0e4e3fc4d56243cd0a467ce4d937677b34590caf7eced5039d43a79dbf
+source_hash: 4ff668a3b3a616d4fa77bb22f6c4e022e269aaeea5ecb5fd059a305e72bb7bbf
 ---
 {{< toc >}}
 
@@ -139,6 +139,24 @@ et que le rôle des appareils ait des droits sur `device_access_policies(text)` 
 y lisent quels appareils nécessitent une approbation, afin de leur refuser les ports publics, et enregistrent, à la
 connexion de chaque appareil, les groupes d’appareils soumis à approbation auxquels il correspond. D’ici là, le serveur
 refuse d’activer les demandes d’accès.
+
+### Mise à niveau vers la 0.50 {#upgrading-to-050}
+
+La 0.50 ajoute les [sauvegardes](/docs/devices/backups/), les emplacements de stockage en ajout seul et les emplacements
+sans clé. `rportd migrate` ajoute les colonnes `add_only` et `keyless` à `storage_locations`, les tables
+`storage_backups`, `storage_backup_runs`, `storage_backup_sets`, `storage_backup_objects`, `storage_backup_alerts` et
+`storage_backup_reports`, et une nouvelle version de `device_storage_report`. Rien de nouveau pour le rôle des appareils.
+
+Un nœud en 0.49 à côté d’un nœud en 0.50 ne lit aucune des nouvelles tables. Il ne connaît pas les emplacements en ajout
+seul : les jetons qu’il crée pour eux permettent donc aux appareils de modifier et de supprimer des fichiers. Et il ne
+crée aucun jeton pour les emplacements sans clé. Mettez à niveau tous les nœuds avant d’activer **Les appareils peuvent
+seulement ajouter des fichiers** ou d’ajouter des sauvegardes.
+
+### Revenir de la 0.50 à la 0.49 {#going-back-from-050-to-049}
+
+La 0.49 démarre sur la base de données de la 0.50 sans SQL : remettez l’ancienne version sur un nœud après l’autre. Les
+sauvegardes s’arrêtent, et les emplacements en ajout seul se comportent comme des emplacements ordinaires, comme
+ci-dessus. Les sauvegardes déjà copiées restent dans le bucket.
 
 ### Mise à niveau vers la 0.49 {#upgrading-to-049}
 

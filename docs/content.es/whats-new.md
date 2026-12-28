@@ -2,7 +2,7 @@
 title: "Novedades"
 weight: 5
 slug: whats-new
-source_hash: 4da891040f99c8667bfae2887580eeca3c34800ddd861b0803dac65c13ab718f
+source_hash: 859c2c33c8bec22d9070da55cb7cd87843b3680682cdde713f87aaff18759d21
 ---
 {{< toc >}}
 
@@ -12,7 +12,22 @@ funcionando con todos los cambios de esta lista: cuando una función necesita un
 
 ## Diciembre de 2026 {#december-2026}
 
-### Perfiles de dispositivos: copias y unidades en la nube para cada dispositivo {#device-profiles-copies-and-cloud-drives-for-each-device}
+### Copias de seguridad: copiar las de los dispositivos, una por semana (beta) {#backups-copy-the-backups-that-devices-make-and-keep-one-per-week-beta}
+
+La nueva sección **Copias de seguridad** copia la copia de seguridad más reciente que un dispositivo ya hace en una
+carpeta, como una copia nocturna, a tu propio bucket de Google Cloud Storage según una programación. Procy espera a que
+la copia esté terminada, comprueba en el bucket que llegaron todos los archivos, conserva por defecto una copia por
+semana durante 4 semanas (o las más recientes) y solo borra las copias que copió él mismo. No se borra nada mientras la
+copia más reciente sea más pequeña de lo habitual, hasta que un administrador la acepte. Los administradores reciben un
+correo cuando las copias dejan de llegar. Las copias de seguridad van a una ubicación de almacenamiento **de solo
+añadir**: allí los dispositivos pueden añadir archivos, pero nunca cambiarlos ni borrarlos. Una ubicación ahora también
+puede usar **La cuenta de Google de Procy** en lugar de una clave: das acceso a esa cuenta a tu bucket y etiquetas el
+bucket con el id de tu organización. Las programaciones ahora pueden ejecutarse en su propia zona horaria, con
+`CRON_TZ=`. Procy copia las copias de seguridad; no las hace. Requiere el cliente de Procy 0.50.0 en los dispositivos, y
+el servidor 0.50.0 si lo alojas tú. Consulta [copias de seguridad](/docs/devices/backups/) y
+[programaciones](/docs/automation/schedules/#time-zones).
+
+### Perfiles de dispositivos: copias y unidades en la nube por dispositivo {#device-profiles-copies-and-cloud-drives-for-each-device}
 
 Un [perfil de dispositivos](/docs/devices/device-profiles/#cloud-storage) ahora puede dar a cada uno de sus dispositivos copias al
 almacenamiento en la nube y unidades en la nube: se configuran una vez, para todos los dispositivos de un grupo y los que se

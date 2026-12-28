@@ -2,7 +2,7 @@
 title: "Modello di autorizzazioni: ruoli e permessi"
 weight: 40
 slug: "permissions-model"
-source_hash: ef7a061fdf56a47dbc89ed0b00883ad32c2b8d7ad7ab22a83299fdff8422b575
+source_hash: 66d0b21225c17db40d2f198245c31d6cb0cbe020b5def7f8cc0248a9b7606a3f
 ---
 {{< toc >}}
 
@@ -30,7 +30,7 @@ autorizzazioni. Le imposti in **Impostazioni → Gruppi di utenti** oppure con l
 | --- | --- |
 | `commands` | eseguire comandi e script sui dispositivi e usare la libreria di script |
 | `tunnels` | aprire e chiudere tunnel e aprire un [terminale](/docs/remote-access/terminal/), accedendo con le proprie chiavi SSH o con le credenziali salvate del dispositivo senza vederle, compreso il suo [pannello dei file](/docs/remote-access/terminal/#files), oppure un [desktop remoto](/docs/remote-access/remote-desktop/), o [mappare un’unità](/docs/remote-access/drives/), con le credenziali salvate |
-| `scheduler` | creare e modificare pianificazioni |
+| `scheduler` | creare e modificare pianificazioni, tranne le pianificazioni dei backup, che sono per gli amministratori |
 | `uploads` | inviare file ai dispositivi |
 | `vault` | leggere e usare la cassaforte, e vedere e gestire le credenziali salvate dei dispositivi |
 | `monitoring` | vedere i dati di monitoraggio |
@@ -45,7 +45,8 @@ secondo gruppo non può togliere ciò che un primo gruppo concede.
 
 ## Archiviazione cloud {#cloud-storage}
 
-L’[archiviazione cloud](/docs/remote-access/cloud-storage/) non ha un’autorizzazione propria:
+L’[archiviazione cloud](/docs/remote-access/cloud-storage/) e i [backup](/docs/devices/backups/) non hanno
+un’autorizzazione propria:
 
 | Cosa | Chi |
 | --- | --- |
@@ -53,6 +54,9 @@ L’[archiviazione cloud](/docs/remote-access/cloud-storage/) non ha un’autori
 | Aggiungere, modificare, eseguire, mettere in pausa, far proseguire ed eliminare copie e unità cloud | gli amministratori |
 | Vedere le posizioni di archiviazione | gli amministratori |
 | Aggiungere, modificare, verificare ed eliminare le posizioni di archiviazione | gli amministratori con l’autorizzazione `vault`, perché la chiave è conservata nella cassaforte |
+| Vedere i backup di un dispositivo, le loro esecuzioni e i backup copiati | chiunque possa raggiungere il dispositivo |
+| Aggiungere, modificare, eseguire, mettere in pausa, accettare ed eliminare backup | gli amministratori |
+| Creare e modificare pianificazioni di tipo **Backup** | gli amministratori |
 
 Ogni modifica è nel registro di audit.
 

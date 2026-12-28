@@ -2,7 +2,7 @@
 title: "Modelo de permisos"
 weight: 40
 slug: "permissions-model"
-source_hash: ef7a061fdf56a47dbc89ed0b00883ad32c2b8d7ad7ab22a83299fdff8422b575
+source_hash: 66d0b21225c17db40d2f198245c31d6cb0cbe020b5def7f8cc0248a9b7606a3f
 ---
 {{< toc >}}
 
@@ -29,7 +29,7 @@ Un usuario que no es administrador no puede hacer nada hasta que uno de sus grup
 | --- | --- |
 | `commands` | ejecutar comandos y scripts en los dispositivos y usar la biblioteca de scripts |
 | `tunnels` | abrir y cerrar túneles, y abrir un [terminal](/docs/remote-access/terminal/) iniciando sesión con sus propias claves SSH o con las credenciales guardadas del dispositivo sin verlas, incluido su [panel de archivos](/docs/remote-access/terminal/#files), o un [escritorio remoto](/docs/remote-access/remote-desktop/), o [conectar una unidad](/docs/remote-access/drives/), con las credenciales guardadas |
-| `scheduler` | crear y modificar programaciones |
+| `scheduler` | crear y modificar programaciones, salvo las de copias de seguridad, que son para administradores |
 | `uploads` | enviar archivos a los dispositivos |
 | `vault` | leer y usar el almacén seguro, y ver y gestionar las credenciales guardadas de los dispositivos |
 | `monitoring` | ver los datos de monitorización |
@@ -44,7 +44,8 @@ lo que concede el primero.
 
 ## Almacenamiento en la nube {#cloud-storage}
 
-El [almacenamiento en la nube](/docs/remote-access/cloud-storage/) no tiene un permiso propio:
+El [almacenamiento en la nube](/docs/remote-access/cloud-storage/) y las [copias de seguridad](/docs/devices/backups/)
+no tienen un permiso propio:
 
 | Qué | Quién |
 | --- | --- |
@@ -52,6 +53,9 @@ El [almacenamiento en la nube](/docs/remote-access/cloud-storage/) no tiene un p
 | Añadir, cambiar, ejecutar, pausar, continuar y eliminar copias y unidades en la nube | administradores |
 | Ver las ubicaciones de almacenamiento | administradores |
 | Añadir, cambiar, comprobar y eliminar ubicaciones de almacenamiento | administradores con el permiso `vault`, porque la clave se guarda en el almacén seguro |
+| Ver las copias de seguridad de un dispositivo, sus ejecuciones y las copias copiadas | todos los que pueden acceder al dispositivo |
+| Añadir, cambiar, ejecutar, pausar, aceptar y eliminar copias de seguridad | administradores |
+| Crear y cambiar programaciones de tipo **Copia de seguridad** | administradores |
 
 Cada cambio queda en el registro de auditoría.
 

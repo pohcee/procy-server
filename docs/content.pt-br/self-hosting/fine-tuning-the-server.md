@@ -2,7 +2,7 @@
 title: "Ajuste fino do servidor"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: ff0d911bac57bbf43693f237ecd85ce9ed23c6dc0c055bf7398400576623c797
+source_hash: ccb882b55e657703e5dc27484042339d3a9dbaa180997f24f9008d9a70191843
 ---
 {{< toc >}}
 
@@ -273,3 +273,46 @@ problema de um dispositivo com ele também é informado em termos gerais; a caus
   requisições e os dados baixados para a internet. Veja os [preços do Google](https://cloud.google.com/storage/pricing).
 * **Privacidade.** Você pode ler os arquivos no armazenamento do Procy, e o Procy não os criptografa. Informe as suas
   organizações, como o procy.sh faz na [política de privacidade](https://procy.sh/privacy) dele.
+
+### Locais sem chave {#locations-without-a-key}
+
+As organizações podem dar a um local de armazenamento acesso com **A conta Google do Procy** em vez de uma chave própria
+(veja [backups](/docs/devices/backups/#access-without-a-key)). Essa conta é uma conta de serviço sua, do operador.
+Servidor 0.50.0 e mais recentes; sem `customer_account`, a opção não é oferecida, e os locais desse tipo que já existem
+não recebem tokens.
+
+```toml
+[cloud_storage]
+  ## The service account of storage locations without a key. Default: '' (not offered)
+  #customer_account = 'procy-customers@example-project.iam.gserviceaccount.com'
+```
+
+Configure uma vez:
+
+```shell
+# The account that organizations give access to their buckets
+gcloud iam service-accounts create procy-customers --project=example-project \
+  --display-name="Procy for customers"
+
+# The server's account (of procy_credentials, here the nodes' service account) makes its tokens
+gcloud iam service-accounts add-iam-policy-binding procy-customers@example-project.iam.gserviceaccount.com \
+  --project=example-project --role=roles/iam.serviceAccountTokenCreator \
+  --member=serviceAccount:procy-node@example-project.iam.gserviceaccount.com
+gcloud services enable iamcredentials.googleapis.com --project=example-project
+```
+
+* **Não dê à conta nenhum papel próprio.** As organizações dão a ela papéis nos próprios buckets: Storage Object Admin,
+  e Storage Legacy Bucket Reader para ler os rótulos do bucket. Nunca dê a ela acesso a um bucket seu. O servidor recusa
+  `procy_bucket`, `procy_usage_logs_bucket` e o bucket das gravações de área de trabalho de qualquer forma.
+* **O rótulo.** Antes de adicionar um local desse tipo, e antes de cada novo token, o servidor lê com a conta o rótulo
+  `procy-organization` do bucket. Ele só usa o bucket quando o rótulo é o id da organização. Assim, uma organização não
+  pode indicar o bucket de outra, mesmo que a conta seja a mesma para todas.
+* **Tokens.** O servidor cria os tokens da conta com `procy_credentials` (ou com as credenciais padrão de aplicativo) e
+  os limita ao bucket e à pasta do local, como com uma chave. Os dispositivos veem um local desse tipo como um local com
+  chave: os clientes não precisam de nada novo para ele.
+* **Acesso de saída.** `iamcredentials.googleapis.com`, `sts.googleapis.com` e `storage.googleapis.com`,
+  na porta TCP 443.
+* **Um cluster.** Defina o mesmo `customer_account` em todos os nós.
+
+Os [backups](/docs/devices/backups/) também enviam e-mail aos administradores da organização quando os backups param de
+chegar. Os e-mails passam por [`[smtp]`](/docs/self-hosting/2fa-messaging/#smtp).

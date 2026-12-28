@@ -2,7 +2,7 @@
 title: "権限モデル：ユーザーグループとデバイスへのアクセス"
 weight: 40
 slug: "permissions-model"
-source_hash: ef7a061fdf56a47dbc89ed0b00883ad32c2b8d7ad7ab22a83299fdff8422b575
+source_hash: 66d0b21225c17db40d2f198245c31d6cb0cbe020b5def7f8cc0248a9b7606a3f
 ---
 {{< toc >}}
 
@@ -23,7 +23,7 @@ source_hash: ef7a061fdf56a47dbc89ed0b00883ad32c2b8d7ad7ab22a83299fdff8422b575
 | --- | --- |
 | `commands` | デバイスでコマンドとスクリプトを実行し、スクリプトライブラリを使う |
 | `tunnels` | トンネルを開閉する。自分のSSH鍵、またはデバイスに保存された認証情報（中身は見えません）でサインインして[ターミナル](/docs/remote-access/terminal/)（[ファイルパネル](/docs/remote-access/terminal/#files)を含む）を開く。保存された認証情報で[リモートデスクトップ](/docs/remote-access/remote-desktop/)を開き、[ドライブをマウント](/docs/remote-access/drives/)する |
-| `scheduler` | スケジュールを作成・変更する |
+| `scheduler` | スケジュールを作成・変更する。ただし、バックアップのスケジュールは管理者用です |
 | `uploads` | デバイスにファイルを送る |
 | `vault` | 保管庫を読み取り・使用し、デバイスに保存された認証情報を表示・管理する |
 | `monitoring` | モニタリングのデータを見る |
@@ -36,7 +36,7 @@ source_hash: ef7a061fdf56a47dbc89ed0b00883ad32c2b8d7ad7ab22a83299fdff8422b575
 
 ## クラウドストレージ {#cloud-storage}
 
-[クラウドストレージ](/docs/remote-access/cloud-storage/)には専用の権限はありません。
+[クラウドストレージ](/docs/remote-access/cloud-storage/)と[バックアップ](/docs/devices/backups/)には専用の権限はありません。
 
 | 操作 | できる人 |
 | --- | --- |
@@ -44,6 +44,9 @@ source_hash: ef7a061fdf56a47dbc89ed0b00883ad32c2b8d7ad7ab22a83299fdff8422b575
 | コピーとクラウドドライブの追加、変更、実行、一時停止、続行、削除 | 管理者 |
 | 保存先を見る | 管理者 |
 | 保存先の追加、変更、アクセスの確認、削除 | `vault` 権限を持つ管理者（キーが保管庫に保存されるため） |
+| デバイスのバックアップ、その実行、コピーしたバックアップを見る | そのデバイスにアクセスできる全員 |
+| バックアップの追加、変更、実行、一時停止、承諾、削除 | 管理者 |
+| 種類 **バックアップ** のスケジュールの作成と変更 | 管理者 |
 
 すべての変更は監査ログに記録されます。
 

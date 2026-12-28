@@ -2,7 +2,7 @@
 title: "Nouveautés"
 weight: 5
 slug: whats-new
-source_hash: 4da891040f99c8667bfae2887580eeca3c34800ddd861b0803dac65c13ab718f
+source_hash: 859c2c33c8bec22d9070da55cb7cd87843b3680682cdde713f87aaff18759d21
 ---
 {{< toc >}}
 
@@ -10,6 +10,22 @@ Les principaux changements de Procy, du plus récent au plus ancien. Chacun renv
 de fonctionner avec chacun des changements listés ici : lorsqu’une fonctionnalité nécessite un client plus récent, c’est indiqué.
 
 ## Décembre 2026 {#december-2026}
+
+### Sauvegardes : copier les sauvegardes que font les appareils, et en garder une par semaine (bêta) {#backups-copy-the-backups-that-devices-make-and-keep-one-per-week-beta}
+
+La nouvelle section **Sauvegardes** copie la sauvegarde la plus récente qu’un appareil fait déjà dans un dossier, comme
+une sauvegarde nocturne, vers votre propre bucket Google Cloud Storage, selon une planification. Procy attend que la
+sauvegarde soit terminée, vérifie dans le bucket que chaque fichier est arrivé, garde par défaut une sauvegarde par
+semaine sur 4 semaines (ou les quelques plus récentes), et ne supprime que les sauvegardes qu’il a copiées lui-même. Rien
+n’est supprimé tant que la sauvegarde la plus récente est plus petite que d’habitude, jusqu’à ce qu’un administrateur
+l’accepte. Les administrateurs reçoivent un e-mail quand les sauvegardes n’arrivent plus. Les sauvegardes vont dans un
+emplacement de stockage **en ajout seul** : les appareils peuvent y ajouter des fichiers, mais jamais en modifier ni en
+supprimer un. Pour l’accès d’un emplacement, vous pouvez aussi choisir désormais **Le compte Google de Procy** au lieu
+d’une clé : vous donnez à ce compte l’accès à votre bucket et vous étiquetez le bucket avec l’identifiant de votre organisation. Les
+planifications peuvent désormais s’exécuter dans leur propre fuseau horaire, avec `CRON_TZ=`. Procy copie les
+sauvegardes ; il ne les fait pas. Il faut le client Procy 0.50.0 sur les appareils, et le serveur 0.50.0 si vous
+l’hébergez vous-même. Voir [sauvegardes](/docs/devices/backups/) et
+[planifications](/docs/automation/schedules/#time-zones).
 
 ### Profils d’appareils : des copies et des lecteurs cloud pour chaque appareil {#device-profiles-copies-and-cloud-drives-for-each-device}
 

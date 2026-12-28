@@ -2,7 +2,7 @@
 title: "Postgres y clústeres (versión preliminar)"
 weight: 60
 slug: postgres
-source_hash: d489ac0e4e3fc4d56243cd0a467ce4d937677b34590caf7eced5039d43a79dbf
+source_hash: 4ff668a3b3a616d4fa77bb22f6c4e022e269aaeea5ecb5fd059a305e72bb7bbf
 ---
 {{< toc >}}
 
@@ -129,6 +129,24 @@ Las [solicitudes de acceso](/docs/remote-access/access-requests/) necesitan todo
 a través de ellas, los procesos de dispositivos leen qué dispositivos necesitan aprobación, para negarles los puertos públicos, y registran con qué
 grupos de clientes que requieren aprobación coincide cada dispositivo al conectarse. Hasta entonces, el servidor se niega a activar las solicitudes
 de acceso.
+
+### Actualizar a la 0.50 {#upgrading-to-050}
+
+La 0.50 añade las [copias de seguridad](/docs/devices/backups/), las ubicaciones de almacenamiento de solo añadir y las
+ubicaciones sin clave. `rportd migrate` añade las columnas `add_only` y `keyless` a `storage_locations`, las tablas
+`storage_backups`, `storage_backup_runs`, `storage_backup_sets`, `storage_backup_objects`, `storage_backup_alerts` y
+`storage_backup_reports`, y una nueva versión de `device_storage_report`. Nada nuevo para el rol de los dispositivos.
+
+Un nodo de la 0.49 junto a uno de la 0.50 no lee ninguna de las tablas nuevas. No conoce las ubicaciones de solo añadir,
+así que los tokens que crea para ellas permiten a los dispositivos cambiar y borrar archivos, y no crea tokens para las
+ubicaciones sin clave. Actualiza todos los nodos antes de activar **Los dispositivos solo pueden añadir archivos** o de
+añadir copias de seguridad.
+
+### Volver de la 0.50 a la 0.49 {#going-back-from-050-to-049}
+
+La 0.49 arranca con la base de datos de la 0.50 sin SQL: pon la versión anterior en un nodo tras otro. Las copias de
+seguridad se detienen, y las ubicaciones de solo añadir se comportan como las normales, como se explica arriba. Las
+copias ya copiadas se quedan en el bucket.
 
 ### Actualizar a la 0.49 {#upgrading-to-049}
 

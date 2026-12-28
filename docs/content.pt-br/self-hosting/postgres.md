@@ -2,7 +2,7 @@
 title: "Postgres e clusters (prévia)"
 weight: 60
 slug: postgres
-source_hash: d489ac0e4e3fc4d56243cd0a467ce4d937677b34590caf7eced5039d43a79dbf
+source_hash: 4ff668a3b3a616d4fa77bb22f6c4e022e269aaeea5ecb5fd059a305e72bb7bbf
 ---
 {{< toc >}}
 
@@ -128,6 +128,22 @@ As [solicitações de acesso](/docs/remote-access/access-requests/) precisam de 
 concede: por meio delas, os processos de dispositivos leem quais dispositivos precisam de aprovação, para recusar portas públicas a eles, e registram a quais
 grupos de clientes que exigem aprovação cada dispositivo corresponde quando se conecta. Até lá, o servidor se recusa a ativar as solicitações
 de acesso.
+
+### Atualizar para a 0.50 {#upgrading-to-050}
+
+A 0.50 adiciona [backups](/docs/devices/backups/), locais de armazenamento só de adição e locais sem chave. O
+`rportd migrate` adiciona as colunas `add_only` e `keyless` a `storage_locations`, as tabelas `storage_backups`,
+`storage_backup_runs`, `storage_backup_sets`, `storage_backup_objects`, `storage_backup_alerts` e
+`storage_backup_reports`, e uma nova versão de `device_storage_report`. Nada de novo para a função de dispositivos.
+
+Um nó da 0.49 ao lado de um da 0.50 não lê nenhuma das tabelas novas. Ele não conhece os locais só de adição, então os
+tokens que ele cria para eles permitem que os dispositivos alterem e excluam arquivos, e ele não cria tokens para locais
+sem chave. Atualize todos os nós antes de ativar **Os dispositivos só podem adicionar arquivos** ou de adicionar backups.
+
+### Voltar da 0.50 para a 0.49 {#going-back-from-050-to-049}
+
+A 0.49 inicia no banco de dados da 0.50 sem SQL: volte um nó após o outro para a versão antiga. Os backups param, e os
+locais só de adição se comportam como locais comuns, como descrito acima. Os backups copiados até então ficam no bucket.
 
 ### Atualizar para a 0.49 {#upgrading-to-049}
 

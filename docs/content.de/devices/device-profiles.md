@@ -2,7 +2,7 @@
 title: "Geräteprofile"
 weight: 32
 slug: device-profiles
-source_hash: e1c4f6381c843c6fc313d6cc19698138ad7ab674dc6b7ac9f6de84b0812ff2b8
+source_hash: 1db5ab255e8018205f887b676308a46122e25670eea86408b19354f71f214677
 ---
 {{< toc >}}
 
@@ -10,12 +10,13 @@ Ein Geräteprofil legt Einstellungen für viele Geräte auf einmal fest. Sie ver
 jedes Geräts und wählen, für welche [Gerätegruppen](/docs/devices/client-groups/) es gilt. Procy sendet es innerhalb von
 Sekunden an deren Geräte, ohne Neustart. Ein Gerät, das später in eine Gruppe kommt, erhält dasselbe. Profile
 legen fest, wie Geräte [überwacht](/docs/devices/monitoring/) werden und welche [Tunnel zwischen
-Geräten](/docs/remote-access/tunnels-between-devices/), Kopien und
-[Cloud-Laufwerke](/docs/remote-access/cloud-storage/) sie haben.
+Geräten](/docs/remote-access/tunnels-between-devices/), Kopien,
+[Cloud-Laufwerke](/docs/remote-access/cloud-storage/) und [Backups](/docs/devices/backups/) sie haben.
 
 Auf den Geräten ist der Procy-Client 0.47.0 nötig und Server 0.47.0, wenn Sie ihn selbst hosten. Geräte mit älteren Clients
 arbeiten mit ihrer `rport.conf` weiter. Tunnel in Profilen brauchen Server 0.48.0, aber keinen neueren Client. Kopien und
-Cloud-Laufwerke in Profilen brauchen Server 0.49.0 und den Client 0.44.0.
+Cloud-Laufwerke in Profilen brauchen Server 0.49.0 und den Client 0.44.0. Backups in Profilen brauchen Server 0.50.0 und
+den Client 0.50.0.
 
 ## Ein Profil erstellen {#create-a-profile}
 
@@ -25,7 +26,8 @@ Administratoren finden die Profile unter **Einstellungen → Geräteprofile**.
 2. Wählen Sie die Gerätegruppen, für die es gilt. Sie können auch einzelne Geräte hinzufügen.
 3. Kreuzen Sie an, was das Profil festlegt. Was Sie nicht ankreuzen, bleibt dem nächsten Profil und der `rport.conf` jedes
    Geräts überlassen.
-4. Fügen Sie [Tunnel](#tunnels) sowie [Kopien und Cloud-Laufwerke](#cloud-storage) hinzu, wenn die Geräte welche brauchen.
+4. Fügen Sie [Tunnel](#tunnels), [Kopien und Cloud-Laufwerke](#cloud-storage) sowie [Backups](#backups) hinzu, wenn die
+   Geräte welche brauchen.
 5. Klicken Sie auf **Profil erstellen**. Öffnen Sie es in der Liste, um den Stand auf jedem seiner Geräte
    zu sehen.
 
@@ -134,6 +136,29 @@ Die Seite des Profils zeigt, wie es um die Kopie oder das Laufwerk jedes Geräts
 - **Der Procy-Client auf diesem Gerät nimmt keinen Cloud-Speicher an**: Aktualisieren Sie ihn, oder entfernen Sie
   `enabled = false` unter [`[storage]`](/docs/devices/cloud-storage/) in seiner `rport.conf`.
 
+## Backups {#backups}
+
+Ein Profil kann jedem seiner Geräte ein [Backup](/docs/devices/backups/) geben. Zum Beispiel kopiert jede Filiale das
+neueste Backup in `D:\Backups` in denselben Bucket, jede in einen eigenen Ordner. Klicken Sie im Profil auf **Backup
+hinzufügen**. Die Einstellungen sind die des Backups eines einzelnen Geräts, bis auf diese:
+
+- **Ordner im Speicherort**: `{device}` steht für den eigenen Ordner jedes Geräts und muss einer der Ordner sein, etwa
+  `{device}/Nightly/`.
+- **Ordner auf jedem Gerät**: ein Windows-Ordner wie `D:\Backups` oder einer wie `/srv/backups` für die anderen Geräte.
+
+Das Profil legt nicht fest, wann die Backups laufen. Fügen Sie nach dem Speichern des Profils auf der Seite **Zeitpläne**
+einen Zeitplan vom Typ **Backup** dafür hinzu: Wählen Sie unter **Was ausgeführt wird** das Backup des Profils. Er läuft
+auf allen Geräten des Profils.
+
+Jedes Gerät, dessen Procy-Client 0.50.0 oder neuer ist, erhält ein Backup. Das sind gewöhnliche Backups: Jedes steht auf
+der Seite **Backups** und auf dem Tab **Cloud-Speicher** seines Geräts, wo Sie es auch ausführen und pausieren
+können. Ändern und löschen können Sie sie nur im Profil.
+
+{{< hint type=important >}}
+Verlässt ein Gerät das Profil oder löschen Sie das Backup oder das Profil, löscht Procy die Backup-Einstellung des Geräts.
+Die bisher kopierten Backups bleiben im Bucket.
+{{< /hint >}}
+
 ## Welche Einstellung gilt {#which-setting-counts}
 
 Für ein Gerät können mehrere Profile gelten. Bei jeder Einstellung zählt das Erste hiervon, das sie festlegt:
@@ -199,7 +224,7 @@ curl -s -u admin@example.com:$TOKEN -X POST https://procy.sh/api/v1/device-profi
   }'
 ```
 
-`PUT /api/v1/device-profiles/{id}` ersetzt ein Profil (senden Sie die `id` jedes Tunnels, jeder Kopie und jedes
-Cloud-Laufwerks zurück, sonst erhalten die Geräte neue), `PUT /api/v1/device-profiles-order` ändert die Reihenfolge, und
+`PUT /api/v1/device-profiles/{id}` ersetzt ein Profil (senden Sie die `id` jedes Tunnels, jeder Kopie, jedes
+Cloud-Laufwerks und jedes Backups zurück, sonst erhalten die Geräte neue), `PUT /api/v1/device-profiles-order` ändert die Reihenfolge, und
 `/api/v1/clients/{client_id}/settings` enthält die Einstellungen eines Geräts. Siehe die [API-Referenz](/docs/api/).
 Änderungen stehen im Audit-Protokoll.

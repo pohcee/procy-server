@@ -2,7 +2,7 @@
 title: "Armazenamento em nuvem"
 weight: 8
 slug: cloud-storage
-source_hash: 39883d68e0507003f21ad2e8a17ee9246377bd40340560170d04c5190e621513
+source_hash: 039c45dbeb80207810b45569adde67245373b80276412720a2ff964a5e457c87
 ---
 {{< toc >}}
 
@@ -23,6 +23,10 @@ O armazenamento em nuvem conecta um dispositivo a um bucket do seu próprio Goog
 
 As duas coisas são configuradas no site, na aba **Armazenamento em nuvem** do dispositivo. O dispositivo faz o trabalho. Para
 dar as mesmas cópias e unidades na nuvem a muitos dispositivos de uma vez, use um [perfil de dispositivos](/docs/devices/device-profiles/#cloud-storage).
+
+Para copiar os backups que um dispositivo já faz, e manter um por semana, veja [backups](/docs/devices/backups/). Uma
+cópia mantém uma pasta inteira em sincronia com o bucket; um backup copia só o backup mais recente de uma pasta, em um
+agendamento, e os dispositivos não podem excluir nada ali.
 
 Para um só lugar de armazenamento que todos os locais físicos e pessoas da organização compartilham, e que as pessoas
 também abrem como unidade no próprio computador, veja [armazenamento compartilhado](/docs/remote-access/shared-storage/).
@@ -56,6 +60,7 @@ transferência no Procy. O Google cobra o bucket de você.
 | **Local de armazenamento** | um bucket, com uma pasta opcional dentro dele, e como os dispositivos o acessam. Configurado uma vez para a organização |
 | **Cópia** | uma pasta ou unidade compartilhada de um dispositivo, copiada de forma agendada para uma pasta de um local de armazenamento |
 | **Unidade na nuvem** | uma pasta de um local de armazenamento que aparece como unidade ou pasta em um dispositivo |
+| **Local só de adição** | um local de armazenamento em que os dispositivos podem adicionar e ler arquivos, mas nunca alterar nem excluir um arquivo. Os [backups](/docs/devices/backups/) precisam de um |
 
 ## Configurar um bucket {#set-up-a-bucket}
 
@@ -96,12 +101,13 @@ são excluídos no dispositivo. Garanta que um erro possa ser desfeito:
 
 ### 3. Dar acesso {#3-give-access}
 
-Escolha como os dispositivos acessam o bucket. Não é possível misturar as duas formas em um local de armazenamento, mas
-você pode ter dois locais para o mesmo bucket.
+Escolha como os dispositivos acessam o bucket. Não é possível misturar as formas em um local de armazenamento, mas
+você pode ter vários locais para o mesmo bucket.
 
 | Acesso | O Procy guarda | O dispositivo recebe |
 | --- | --- | --- |
 | **Chave de conta de serviço** (o padrão) | a chave, criptografada no [cofre](/docs/automation/vault/) da organização | só tokens que duram uma hora e funcionam só neste bucket e nesta pasta |
+| **A conta Google do Procy** | nada secreto: você dá à própria conta Google do Procy acesso ao bucket | os mesmos tokens curtos que com uma chave |
 | **O acesso do próprio dispositivo** | nada secreto | nada do Procy: ele usa credenciais do Google que já estão nele |
 
 **Com uma chave de conta de serviço**, crie uma conta de serviço, dê a ela acesso ao bucket e crie uma chave:
@@ -124,8 +130,24 @@ gcloud iam service-accounts keys create procy-storage.json \
 ```
 
 Dê o papel no bucket, não no projeto, para que a chave abra só este bucket. Envie `procy-storage.json` no próximo passo
-e depois exclua o arquivo. Se a sua organização não permite chaves de contas de serviço, use o acesso do próprio
-dispositivo.
+e depois exclua o arquivo. Se a sua organização não permite chaves de contas de serviço, use a conta Google do Procy
+ou o acesso do próprio dispositivo.
+
+**Com a conta Google do Procy**, você não guarda nenhuma chave. O site só mostra esta opção quando o servidor a oferece.
+Ele mostra o e-mail da conta e os comandos a executar, com o seu bucket e a sua organização já preenchidos:
+
+```shell
+gcloud storage buckets add-iam-policy-binding gs://example-archive \
+  --member=serviceAccount:<Procy's account> --role=roles/storage.objectAdmin
+gcloud storage buckets add-iam-policy-binding gs://example-archive \
+  --member=serviceAccount:<Procy's account> --role=roles/storage.legacyBucketReader
+gcloud storage buckets update gs://example-archive --update-labels=procy-organization=<organization id>
+```
+
+A conta do Procy é a mesma para todas as organizações. Por isso, o bucket precisa ter o rótulo
+`procy-organization=<organization id>`, que diz que ele pertence à sua organização: nenhuma outra organização pode usar
+o seu bucket pelo Procy. O Procy lê o rótulo antes de adicionar o local, e antes de dar um novo acesso a um dispositivo.
+Veja [acesso sem chave](/docs/devices/backups/#access-without-a-key).
 
 **Com o acesso do próprio dispositivo**, o dispositivo usa, nesta ordem:
 
@@ -154,11 +176,24 @@ somente nos buckets de que ele precisa.
 * **Nome**, como "Arquivo morto".
 * **Bucket**: o nome dele, `example-archive`.
 * **Pasta no bucket** (opcional): os dispositivos só veem esta pasta, como `procy/`. Deixe vazio para o bucket inteiro.
-* **Acesso**: envie o arquivo da chave ou escolha o acesso do próprio dispositivo.
+* **Acesso**: envie o arquivo da chave, escolha a conta Google do Procy ou escolha o acesso do próprio dispositivo.
+* **Os dispositivos só podem adicionar arquivos** (opcional): veja [locais só de adição](#add-only-locations).
 
-A chave nunca mais é exibida. Para substituí-la, envie uma nova. Com uma chave, o Procy então verifica o acesso: ele
-lista a pasta, grava e exclui nela um arquivo de 1 byte `.procy-check-…` e lê a configuração de exclusão reversível do
-bucket. Ele mostra quais dessas operações funcionaram. **Verificar acesso**, no menu do local, faz isso de novo.
+A chave nunca mais é exibida. Para substituí-la, envie uma nova. Com uma chave ou com a conta Google do Procy, o Procy
+então verifica o acesso: ele lista a pasta, grava e exclui nela um arquivo de 1 byte `.procy-check-…` e lê a
+configuração de exclusão reversível do bucket. Ele mostra quais dessas operações funcionaram. **Verificar acesso**, no
+menu do local, faz isso de novo.
+
+### Locais só de adição {#add-only-locations}
+
+Com **Os dispositivos só podem adicionar arquivos**, os dispositivos recebem um acesso que pode adicionar arquivos e
+lê-los, mas nunca alterar nem excluir um arquivo. Um dispositivo invadido não pode estragar o que já está no bucket.
+Funciona com uma chave e com a conta Google do Procy, não com o acesso do próprio dispositivo.
+
+Os [backups](/docs/devices/backups/) precisam de um local assim. Além dos backups, ele só aceita cópias de envio com
+**Manter**, cópias de download e unidades somente leitura. Cópias que excluem ou alteram arquivos no bucket, e unidades
+que gravam, não podem usá-lo. **Verificar acesso** também tenta excluir o arquivo de teste com o acesso de um
+dispositivo: **Os dispositivos não podem excluir arquivos, como deve ser** é o resultado bom.
 
 Alterar o bucket ou a pasta de um local, e excluí-lo, é recusado enquanto cópias ou unidades na nuvem o usarem. A
 mensagem as lista.
@@ -452,6 +487,8 @@ Quando o dispositivo está offline, as duas mostram o último relatório dele, c
 | "NAME está com o armazenamento em nuvem desativado na configuração" | `[storage] enabled = false` no `rport.conf` dele, ou um erro nessa seção |
 | Recusado: sem suporte (unsupported) | uma unidade na nuvem em um dispositivo que não pode executá-la: não é Linux nem Windows, ou não há um `procy` utilizável ao lado do cliente |
 | Recusado pelo servidor | o local ou a unidade compartilhada salva não existe mais, o cofre está bloqueado, ou a chave não consegue gerar um token. A mensagem diz qual |
+| "O bucket ainda não tem o rótulo da sua organização" | com a conta Google do Procy: execute o comando do rótulo que o site mostra e salve de novo |
+| Ao salvar, aparece que o local de armazenamento é só de adição | só backups, cópias de envio com **Manter**, cópias de download e unidades somente leitura podem usá-lo. Veja [locais só de adição](#add-only-locations) |
 | 403 ou "permission denied" do Google | a conta não tem o papel no bucket. **Verificar acesso** mostra o que funciona |
 | Não pode gravar arquivos | só cópias de download e unidades somente leitura funcionam. Dê `roles/storage.objectUser`, não `objectViewer` |
 | Retido: a pasta não existe ou está vazia | reconecte o disco ou o compartilhamento. Use **Continuar** só se ela estiver realmente vazia agora |
@@ -482,6 +519,10 @@ cópias grandes nos dois sentidos.
 * **A chave da conta de serviço** fica criptografada no cofre da organização e nunca mais é exibida. Ela nunca vai
   para um dispositivo. O servidor a usa para criar tokens que duram uma hora e que o Google limita ao bucket e à pasta
   do local: somente leitura para cópias de download e unidades somente leitura.
+* **A conta Google do Procy** não precisa de chave. Ela só usa buckets que têm o rótulo da sua organização, e o servidor
+  limita os tokens dela ao bucket e à pasta do local, como com uma chave.
+* **Os locais só de adição** dão aos dispositivos tokens que podem adicionar e ler arquivos, nunca alterar nem excluir um
+  arquivo.
 * **O local de armazenamento é a fronteira de segurança.** Um dispositivo com qualquer cópia ou unidade na nuvem em um
   local pode ler e gravar tudo o que está na pasta do local, não só a pasta da própria cópia ou unidade (somente
   leitura, se tudo o que ele tem ali são cópias de download e unidades somente leitura). Use um local por local físico
@@ -513,6 +554,7 @@ A API tem tudo o que o site tem. Veja a [referência da API](/docs/api/) (*Cloud
 | --- | --- |
 | `GET`, `POST /storage/locations`; `GET`, `PUT`, `DELETE /storage/locations/{id}` | locais de armazenamento |
 | `POST /storage/locations/{id}/check` | verificar o acesso de um local |
+| `/backups` | [backups](/docs/devices/backups/#through-the-api) |
 | `GET /storage` | todas as cópias e unidades na nuvem que você pode ver, com o status |
 | `GET /clients/{id}/storage` | as cópias e unidades na nuvem de um dispositivo, e se ele tem suporte a elas |
 | `GET`, `POST /clients/{id}/storage/copies`; `GET`, `PUT`, `DELETE …/copies/{copy_id}` | cópias |

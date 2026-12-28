@@ -2,7 +2,7 @@
 title: "Berechtigungsmodell: Rollen und Rechte"
 weight: 40
 slug: "permissions-model"
-source_hash: ef7a061fdf56a47dbc89ed0b00883ad32c2b8d7ad7ab22a83299fdff8422b575
+source_hash: 66d0b21225c17db40d2f198245c31d6cb0cbe020b5def7f8cc0248a9b7606a3f
 ---
 {{< toc >}}
 
@@ -30,7 +30,7 @@ legen diese unter **Einstellungen → Benutzergruppen** fest oder mit der API `/
 | --- | --- |
 | `commands` | Befehle und Skripte auf Geräten auszuführen und die Skriptbibliothek zu nutzen |
 | `tunnels` | Tunnel zu öffnen und zu schließen, ein [Terminal](/docs/remote-access/terminal/) zu öffnen (Anmeldung mit den eigenen SSH-Schlüsseln oder mit den gespeicherten Zugangsdaten des Geräts, ohne diese zu sehen), einschließlich seines [Dateibereichs](/docs/remote-access/terminal/#files), sowie mit den gespeicherten Zugangsdaten einen [Remotedesktop](/docs/remote-access/remote-desktop/) zu öffnen oder [ein Laufwerk einzubinden](/docs/remote-access/drives/) |
-| `scheduler` | Zeitpläne anzulegen und zu ändern |
+| `scheduler` | Zeitpläne anzulegen und zu ändern, außer Zeitplänen für Backups, die Administratoren vorbehalten sind |
 | `uploads` | Dateien an Geräte zu senden |
 | `vault` | den Tresor zu lesen und zu nutzen sowie die gespeicherten Zugangsdaten der Geräte zu sehen und zu verwalten |
 | `monitoring` | Monitoring-Daten zu sehen |
@@ -45,7 +45,8 @@ kann nicht wegnehmen, was eine erste gewährt.
 
 ## Cloud-Speicher {#cloud-storage}
 
-[Cloud-Speicher](/docs/remote-access/cloud-storage/) hat keine eigene Berechtigung:
+[Cloud-Speicher](/docs/remote-access/cloud-storage/) und [Backups](/docs/devices/backups/) haben keine eigene
+Berechtigung:
 
 | Was | Wer |
 | --- | --- |
@@ -53,6 +54,9 @@ kann nicht wegnehmen, was eine erste gewährt.
 | Kopien und Cloud-Laufwerke hinzufügen, ändern, ausführen, pausieren, weiterlaufen lassen und löschen | Administratoren |
 | Speicherorte sehen | Administratoren |
 | Speicherorte hinzufügen, ändern, prüfen und löschen | Administratoren mit der Berechtigung `vault`, weil der Schlüssel im Tresor liegt |
+| Die Backups eines Geräts, ihre Läufe und die kopierten Backups sehen | alle, die das Gerät erreichen können |
+| Backups hinzufügen, ändern, ausführen, pausieren, annehmen und löschen | Administratoren |
+| Zeitpläne vom Typ **Backup** anlegen und ändern | Administratoren |
 
 Jede Änderung steht im Audit-Protokoll.
 

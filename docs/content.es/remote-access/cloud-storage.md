@@ -2,7 +2,7 @@
 title: "Almacenamiento en la nube"
 weight: 8
 slug: cloud-storage
-source_hash: 39883d68e0507003f21ad2e8a17ee9246377bd40340560170d04c5190e621513
+source_hash: 039c45dbeb80207810b45569adde67245373b80276412720a2ff964a5e457c87
 ---
 {{< toc >}}
 
@@ -22,6 +22,11 @@ El almacenamiento en la nube conecta un dispositivo con un bucket de tu propio G
 
 Ambas se configuran en el sitio web, en la pestaña **Almacenamiento en la nube** del dispositivo. El trabajo lo hace el dispositivo. Para
 dar las mismas copias y unidades en la nube a muchos dispositivos a la vez, usa un [perfil de dispositivos](/docs/devices/device-profiles/#cloud-storage).
+
+Para copiar las copias de seguridad que un dispositivo ya hace, y conservar una por semana, consulta [copias de
+seguridad](/docs/devices/backups/). Una copia mantiene una carpeta entera al día con el bucket; una copia de seguridad
+copia solo la copia de seguridad más reciente de una carpeta, según una programación, y allí los dispositivos no pueden
+borrar nada.
 
 Para un único lugar de almacenamiento que compartan todos los sitios y todas las personas de la organización, y que las
 personas también abren como unidad en su propio ordenador, consulta el [almacenamiento
@@ -55,6 +60,7 @@ transferencia de Procy. El bucket te lo factura Google.
 | **Ubicación de almacenamiento** | un bucket, con una carpeta opcional dentro, y cómo acceden a él los dispositivos. Se configura una vez por organización |
 | **Copia** | una carpeta o unidad compartida de un dispositivo, copiada de forma programada a una carpeta de una ubicación de almacenamiento |
 | **Unidad en la nube** | una carpeta de una ubicación de almacenamiento que aparece como unidad o carpeta en un dispositivo |
+| **Ubicación de solo añadir** | una ubicación de almacenamiento donde los dispositivos pueden añadir y leer archivos, pero nunca cambiarlos ni borrarlos. Las [copias de seguridad](/docs/devices/backups/) necesitan una |
 
 ## Configurar un bucket {#set-up-a-bucket}
 
@@ -95,12 +101,13 @@ eliminan en el dispositivo. Asegúrate de que un error se pueda deshacer:
 
 ### 3. Dar acceso {#3-give-access}
 
-Elige cómo acceden los dispositivos al bucket. No puedes combinar ambas formas en una ubicación de almacenamiento, pero
-puedes tener dos ubicaciones para el mismo bucket.
+Elige cómo acceden los dispositivos al bucket. No puedes combinar varias formas en una ubicación de almacenamiento, pero
+puedes tener varias ubicaciones para el mismo bucket.
 
 | Acceso | Procy guarda | El dispositivo recibe |
 | --- | --- | --- |
 | **Clave de cuenta de servicio** (el valor predeterminado) | la clave, cifrada en el [almacén seguro](/docs/automation/vault/) de la organización | solo tokens que duran una hora y solo sirven en este bucket y carpeta |
+| **La cuenta de Google de Procy** | nada secreto: das acceso al bucket a la propia cuenta de Google de Procy | los mismos tokens cortos que con una clave |
 | **El acceso propio del dispositivo** | nada secreto | nada de Procy: usa credenciales de Google que ya tiene |
 
 **Con una clave de cuenta de servicio**, crea una cuenta de servicio, dale acceso al bucket y crea una clave:
@@ -123,8 +130,24 @@ gcloud iam service-accounts keys create procy-storage.json \
 ```
 
 Concede el rol en el bucket, no en el proyecto, para que la clave abra solo este bucket. Sube `procy-storage.json` en el
-paso siguiente y luego elimina el archivo. Si tu organización no permite claves de cuentas de servicio, usa el acceso
-propio del dispositivo.
+paso siguiente y luego elimina el archivo. Si tu organización no permite claves de cuentas de servicio, usa la cuenta
+de Google de Procy o el acceso propio del dispositivo.
+
+**Con la cuenta de Google de Procy**, no guardas ninguna clave. El sitio web solo muestra esta opción si el servidor la
+ofrece. Muestra el correo de la cuenta y los comandos que hay que ejecutar, con tu bucket y tu organización ya puestos:
+
+```shell
+gcloud storage buckets add-iam-policy-binding gs://example-archive \
+  --member=serviceAccount:<Procy's account> --role=roles/storage.objectAdmin
+gcloud storage buckets add-iam-policy-binding gs://example-archive \
+  --member=serviceAccount:<Procy's account> --role=roles/storage.legacyBucketReader
+gcloud storage buckets update gs://example-archive --update-labels=procy-organization=<organization id>
+```
+
+La cuenta de Procy es la misma para todas las organizaciones. Por eso el bucket debe llevar la etiqueta
+`procy-organization=<organization id>`, que indica que pertenece a tu organización: ninguna otra organización puede usar
+tu bucket a través de Procy. Procy lee la etiqueta antes de añadir la ubicación y antes de dar un acceso nuevo a un
+dispositivo. Consulta [acceso sin clave](/docs/devices/backups/#access-without-a-key).
 
 **Con el acceso propio del dispositivo**, el dispositivo usa, en este orden:
 
@@ -151,12 +174,25 @@ los buckets que necesita.
 * **Nombre**, como "Archivo".
 * **Bucket**: su nombre, `example-archive`.
 * **Carpeta en el bucket** (opcional): los dispositivos solo ven esta carpeta, como `procy/`. Déjala vacía para todo el bucket.
-* **Acceso**: sube el archivo de clave o elige el acceso propio del dispositivo.
+* **Acceso**: sube el archivo de clave, elige la cuenta de Google de Procy o elige el acceso propio del dispositivo.
+* **Los dispositivos solo pueden añadir archivos** (opcional): consulta [ubicaciones de solo añadir](#add-only-locations).
 
-La clave no se vuelve a mostrar nunca. Para reemplazarla, sube una nueva. Con una clave, Procy comprueba entonces el
-acceso: lista la carpeta, escribe y elimina en ella un archivo de 1 byte `.procy-check-…` y lee el ajuste de eliminación
-temporal del bucket. Muestra cuáles de estas operaciones funcionaron. **Comprobar acceso**, en el menú de la ubicación,
-lo vuelve a hacer.
+La clave no se vuelve a mostrar nunca. Para reemplazarla, sube una nueva. Con una clave o con la cuenta de Google de
+Procy, Procy comprueba entonces el acceso: lista la carpeta, escribe y elimina en ella un archivo de 1 byte
+`.procy-check-…` y lee el ajuste de eliminación temporal del bucket. Muestra cuáles de estas operaciones funcionaron.
+**Comprobar acceso**, en el menú de la ubicación, lo vuelve a hacer.
+
+### Ubicaciones de solo añadir {#add-only-locations}
+
+Con **Los dispositivos solo pueden añadir archivos**, los dispositivos reciben un acceso que puede añadir y leer
+archivos, pero nunca cambiarlos ni borrarlos. Un dispositivo comprometido no puede dañar lo que ya hay en el bucket.
+Funciona con una clave y con la cuenta de Google de Procy, no con el acceso propio del dispositivo.
+
+Las [copias de seguridad](/docs/devices/backups/) necesitan una ubicación así. Además de las copias de seguridad, solo
+admite copias de subida con **Conservar**, copias de descarga y unidades en la nube de solo lectura. Las copias que
+borran o cambian archivos en el bucket, y las unidades que escriben, no pueden usarla. **Comprobar acceso** también
+intenta borrar su archivo de prueba con el acceso de un dispositivo: **Los dispositivos no pueden borrar archivos, como
+debe ser** es el buen resultado.
 
 Cambiar el bucket o la carpeta de una ubicación, y eliminarla, se rechaza mientras haya copias o unidades en la nube que la usen. El mensaje las enumera.
 
@@ -446,6 +482,8 @@ Cuando el dispositivo está sin conexión, ambas muestran su último informe, co
 | "NAME tiene el almacenamiento en la nube desactivado en su configuración" | `[storage] enabled = false` en su `rport.conf`, o un error en esa sección |
 | Rechazado: unsupported | el dispositivo no puede ejecutar la unidad en la nube: no es Linux ni Windows, o no hay un `procy` válido junto al cliente |
 | Rechazado por el servidor | ya no existe la ubicación o la unidad compartida, el almacén seguro está bloqueado o la clave no da token. El mensaje dice cuál |
+| «El bucket aún no tiene la etiqueta de tu organización» | con la cuenta de Google de Procy: ejecuta el comando de etiqueta del sitio web y guarda de nuevo |
+| Al guardar se indica que la ubicación de almacenamiento es de solo añadir | solo pueden usarla las copias de seguridad, las copias de subida con **Conservar**, las copias de descarga y las unidades de solo lectura. Consulta [ubicaciones de solo añadir](#add-only-locations) |
 | 403 o "permission denied" de Google | la cuenta no tiene el rol en el bucket. **Comprobar acceso** muestra qué funciona |
 | No puede escribir archivos | solo funcionan las copias de descarga y las unidades de solo lectura. Concede `roles/storage.objectUser`, no `objectViewer` |
 | Retenido: falta la carpeta o está vacía | vuelve a conectar el disco o el recurso compartido. Pulsa **Continuar** solo si de verdad ahora está vacía |
@@ -476,6 +514,10 @@ largo para las copias grandes en ambos sentidos.
 * **La clave de la cuenta de servicio** se guarda cifrada en el almacén seguro de la organización y no se vuelve a
   mostrar nunca. Nunca va a un dispositivo. El servidor la usa para crear tokens que duran una hora y que Google limita
   al bucket y la carpeta de la ubicación: de solo lectura para las copias de descarga y las unidades de solo lectura.
+* **La cuenta de Google de Procy** no necesita clave. Solo usa buckets que llevan la etiqueta de tu organización, y el
+  servidor limita sus tokens al bucket y la carpeta de la ubicación, como con una clave.
+* **Las ubicaciones de solo añadir** dan a los dispositivos tokens que pueden añadir y leer archivos, nunca cambiarlos
+  ni borrarlos.
 * **La ubicación de almacenamiento es la frontera de seguridad.** Un dispositivo con cualquier copia o unidad en la nube
   en una ubicación puede leer y escribir todo lo que hay bajo la carpeta de la ubicación, no solo la carpeta de su
   propia copia o unidad (solo leer, si todo lo que tiene allí son copias de descarga y unidades de solo lectura). Usa
@@ -507,6 +549,7 @@ La API tiene todo lo que hace el sitio web. Consulta la [referencia de la API](/
 | --- | --- |
 | `GET`, `POST /storage/locations`; `GET`, `PUT`, `DELETE /storage/locations/{id}` | ubicaciones de almacenamiento |
 | `POST /storage/locations/{id}/check` | comprueba el acceso de una ubicación |
+| `/backups` | [copias de seguridad](/docs/devices/backups/#through-the-api) |
 | `GET /storage` | cada copia y unidad en la nube que puedes ver, con su estado |
 | `GET /clients/{id}/storage` | las copias y unidades en la nube de un dispositivo, y si las admite |
 | `GET`, `POST /clients/{id}/storage/copies`; `GET`, `PUT`, `DELETE …/copies/{copy_id}` | copias |

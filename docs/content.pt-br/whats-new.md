@@ -2,7 +2,7 @@
 title: "Novidades do Procy"
 weight: 5
 slug: whats-new
-source_hash: 4da891040f99c8667bfae2887580eeca3c34800ddd861b0803dac65c13ab718f
+source_hash: 859c2c33c8bec22d9070da55cb7cd87843b3680682cdde713f87aaff18759d21
 ---
 {{< toc >}}
 
@@ -10,6 +10,20 @@ As maiores mudanças do Procy, das mais recentes para as mais antigas. Cada uma 
 funcionando com todas as mudanças listadas aqui: quando um recurso precisa de um cliente mais novo, isso é informado.
 
 ## Dezembro de 2026 {#december-2026}
+
+### Backups: copiar os backups que os dispositivos fazem e manter um por semana (beta) {#backups-copy-the-backups-that-devices-make-and-keep-one-per-week-beta}
+
+A nova seção **Backups** copia o backup mais recente que um dispositivo já faz em uma pasta, como um backup noturno,
+para o seu próprio bucket do Google Cloud Storage, em um agendamento. O Procy espera até o backup terminar, verifica no
+bucket se cada arquivo chegou, mantém por padrão um backup por semana durante 4 semanas (ou os últimos), e só exclui
+backups que ele mesmo copiou. Nada é excluído enquanto o backup mais recente for menor que o normal, até um
+administrador aceitá-lo. Os administradores recebem um e-mail quando os backups param de chegar. Os backups vão para um
+local de armazenamento **só de adição**: os dispositivos podem adicionar arquivos ali, mas nunca alterar nem excluir um
+arquivo. Um local agora também pode usar **a conta Google do Procy** em vez de uma chave: você dá a essa conta acesso ao
+seu bucket e rotula o bucket com o id da sua organização. Os agendamentos agora podem ser executados no seu próprio fuso
+horário, com `CRON_TZ=`. O Procy copia backups; ele não os cria. Isso requer o cliente Procy 0.50.0 nos dispositivos e
+o servidor 0.50.0, se você mesmo o hospeda. Veja [backups](/docs/devices/backups/) e
+[agendamentos](/docs/automation/schedules/#time-zones).
 
 ### Perfis de dispositivos: cópias e unidades na nuvem para cada dispositivo {#device-profiles-copies-and-cloud-drives-for-each-device}
 

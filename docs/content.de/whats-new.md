@@ -2,7 +2,7 @@
 title: "Neuigkeiten in Procy"
 weight: 5
 slug: whats-new
-source_hash: 4da891040f99c8667bfae2887580eeca3c34800ddd861b0803dac65c13ab718f
+source_hash: 859c2c33c8bec22d9070da55cb7cd87843b3680682cdde713f87aaff18759d21
 ---
 {{< toc >}}
 
@@ -11,6 +11,20 @@ Clients und Geräte funktionieren mit jeder hier aufgeführten Änderung weiter:
 steht das dabei.
 
 ## Dezember 2026 {#december-2026}
+
+### Backups: Backups der Geräte kopieren und eines pro Woche behalten (Beta) {#backups-copy-the-backups-that-devices-make-and-keep-one-per-week-beta}
+
+Der neue Bereich **Backups** kopiert das neueste Backup, das ein Gerät bereits in einem Ordner erstellt, etwa ein
+nächtliches Backup, nach Zeitplan in Ihren eigenen Google-Cloud-Storage-Bucket. Procy wartet, bis das Backup fertig ist,
+prüft im Bucket, ob jede Datei angekommen ist, behält standardmäßig ein Backup pro Woche für 4 Wochen (oder die neuesten
+paar) und löscht nur Backups, die es selbst kopiert hat. Solange das neueste Backup kleiner als üblich ist, wird nichts
+gelöscht, bis ein Administrator es annimmt. Administratoren erhalten eine E-Mail, wenn keine Backups mehr ankommen.
+Backups gehen an einen Speicherort mit **Geräte können nur Dateien hinzufügen**: Geräte können dort Dateien hinzufügen,
+aber nie ändern oder löschen. Ein Speicherort kann jetzt statt eines Schlüssels auch die Wahl **Das Google-Konto von
+Procy** nutzen: Sie geben diesem Konto Zugriff auf Ihren Bucket und versehen den Bucket mit der ID Ihrer Organisation als Label.
+Zeitpläne können jetzt in einer eigenen Zeitzone laufen, mit `CRON_TZ=`. Procy kopiert Backups; es erstellt sie nicht.
+Nötig sind der Procy-Client 0.50.0 auf den Geräten und Server 0.50.0, wenn Sie ihn selbst hosten. Siehe
+[Backups](/docs/devices/backups/) und [Zeitpläne](/docs/automation/schedules/#time-zones).
 
 ### Geräteprofile: Kopien und Cloud-Laufwerke für jedes Gerät {#device-profiles-copies-and-cloud-drives-for-each-device}
 
