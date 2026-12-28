@@ -58,6 +58,10 @@ and checked again before each run or start.
   location is over its size limit, its tokens may not write, and copies that write to it (upload, two-way) are held
   with `HeldReason` `"storage_full"` (`storage.HeldStorageFull`) until it isn't; download copies run. A client that
   understands `Full` reports `StorageVersion` 2; `storage.Version` (1) stays the lowest version either side talks to.
+  An item of an add-only location (server 0.50.0 and later) is sent with a location of its own, so that its tokens
+  reach only its folder: `ID` = `"<location id>:<item id>"`, `Prefix` = the location's prefix + the item's, and the
+  item's `Prefix` `""`. Object names are the same as with the location itself; nothing changes for the client (any
+  version), which takes it as any other location.
 - `Copy`: `LocationID` and `Prefix` (inside the location's prefix, `""` or ending in `/`; objects are named
   `Location.Prefix + Copy.Prefix + <slash path of the file>`); the source (`SourceKind` `"folder"` with an absolute
   `SourcePath`, or `"share"` with `Share` and a folder inside it); `Direction` (`"upload"`, `"download"`, `"both"`);
@@ -117,7 +121,9 @@ private half of `storage.key`, keeps secrets in memory only, and drops them with
   JWT-bearer, `gcs.ServiceAccountKey(key, gcs.ScopeCloudPlatform)` — STS refuses a source token without the
   cloud-platform scope — minted fresh for each exchange) and then downscoped by Google's STS (`gcs.Downscope`) to the
   location's bucket and prefix: `ro` (`roles/storage.objectViewer`) for Download copies and read-only drives, `rw`
-  (`roles/storage.objectUser`) for the others. `Expires` is what STS says (about an hour).
+  (`roles/storage.objectUser`) for the others. `Expires` is what STS says (about an hour). For an add-only location
+  the `rw` token may add and read objects but not replace or delete one, and each item has its own location and
+  tokens (above).
 - `Shares`: the SMB password of each `SourceShare` copy, by copy ID.
 
 `AccessDevice` locations carry no token: the device uses `gcs.DeviceCredentials([storage] google_credentials)`.

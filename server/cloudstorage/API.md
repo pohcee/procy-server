@@ -55,7 +55,7 @@ of the item (a location without its key; `key_changed: true` when a new key was 
   key](#locations-without-a-key)). `"procy"` is offered only when `GET /status` has `storage_procy_account`; otherwise
   400 `procy_unavailable`.
 - `add_only`: devices may add files and read them, but never replace or delete one (their write tokens are Google's
-  objectCreator and objectViewer). Only for `"key"` and `"procy"` (400 `invalid_storage` for `"device"`, which the
+  objectCreator and objectViewer), and each item reaches only its own folder. Only for `"key"` and `"procy"` (400 `invalid_storage` for `"device"`, which the
   server can't limit). Left out of a PUT, the location's value is kept. See [Add-only locations](#add-only-locations).
 - `key`: required for a new `"key"` location; left out (or `""`) of a PUT, the stored key is kept. It must be a service
   account key with an RSA private key and Google's `token_uri`. Switching a location to `"device"` drops its key.
@@ -369,8 +369,11 @@ A device profile (`/device-profiles`, `storage`) makes copies and cloud drives. 
 
 ## Add-only locations
 
-A location with `add_only: true` gives devices write tokens that can add objects and read all, never replace or delete
-one. The server deletes there only for backups, with the location's own access, and only objects it recorded itself.
+A location with `add_only: true` gives devices write tokens that can add objects and read them, never replace or delete
+one. Each item that uses it (copy, cloud drive, backup) gets tokens for its own folder only (the location's `prefix` and
+the item's), read-only ones too: a device can't list, read or add in another item's folder, also not in the folder of
+another device's backup in the same location. The server deletes there only for backups, with the location's own
+access, and only objects it recorded itself.
 
 - May use it: upload copies with `deletions: "keep"`, download copies, read-only cloud drives, and backups. Anything
   else (a POST or PUT of a copy or drive, also of a device profile's entry) is refused:
