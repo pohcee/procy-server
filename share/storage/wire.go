@@ -10,6 +10,10 @@ const Version = 1
 // Version stays the lowest version a server talks to; a client that knows Full reports VersionFull.
 const VersionFull = 2
 
+// VersionBackup is the protocol version whose clients understand Copy.Backup. The server never sends a copy with Backup
+// to an older client, which would take it for an ordinary copy.
+const VersionBackup = 3
+
 // SSH request types on the device's connection.
 const (
 	// PutStorageRequest (server → client) carries Put; the client replies with PutReply.
@@ -108,6 +112,38 @@ type Copy struct {
 	// new value.
 	RunRequested      time.Time `json:"run_requested,omitzero"`
 	ContinueRequested time.Time `json:"continue_requested,omitzero"`
+
+	// Backup makes this a backup: it runs only when RunRequested changes, and uploads only the newest set of the source
+	// folder (VersionBackup). Direction is Upload, Deletions is DeletionsKeep, SourceKind is SourceFolder.
+	Backup *Backup `json:"backup,omitempty"`
+}
+
+// Backup is what a backup adds to a copy. A set is one backup that the site made: an entry (folder or file) of the source
+// folder that matches Pattern.
+type Backup struct {
+	Pattern string `json:"pattern"`  // slash glob (path.Match by part) relative to the source folder; "*" = each entry
+	SettleS int    `json:"settle_s"` // a set is finished when nothing in it changed for this long
+}
+
+// States of a BackupRun.
+const (
+	BackupRunning    = "running"     // looking, waiting for the set to be finished, uploading, or waiting to try again
+	BackupUploaded   = "uploaded"    // every file of the set is in the bucket
+	BackupNothingNew = "nothing_new" // the newest set was uploaded by an earlier run
+	BackupFailed     = "failed"      // won't be tried again until the next run (e.g. no set, or it changed)
+)
+
+// BackupRun is the state of a backup's last run.
+type BackupRun struct {
+	// Requested is the RunRequested that started it: which run of the server's this is.
+	Requested time.Time `json:"requested"`
+	State     string    `json:"state"`
+	Set       string    `json:"set,omitempty"`     // slash path of the set in the source folder, "" until found
+	MadeAt    time.Time `json:"made_at,omitzero"`  // the newest modified time in the set
+	Files     int64     `json:"files,omitempty"`   // of the set, without skipped ones
+	Bytes     int64     `json:"bytes,omitempty"`   // of the set
+	Finished  time.Time `json:"finished,omitzero"` // when State stopped being BackupRunning
+	Message   string    `json:"message,omitempty"` // why it failed, or what it waits for
 }
 
 // Share is an SMB share on the device's network.
@@ -240,6 +276,8 @@ type CopyStatus struct {
 	Conflicts int64       `json:"conflicts,omitempty"` // conflict copies made, ever
 	Errors    []PathError `json:"errors,omitempty"`    // last run's, at most 20
 	Message   string      `json:"message,omitempty"`   // for StateError / StateRefused
+
+	Backup *BackupRun `json:"backup,omitempty"` // of a copy with Backup, once it ran
 }
 
 // PathError is a file that could not be copied.
