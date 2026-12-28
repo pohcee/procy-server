@@ -2,7 +2,7 @@
 title: "Stockage cloud"
 weight: 8
 slug: cloud-storage
-source_hash: 39883d68e0507003f21ad2e8a17ee9246377bd40340560170d04c5190e621513
+source_hash: 039c45dbeb80207810b45569adde67245373b80276412720a2ff964a5e457c87
 ---
 {{< toc >}}
 
@@ -23,6 +23,11 @@ Le stockage cloud relie un appareil à un bucket de votre propre Google Cloud St
 
 Les deux se configurent sur le site web, dans l’onglet **Stockage cloud** de l’appareil. C’est l’appareil qui fait le travail. Pour
 donner les mêmes copies et lecteurs cloud à de nombreux appareils à la fois, utilisez un [profil d’appareils](/docs/devices/device-profiles/#cloud-storage).
+
+Pour copier les sauvegardes qu’un appareil fait déjà, et en garder une par semaine, voir
+[sauvegardes](/docs/devices/backups/). Une copie garde tout un dossier synchronisé avec le bucket ; une sauvegarde ne
+copie que la sauvegarde la plus récente d’un dossier, selon une planification, et les appareils ne peuvent rien y
+supprimer.
 
 Pour un seul lieu de stockage que partagent tous les sites et toutes les personnes de l’organisation, et que chacun
 ouvre aussi comme lecteur sur son propre ordinateur, voir le [stockage partagé](/docs/remote-access/shared-storage/).
@@ -56,6 +61,7 @@ comptée dans votre transfert Procy. Google vous facture le bucket.
 | **Emplacement de stockage** | un bucket, éventuellement avec un dossier, et la façon dont les appareils y accèdent. Configuré une fois pour l’organisation |
 | **Copie** | un dossier ou un lecteur partagé d’un appareil, copié vers un dossier d’un emplacement de stockage selon une planification |
 | **Lecteur cloud** | un dossier d’un emplacement de stockage qui apparaît comme lecteur ou comme dossier sur un appareil |
+| **Emplacement en ajout seul** | un emplacement de stockage où les appareils peuvent ajouter et lire des fichiers, mais jamais en modifier ni en supprimer un. Les [sauvegardes](/docs/devices/backups/) en ont besoin |
 
 ## Configurer un bucket {#set-up-a-bucket}
 
@@ -97,12 +103,13 @@ lorsqu’ils sont supprimés sur l’appareil. Assurez-vous qu’une erreur puis
 
 ### 3. Donner l’accès {#3-give-access}
 
-Choisissez comment les appareils accèdent au bucket. Vous ne pouvez pas mélanger les deux dans un même emplacement de
-stockage, mais vous pouvez avoir deux emplacements pour le même bucket.
+Choisissez comment les appareils accèdent au bucket. Vous ne pouvez pas les mélanger dans un même emplacement de
+stockage, mais vous pouvez avoir plusieurs emplacements pour le même bucket.
 
 | Accès | Procy conserve | L’appareil reçoit |
 | --- | --- | --- |
 | **Clé de compte de service** (par défaut) | la clé, chiffrée dans le [coffre-fort](/docs/automation/vault/) de l’organisation | uniquement des jetons valables une heure, qui ne fonctionnent que dans ce bucket et ce dossier |
+| **Le compte Google de Procy** | rien de secret : vous donnez au compte Google de Procy l’accès au bucket | les mêmes jetons courts qu’avec une clé |
 | **Accès propre de l’appareil** | rien de secret | rien de Procy : il utilise des identifiants Google qui se trouvent déjà sur lui |
 
 **Avec une clé de compte de service**, créez un compte de service, donnez-lui l’accès au bucket, et créez une clé :
@@ -126,7 +133,23 @@ gcloud iam service-accounts keys create procy-storage.json \
 
 Donnez le rôle sur le bucket, pas sur le projet, afin que la clé n’ouvre que ce bucket. Envoyez `procy-storage.json` à
 l’étape suivante, puis supprimez le fichier. Si votre organisation n’autorise pas les clés de compte de service,
-utilisez l’accès propre de l’appareil.
+utilisez le compte Google de Procy ou l’accès propre de l’appareil.
+
+**Avec le compte Google de Procy**, vous ne gardez aucune clé. Le site web ne propose ce choix que si le serveur l’offre.
+Il affiche l’e-mail du compte et les commandes à exécuter, avec votre bucket et votre organisation déjà remplis :
+
+```shell
+gcloud storage buckets add-iam-policy-binding gs://example-archive \
+  --member=serviceAccount:<Procy's account> --role=roles/storage.objectAdmin
+gcloud storage buckets add-iam-policy-binding gs://example-archive \
+  --member=serviceAccount:<Procy's account> --role=roles/storage.legacyBucketReader
+gcloud storage buckets update gs://example-archive --update-labels=procy-organization=<organization id>
+```
+
+Le compte de Procy est le même pour toutes les organisations. Le bucket doit donc porter l’étiquette
+`procy-organization=<organization id>`, qui indique qu’il appartient à votre organisation : aucune autre organisation ne
+peut utiliser votre bucket via Procy. Procy lit l’étiquette avant d’ajouter l’emplacement, et avant de donner un nouvel
+accès à un appareil. Voir [l’accès sans clé](/docs/devices/backups/#access-without-a-key).
 
 **Avec l’accès propre de l’appareil**, l’appareil utilise, dans cet ordre :
 
@@ -154,12 +177,28 @@ que sur les buckets dont il a besoin.
 * **Nom**, par exemple « Archives ».
 * **Bucket** : son nom, `example-archive`.
 * **Dossier dans le bucket** (facultatif) : les appareils ne voient que ce dossier, par exemple `procy/`. Laissez vide pour tout le bucket.
-* **Accès** : envoyez le fichier de clé, ou choisissez l’accès propre de l’appareil.
+* **Accès** : envoyez le fichier de clé, choisissez le compte Google de Procy, ou choisissez l’accès propre de
+  l’appareil.
+* **Les appareils peuvent seulement ajouter des fichiers** (facultatif) : voir [les emplacements en ajout
+  seul](#add-only-locations).
 
-La clé n’est plus jamais affichée. Pour la remplacer, envoyez-en une nouvelle. Avec une clé, Procy vérifie ensuite
-l’accès : il liste le dossier, y écrit puis supprime un fichier d’un octet `.procy-check-…`, et lit le réglage de
+La clé n’est plus jamais affichée. Pour la remplacer, envoyez-en une nouvelle. Avec une clé ou le compte Google de Procy,
+Procy vérifie ensuite l’accès : il liste le dossier, y écrit puis supprime un fichier d’un octet `.procy-check-…`, et lit le réglage de
 suppression réversible du bucket. Il indique lesquelles de ces opérations ont réussi. **Vérifier l’accès**, dans le menu
 de l’emplacement, recommence la vérification.
+
+### Emplacements en ajout seul {#add-only-locations}
+
+Avec **Les appareils peuvent seulement ajouter des fichiers**, les appareils reçoivent un accès qui peut ajouter des
+fichiers et les lire, mais jamais en modifier ni en supprimer un. Un appareil compromis ne peut pas abîmer ce qui se
+trouve déjà dans le bucket. Cela fonctionne avec une clé et avec le compte Google de Procy, pas avec l’accès propre de
+l’appareil.
+
+Les [sauvegardes](/docs/devices/backups/) ont besoin d’un tel emplacement. En plus des sauvegardes, il n’accepte que les
+copies Envoyer avec **Conserver**, les copies Télécharger et les lecteurs cloud en lecture seule. Les copies qui
+suppriment ou modifient des fichiers dans le bucket, et les lecteurs qui écrivent, ne peuvent pas l’utiliser. **Vérifier
+l’accès** essaie aussi de supprimer son fichier de test avec l’accès d’un appareil : **Les appareils ne peuvent pas
+supprimer de fichiers, comme prévu** est le bon résultat.
 
 Modifier le bucket ou le dossier d’un emplacement, ou le supprimer, est refusé tant que des copies ou des lecteurs cloud l’utilisent. Le message les liste.
 
@@ -457,6 +496,8 @@ Lorsque l’appareil est hors ligne, les deux affichent son dernier rapport, ave
 | « Le stockage cloud est désactivé dans la configuration de NAME » | `[storage] enabled = false` dans son `rport.conf`, ou une erreur à cet endroit |
 | Rejeté : non pris en charge | un lecteur cloud sur un appareil qui ne peut pas en avoir : ni Linux ni Windows, ou pas de `procy` utilisable près du client |
 | Rejeté par le serveur | l’emplacement ou le partage n’existe plus, le coffre-fort est verrouillé, ou la clé ne crée pas de jeton. Le message dit lequel |
+| « Le bucket n’a pas encore l’étiquette de votre organisation » | compte Google de Procy : exécutez la commande d’étiquette du site web, puis enregistrez |
+| L’enregistrement indique que l’emplacement de stockage est en ajout seul | seuls les sauvegardes, les copies Envoyer avec **Conserver**, les copies Télécharger et les lecteurs en lecture seule peuvent l’utiliser. Voir [les emplacements en ajout seul](#add-only-locations) |
 | 403 ou « permission denied » de Google | le compte n’a pas le rôle sur le bucket. **Vérifier l’accès** montre ce qui fonctionne |
 | Ne peut pas écrire | seules les copies Télécharger et les lecteurs en lecture seule marchent. Donnez `roles/storage.objectUser`, pas `objectViewer` |
 | Retenu : le dossier est introuvable ou vide | reconnectez le disque ou le partage. **Continuer** seulement s’il est vraiment vide désormais |
@@ -488,6 +529,10 @@ dossier du bucket à chaque exécution, à raison d’une requête par tranche d
   affichée. Elle ne va jamais sur un appareil. Le serveur l’utilise pour créer des jetons valables une heure, que Google
   limite au bucket et au dossier de l’emplacement : en lecture seule pour les copies Télécharger et les lecteurs en
   lecture seule.
+* **Le compte Google de Procy** n’a besoin d’aucune clé. Il n’utilise que les buckets qui portent l’étiquette de votre
+  organisation, et le serveur limite ses jetons au bucket et au dossier de l’emplacement, comme avec une clé.
+* **Les emplacements en ajout seul** donnent aux appareils des jetons qui peuvent ajouter et lire des fichiers, jamais en
+  modifier ni en supprimer un.
 * **L’emplacement de stockage est la frontière de sécurité.** Un appareil ayant une copie ou un lecteur cloud quelconque
   sur un emplacement peut lire et écrire tout ce qui se trouve sous le dossier de l’emplacement, pas seulement le
   dossier de sa propre copie ou de son propre lecteur (en lecture seule, s’il n’y a que des copies Télécharger et des
@@ -519,6 +564,7 @@ L’API offre tout ce que fait le site web. Voir la [référence de l’API](/do
 | --- | --- |
 | `GET`, `POST /storage/locations` ; `GET`, `PUT`, `DELETE /storage/locations/{id}` | emplacements de stockage |
 | `POST /storage/locations/{id}/check` | vérifier l’accès d’un emplacement |
+| `/backups` | [sauvegardes](/docs/devices/backups/#through-the-api) |
 | `GET /storage` | chaque copie et chaque lecteur cloud que vous pouvez voir, avec son état |
 | `GET /clients/{id}/storage` | les copies et lecteurs cloud d’un appareil, et s’il les prend en charge |
 | `GET`, `POST /clients/{id}/storage/copies` ; `GET`, `PUT`, `DELETE …/copies/{copy_id}` | copies |

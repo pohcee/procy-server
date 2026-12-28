@@ -292,3 +292,45 @@ it is told in general words too; the cause is only in the server's log.
   downloaded to the internet. See [Google's pricing](https://cloud.google.com/storage/pricing).
 * **Privacy.** You can read the files in Procy storage, and Procy doesn't encrypt them. Tell your organizations, as
   procy.sh does in its [privacy policy](https://procy.sh/privacy).
+
+### Locations without a key
+
+Organizations can give a storage location access with **Procy's Google account** instead of a key of their own (see
+[backups](/docs/devices/backups/#access-without-a-key)). That account is a service account of yours, the operator.
+Server 0.50.0 and later; without `customer_account`, the choice isn't offered, and existing such locations get no
+tokens.
+
+```toml
+[cloud_storage]
+  ## The service account of storage locations without a key. Default: '' (not offered)
+  #customer_account = 'procy-customers@example-project.iam.gserviceaccount.com'
+```
+
+Set it up once:
+
+```shell
+# The account that organizations give access to their buckets
+gcloud iam service-accounts create procy-customers --project=example-project \
+  --display-name="Procy for customers"
+
+# The server's account (of procy_credentials, here the nodes' service account) makes its tokens
+gcloud iam service-accounts add-iam-policy-binding procy-customers@example-project.iam.gserviceaccount.com \
+  --project=example-project --role=roles/iam.serviceAccountTokenCreator \
+  --member=serviceAccount:procy-node@example-project.iam.gserviceaccount.com
+gcloud services enable iamcredentials.googleapis.com --project=example-project
+```
+
+* **Give the account no roles of its own.** Organizations give it roles on their own buckets: Storage Object Admin, and
+  Storage Legacy Bucket Reader to read the bucket's labels. Never give it access to a bucket of yours. The server
+  refuses `procy_bucket`, `procy_usage_logs_bucket` and the bucket of desktop recordings anyway.
+* **The label.** Before it adds such a location, and before every new token, the server reads the bucket's label
+  `procy-organization` with the account. It uses the bucket only when the label is the organization's id. So an
+  organization can't name another one's bucket, even though the account is the same for all.
+* **Tokens.** The server makes the account's tokens with `procy_credentials` (or the application default credentials),
+  and limits them to the location's bucket and folder, as with a key. Devices see such a location as one with a key:
+  clients need nothing new for it.
+* **Outbound access.** `iamcredentials.googleapis.com`, `sts.googleapis.com` and `storage.googleapis.com`, on TCP 443.
+* **A cluster.** Set the same `customer_account` on every node.
+
+[Backups](/docs/devices/backups/) also email the organization's administrators when backups stop arriving. The emails
+go through [`[smtp]`](/docs/self-hosting/2fa-messaging/#smtp).

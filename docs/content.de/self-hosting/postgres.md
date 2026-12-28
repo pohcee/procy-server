@@ -2,7 +2,7 @@
 title: "Postgres und Cluster (Vorschau)"
 weight: 60
 slug: postgres
-source_hash: d489ac0e4e3fc4d56243cd0a467ce4d937677b34590caf7eced5039d43a79dbf
+source_hash: 4ff668a3b3a616d4fa77bb22f6c4e022e269aaeea5ecb5fd059a305e72bb7bbf
 ---
 {{< toc >}}
 
@@ -130,6 +130,24 @@ Geräterolle auf `device_access_policies(text)` und `device_access_gating(text, 
 `rportd migrate` erteilt: Geräteprozesse lesen darüber, welche Geräte eine Genehmigung brauchen, um ihnen öffentliche Ports zu
 verweigern, und halten fest, welchen genehmigungspflichtigen Client-Gruppen jedes Gerät beim Verbinden entspricht. Bis dahin
 verweigert der Server das Einschalten von Zugriffsanfragen.
+
+### Upgrade auf 0.50 {#upgrading-to-050}
+
+0.50 fügt [Backups](/docs/devices/backups/), Speicherorte, an denen Geräte nur hinzufügen können, und Speicherorte ohne
+Schlüssel hinzu. `rportd migrate` fügt die Spalten `add_only` und `keyless` zu `storage_locations` hinzu, die Tabellen
+`storage_backups`, `storage_backup_runs`, `storage_backup_sets`, `storage_backup_objects`, `storage_backup_alerts` und
+`storage_backup_reports` sowie eine neue Version von `device_storage_report`. Nichts Neues für die Geräterolle.
+
+Ein Knoten mit 0.49 neben 0.50 liest keine der neuen Tabellen. Er kennt keine Speicherorte, an denen Geräte nur
+hinzufügen können. Deshalb lassen Tokens, die er für sie erstellt, Geräte Dateien ändern und löschen, und für Speicherorte
+ohne Schlüssel erstellt er keine Tokens. Bringen Sie jeden Knoten auf 0.50, bevor Sie **Geräte können nur Dateien
+hinzufügen** einschalten oder Backups hinzufügen.
+
+### Zurück von 0.50 auf 0.49 {#going-back-from-050-to-049}
+
+0.49 startet ohne SQL auf der Datenbank von 0.50: Stellen Sie einen Knoten nach dem anderen auf die alte Version. Backups
+hören auf, und Speicherorte, an denen Geräte nur hinzufügen können, verhalten sich wie gewöhnliche, wie oben. Die bisher
+kopierten Backups bleiben im Bucket.
 
 ### Upgrade auf 0.49 {#upgrading-to-049}
 

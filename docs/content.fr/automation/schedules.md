@@ -2,12 +2,13 @@
 title: "Planifications : tâches récurrentes avec cron"
 weight: 30
 slug: schedules
-source_hash: b78eadb9bf73cd02a7cfd52c9bb428ee938412c17383d9912b47f06433dbaead
+source_hash: 27ef750128b104c4788642c7266bf2933f6451d0c541fb28d358003bb5d7f3ba
 ---
 {{< toc >}}
 
 Une planification exécute une commande, un script ou un [élément de la bibliothèque](/docs/automation/scripts/#library-entries) sur un ensemble
-d’appareils à heures fixes, exprimées sous forme d’expression cron. Utilisez-la pour les travaux récurrents comme les mises à jour du système, les mises à jour du client
+d’appareils à heures fixes, exprimées sous forme d’expression cron. Elle peut aussi exécuter une
+[sauvegarde](/docs/devices/backups/). Utilisez-la pour les travaux récurrents comme les mises à jour du système, les mises à jour du client
 ou les nettoyages. Cette page s’applique à Procy hébergé et aux serveurs auto-hébergés.
 
 Une exécution planifiée fonctionne comme une exécution lancée depuis la page Exécuter : les appareils doivent avoir les commandes à distance (et, pour les scripts, les scripts
@@ -29,6 +30,9 @@ Ouvrez **Planifications** dans le menu et cliquez sur **Nouvelle planification**
    * **Élément de la bibliothèque** : choisissez un élément. Le formulaire affiche sa **Version active** et les OS indiqués sous **Implémenté pour**.
      Chaque exécution utilise la version active de l’élément à ce moment-là, et chaque appareil exécute l’implémentation correspondant à son OS ;
      l’élément définit l’interpréteur, le répertoire de travail, le délai d’expiration et sudo.
+   * **Sauvegarde** : choisissez une sauvegarde, ou la sauvegarde d’un profil d’appareils pour tous les appareils du
+     profil. La sauvegarde indique ce qui est copié et depuis quel appareil : il n’y a donc pas de cibles. Seuls les
+     administrateurs créent ou modifient ces planifications.
 5. Options :
    * **Un appareil à la fois** : exécuter sur les appareils l’un après l’autre plutôt que sur tous à la fois.
    * **Arrêter en cas d’erreur** : avec un appareil à la fois, s’arrêter au premier appareil qui échoue.
@@ -56,7 +60,22 @@ L’expression comporte cinq champs : minute, heure, jour du mois, mois et jour
 | `@daily`, `@hourly`, `@weekly`, `@monthly` | au début de chaque jour, heure, semaine ou mois |
 | `@every 6h` | toutes les 6 heures |
 
-Les heures sont exprimées dans le fuseau horaire du serveur. Procy hébergé fonctionne en UTC.
+Les heures sont exprimées dans le fuseau horaire du serveur, sauf si l’expression en indique un autre (voir [fuseaux
+horaires](#time-zones)). Procy hébergé fonctionne en UTC.
+
+### Fuseaux horaires {#time-zones}
+
+Chaque planification peut s’exécuter dans son propre fuseau horaire. Placez `CRON_TZ=` et le nom du fuseau devant
+l’expression :
+
+| Expression | S’exécute |
+| --- | --- |
+| `CRON_TZ=America/Chicago 30 4 * * 2,4,6` | le mardi, le jeudi et le samedi à 04:30, heure de Chicago |
+| `CRON_TZ=Europe/Berlin 0 3 * * *` | tous les jours à 03:00, heure de Berlin |
+
+Utilisez un nom de la [base de données des fuseaux horaires](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones),
+comme `America/Chicago`. Les heures suivent l’heure d’été de ce fuseau. `TZ=` fonctionne aussi. Un fuseau inconnu est
+refusé à l’enregistrement. Dans un cluster, chaque exécution ne démarre qu’une fois.
 
 Une planification ne lance pas de nouvelle exécution tant que la précédente est encore en cours ; cette exécution est ignorée. Pour un élément
 de la bibliothèque, « encore en cours » est évalué d’après le plus long délai d’expiration parmi les implémentations de l’élément.
@@ -102,10 +121,15 @@ Champs :
 : Le nom et l’expression cron.
 
 `type` (obligatoire)
-: `command`, `script` ou `library`.
+: `command`, `script`, `library` ou `backup`.
 
 `command`, `script`, `library_entry_id`
 : Ce qu’il faut exécuter, selon le type. `script` est encodé en base64.
+
+`backup_id`, `profile_backup_id`
+: Pour `backup` : une sauvegarde, ou la sauvegarde d’un profil d’appareils sur tous les appareils du profil. Exactement
+  l’une des deux. Une planification de sauvegarde n’a pas de cibles. Chaque exécution est une multi-tâche, avec une tâche
+  par appareil.
 
 `client_ids`, `group_ids`, `tags`
 : Les cibles, comme pour les [commandes sur plusieurs appareils](/docs/automation/command-execution/#several-devices).

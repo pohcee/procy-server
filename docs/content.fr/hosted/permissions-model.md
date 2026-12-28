@@ -2,7 +2,7 @@
 title: "Modèle d’autorisations : rôles et accès aux appareils"
 weight: 40
 slug: "permissions-model"
-source_hash: ef7a061fdf56a47dbc89ed0b00883ad32c2b8d7ad7ab22a83299fdff8422b575
+source_hash: 66d0b21225c17db40d2f198245c31d6cb0cbe020b5def7f8cc0248a9b7606a3f
 ---
 {{< toc >}}
 
@@ -30,7 +30,7 @@ accorde pas d’autorisations. Vous les définissez dans
 | --- | --- |
 | `commands` | exécuter des commandes et des scripts sur les appareils, et utiliser la bibliothèque de scripts |
 | `tunnels` | ouvrir et fermer des tunnels, et ouvrir un [terminal](/docs/remote-access/terminal/), en se connectant avec ses propres clés SSH ou avec les identifiants enregistrés de l’appareil sans les voir, [panneau de fichiers](/docs/remote-access/terminal/#files) compris, ou un [bureau à distance](/docs/remote-access/remote-desktop/), ou [monter un lecteur](/docs/remote-access/drives/), avec les identifiants enregistrés |
-| `scheduler` | créer et modifier des planifications |
+| `scheduler` | créer et modifier des planifications, sauf les planifications de sauvegardes, réservées aux administrateurs |
 | `uploads` | envoyer des fichiers aux appareils |
 | `vault` | lire et utiliser le coffre-fort, et voir et gérer les identifiants enregistrés des appareils |
 | `monitoring` | voir les données de supervision |
@@ -46,7 +46,8 @@ ce qu’un premier accorde.
 
 ## Stockage cloud {#cloud-storage}
 
-Le [stockage cloud](/docs/remote-access/cloud-storage/) n’a pas d’autorisation propre :
+Le [stockage cloud](/docs/remote-access/cloud-storage/) et les [sauvegardes](/docs/devices/backups/) n’ont pas d’autorisation
+propre :
 
 | Quoi | Qui |
 | --- | --- |
@@ -54,6 +55,9 @@ Le [stockage cloud](/docs/remote-access/cloud-storage/) n’a pas d’autorisati
 | Ajouter, modifier, exécuter, suspendre, poursuivre et supprimer des copies et des lecteurs cloud | les administrateurs |
 | Voir les emplacements de stockage | les administrateurs |
 | Ajouter, modifier, vérifier et supprimer des emplacements de stockage | les administrateurs ayant l’autorisation `vault` (la clé est dans le coffre-fort) |
+| Voir les sauvegardes d’un appareil, leurs exécutions et les sauvegardes copiées | tous ceux qui peuvent accéder à l’appareil |
+| Ajouter, modifier, exécuter, suspendre, accepter et supprimer des sauvegardes | les administrateurs |
+| Créer et modifier des planifications de type **Sauvegarde** | les administrateurs |
 
 Chaque modification figure dans le journal d’audit.
 

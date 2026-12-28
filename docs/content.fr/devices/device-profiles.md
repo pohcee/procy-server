@@ -2,7 +2,7 @@
 title: "Profils d’appareils"
 weight: 32
 slug: device-profiles
-source_hash: e1c4f6381c843c6fc313d6cc19698138ad7ab674dc6b7ac9f6de84b0812ff2b8
+source_hash: 1db5ab255e8018205f887b676308a46122e25670eea86408b19354f71f214677
 ---
 {{< toc >}}
 
@@ -10,12 +10,13 @@ Un profil d’appareils définit des paramètres sur de nombreux appareils à la
 fichier `rport.conf` de chaque appareil, vous choisissez à quels [groupes d’appareils](/docs/devices/client-groups/) il
 s’applique, et Procy l’envoie à leurs appareils en quelques secondes, sans redémarrage. Un appareil qui rejoint un groupe plus
 tard reçoit la même chose. Les profils définissent comment les appareils sont [surveillés](/docs/devices/monitoring/) et
-quels [tunnels entre appareils](/docs/remote-access/tunnels-between-devices/), copies et [lecteurs
-cloud](/docs/remote-access/cloud-storage/) ils ont.
+quels [tunnels entre appareils](/docs/remote-access/tunnels-between-devices/), copies, [lecteurs
+cloud](/docs/remote-access/cloud-storage/) et [sauvegardes](/docs/devices/backups/) ils ont.
 
 Les appareils ont besoin du client Procy 0.47.0, et vous avez besoin du serveur 0.47.0 si vous l’hébergez vous-même. Les
 appareils dotés de clients plus anciens continuent de fonctionner avec leur `rport.conf`. Les tunnels dans les profils nécessitent le serveur 0.48.0, et aucun
-client plus récent. Les copies et lecteurs cloud dans les profils nécessitent le serveur 0.49.0 et le client 0.44.0.
+client plus récent. Les copies et lecteurs cloud dans les profils nécessitent le serveur 0.49.0 et le client 0.44.0. Les
+sauvegardes dans les profils nécessitent le serveur 0.50.0 et le client 0.50.0.
 
 ## Créer un profil {#create-a-profile}
 
@@ -24,7 +25,8 @@ Les administrateurs trouvent les profils sous **Paramètres → Profils d’appa
 1. Cliquez sur **Ajouter un profil** et donnez-lui un nom.
 2. Choisissez les groupes d’appareils auxquels il s’applique. Vous pouvez aussi ajouter des appareils un par un.
 3. Cochez ce que le profil définit. Ce que vous ne cochez pas dépend du profil suivant et du `rport.conf` de chaque appareil.
-4. Ajoutez des [tunnels](#tunnels), ainsi que des [copies et lecteurs cloud](#cloud-storage), si les appareils en ont besoin.
+4. Ajoutez des [tunnels](#tunnels), des [copies et lecteurs cloud](#cloud-storage), et des [sauvegardes](#backups), si
+   les appareils en ont besoin.
 5. Cliquez sur **Créer le profil**. Ouvrez-le depuis la liste pour voir où il en est sur chacun de ses
    appareils.
 
@@ -132,6 +134,30 @@ La page du profil montre où en est la copie ou le lecteur de chaque appareil, o
 - **Le client Procy de cet appareil ne prend pas en charge le stockage cloud** : mettez-le à jour, ou retirez
   `enabled = false` sous [`[storage]`](/docs/devices/cloud-storage/) dans son `rport.conf`.
 
+## Sauvegardes {#backups}
+
+Un profil peut donner une [sauvegarde](/docs/devices/backups/) à chacun de ses appareils. Par exemple, chaque agence
+copie la sauvegarde la plus récente de `D:\Backups` dans le même bucket, chacune dans son propre dossier. Cliquez sur
+**Ajouter une sauvegarde** dans le profil. Les réglages sont ceux de la sauvegarde d’un seul appareil, sauf ceux-ci :
+
+- **Dossier dans l’emplacement** : `{device}` remplace le dossier propre à chaque appareil, et doit être l’un des
+  dossiers, par exemple `{device}/Nightly/`.
+- **Dossier sur chaque appareil** : un dossier Windows comme `D:\Backups`, ou un dossier comme `/srv/backups` pour les
+  autres appareils.
+
+Le profil n’indique pas quand les sauvegardes s’exécutent. Une fois le profil enregistré, ajoutez pour lui une
+planification de type **Sauvegarde** sur la page **Planifications** : choisissez la sauvegarde du profil sous **Quoi
+exécuter**. Elle s’exécute sur tous les appareils du profil.
+
+Chaque appareil dont le client Procy est en version 0.50.0 ou ultérieure reçoit une sauvegarde. Ce sont des sauvegardes
+ordinaires : chacune figure sur la page **Sauvegardes** et dans l’onglet **Stockage cloud** de son appareil, où vous
+pouvez aussi l’exécuter et la mettre en pause. Vous ne les modifiez et ne les supprimez que dans le profil.
+
+{{< hint type=important >}}
+Quand un appareil quitte le profil, ou que vous supprimez la sauvegarde ou le profil, Procy supprime le réglage de
+sauvegarde de l’appareil. Les sauvegardes déjà copiées restent dans le bucket.
+{{< /hint >}}
+
 ## Quel paramètre compte {#which-setting-counts}
 
 Plusieurs profils peuvent s’appliquer à un appareil. Pour chaque paramètre, le premier de ces éléments qui le définit compte :
@@ -198,7 +224,7 @@ curl -s -u admin@example.com:$TOKEN -X POST https://procy.sh/api/v1/device-profi
   }'
 ```
 
-`PUT /api/v1/device-profiles/{id}` remplace un profil (renvoyez l’`id` de chaque tunnel, copie et lecteur cloud,
-sinon les appareils en reçoivent de nouveaux), `PUT /api/v1/device-profiles-order` change l’ordre, et
+`PUT /api/v1/device-profiles/{id}` remplace un profil (renvoyez l’`id` de chaque tunnel, copie, lecteur cloud et
+sauvegarde, sinon les appareils en reçoivent de nouveaux), `PUT /api/v1/device-profiles-order` change l’ordre, et
 `/api/v1/clients/{client_id}/settings` contient les paramètres d’un appareil. Voir la [référence de l’API](/docs/api/). Les
 modifications figurent dans le journal d’audit.

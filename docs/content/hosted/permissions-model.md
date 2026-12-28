@@ -28,7 +28,7 @@ A user who isn't an administrator can do nothing until one of their user groups 
 | --- | --- |
 | `commands` | run commands and scripts on devices, and use the script library |
 | `tunnels` | open and close tunnels, and open a [terminal](/docs/remote-access/terminal/), signing in with your own SSH keys or the device's saved credentials without seeing them, its [file panel](/docs/remote-access/terminal/#files) included, or a [remote desktop](/docs/remote-access/remote-desktop/), or [map a drive](/docs/remote-access/drives/), with the saved credentials |
-| `scheduler` | create and change schedules |
+| `scheduler` | create and change schedules, except schedules of backups, which are for administrators |
 | `uploads` | send files to devices |
 | `vault` | read and use the vault, and see and manage the devices' saved credentials |
 | `monitoring` | see monitoring data |
@@ -43,7 +43,8 @@ what a first one grants.
 
 ## Cloud storage
 
-[Cloud storage](/docs/remote-access/cloud-storage/) has no permission of its own:
+[Cloud storage](/docs/remote-access/cloud-storage/) and [backups](/docs/devices/backups/) have no permission of their
+own:
 
 | What | Who |
 | --- | --- |
@@ -51,6 +52,9 @@ what a first one grants.
 | Add, change, run, pause, continue and delete copies and cloud drives | administrators |
 | See storage locations | administrators |
 | Add, change, check and delete storage locations | administrators with the `vault` permission, because the key is kept in the vault |
+| See a device's backups, their runs and the backups copied | everybody who can reach the device |
+| Add, change, run, pause, accept and delete backups | administrators |
+| Make and change schedules of type **Backup** | administrators |
 
 Every change is in the audit log.
 
