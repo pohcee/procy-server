@@ -51,7 +51,9 @@ func writeStorage(t *testing.T, d *dataDir, secret string) ([]cloudstorage.Locat
 		dr.ProfileMark = cloudstorage.ProfileMark{ProfileID: "gone", ProfileItemID: "item", ProfileFolder: "web-01"}
 		require.NoError(t, s.InsertDrive(ctxDefault, &dr))
 		require.NoError(t, s.InsertCopy(ctxDefault, storetest.NewCopy("gone", byDevice.ID)))
-		_, err := s.SaveReport(ctxDefault, "c1", []cloudstorage.Status{{Kind: cloudstorage.KindDevice, ID: "c1", Info: []byte(`{}`)}})
+		_, err := s.ClaimFolder(ctxDefault, &cloudstorage.Folder{LocationID: withKey.ID, Name: "web-02", ClientID: "gone", CreatedAt: at})
+		require.NoError(t, err)
+		_, err = s.SaveReport(ctxDefault, "c1", []cloudstorage.Status{{Kind: cloudstorage.KindDevice, ID: "c1", Info: []byte(`{}`)}})
 		require.NoError(t, err)
 		// the device the target won't have
 		_, err = db.Exec("DELETE FROM clients WHERE id = 'gone'")
@@ -99,6 +101,10 @@ func TestImportStorage(t *testing.T) {
 	st, err := s.ListStatus(ctxDefault, "")
 	require.NoError(t, err)
 	assert.Empty(t, st, "statuses are not imported")
+	folders, err := s.ListFolders(ctxDefault)
+	require.NoError(t, err)
+	require.Len(t, folders, 1, "also of a device that is gone")
+	assert.Equal(t, []string{locs[1].ID, "web-02", "gone"}, []string{folders[0].LocationID, folders[0].Name, folders[0].ClientID})
 
 	rep = run(t, pg, Options{From: d.dir})
 	want(t, rep, entStorageLocations, 2, 0, 2, 0)

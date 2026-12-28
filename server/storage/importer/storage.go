@@ -25,6 +25,8 @@ var (
 	}
 )
 
+var storageFolderCols = []col{c("location_id", kText), c("parent", kText), c("name", kText), c("client_id", kText), c("created_at", kTime)}
+
 // storageLocationSecretIndex is the index of "secret" in storageLocationCols: the service-account key, encrypted with
 // the vault as the secrets of client credentials (prepareVault re-encrypts it for a managed target).
 const storageLocationSecretIndex = 6
@@ -63,7 +65,25 @@ func (im *importer) writeStorage(w *writer) error {
 	if err := im.writeStorageItems(w, entStorageCopies, "storage_copies", storageCopyCols); err != nil {
 		return err
 	}
-	return im.writeStorageItems(w, entStorageDrives, "storage_drives", storageDriveCols)
+	if err := im.writeStorageItems(w, entStorageDrives, "storage_drives", storageDriveCols); err != nil {
+		return err
+	}
+	return im.writeStorageFolders(w)
+}
+
+// writeStorageFolders copies which device was given which folder (cloudstorage.Folder), also of devices that are gone.
+func (im *importer) writeStorageFolders(w *writer) error {
+	d := im.dbs[fileClients]
+	if d == nil {
+		return nil
+	}
+	if ok, err := hasTable(d.db, "storage_folders"); err != nil || !ok {
+		return err
+	}
+	return readRows(d, "storage_folders", storageFolderCols, "location_id, parent, name", func(vals []any) error {
+		_, err := w.insertOne("storage_folders", names(storageFolderCols), vals)
+		return err
+	})
 }
 
 // writeStorageItems copies the copies or drives (table; cols start with id, client_id, location_id) whose device and

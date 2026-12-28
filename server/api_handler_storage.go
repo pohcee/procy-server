@@ -1126,32 +1126,34 @@ func (al *APIListener) handleCopyAction(action string) http.HandlerFunc {
 			al.jsonError(w, err)
 			return
 		}
-		c, err := al.copyOf(req)
-		if err != nil {
-			al.jsonError(w, err)
-			return
-		}
-		now := time.Now().UTC()
 		auditAction := auditlog.ActionUpdate
-		switch action {
-		case copyRun:
-			c.RunRequestedAt, auditAction = &now, auditlog.ActionRun
-		case copyContinue:
-			c.ContinueRequestedAt, auditAction = &now, auditlog.ActionContinue
-		case copyPause:
-			c.Paused, auditAction = true, auditlog.ActionPause
-		case copyResume:
-			c.Paused, auditAction = false, auditlog.ActionResume
-		}
-		c.UpdatedAt, c.UpdatedBy = now, user.Username
-		found, err := al.storage.store.UpdateCopy(ctx, c)
-		if err != nil {
-			al.writeStorageError(ctx, w, err)
-			return
-		}
-		if !found {
-			al.jsonError(w, errCopyNotFound)
-			return
+		var c *cloudstorage.Copy
+		// again when someone, or its device profile, changed the copy meanwhile: that change stays
+		for try, done := 0, false; !done; try++ {
+			if c, err = al.copyOf(req); err != nil {
+				al.jsonError(w, err)
+				return
+			}
+			if try == 5 {
+				al.jsonError(w, errors2.APIError{Message: "the copy was changed meanwhile: try again", HTTPStatus: http.StatusConflict})
+				return
+			}
+			now, was := time.Now().UTC(), c.UpdatedAt
+			switch action {
+			case copyRun:
+				c.RunRequestedAt, auditAction = &now, auditlog.ActionRun
+			case copyContinue:
+				c.ContinueRequestedAt, auditAction = &now, auditlog.ActionContinue
+			case copyPause:
+				c.Paused, auditAction = true, auditlog.ActionPause
+			case copyResume:
+				c.Paused, auditAction = false, auditlog.ActionResume
+			}
+			c.UpdatedAt, c.UpdatedBy = now, user.Username
+			if done, err = al.storage.store.UpdateCopyFrom(ctx, c, was); err != nil {
+				al.writeStorageError(ctx, w, err)
+				return
+			}
 		}
 		al.auditStorage(req, auditlog.ApplicationClientStorageCopy, auditAction, c.ID, c.ClientID, nil)
 		tid := requestTenant(ctx)

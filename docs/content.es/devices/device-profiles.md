@@ -2,7 +2,7 @@
 title: "Perfiles de dispositivos"
 weight: 32
 slug: device-profiles
-source_hash: 9b113deba8d7deac342ec31d03542a17930a0f696dd91e029c0a6fe0fde21d25
+source_hash: e1c4f6381c843c6fc313d6cc19698138ad7ab674dc6b7ac9f6de84b0812ff2b8
 ---
 {{< toc >}}
 
@@ -108,6 +108,10 @@ unidad de un solo dispositivo, salvo estos:
 
 La carpeta de un dispositivo recibe el nombre del dispositivo cuando se crea su copia o unidad, o el nombre con un número si
 otra copia o unidad ya usa esa carpeta. Sigue siendo la misma aunque cambies después el nombre del dispositivo.
+
+Una carpeta en la que un dispositivo ha escrito sigue siendo de ese dispositivo, también si lo quitas del perfil o lo eliminas.
+Otro dispositivo con el mismo nombre recibe una carpeta con un número, así que sus archivos nunca se mezclan con los del
+primero.
 
 Son copias y unidades en la nube normales: cada una está en la pestaña **Almacenamiento en la nube** de su dispositivo, donde
 también puedes ejecutar o pausar una copia. Solo las cambias y eliminas en el perfil. Las de varios perfiles se suman, y las que

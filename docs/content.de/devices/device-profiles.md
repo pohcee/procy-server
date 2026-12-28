@@ -2,7 +2,7 @@
 title: "Geräteprofile"
 weight: 32
 slug: device-profiles
-source_hash: 9b113deba8d7deac342ec31d03542a17930a0f696dd91e029c0a6fe0fde21d25
+source_hash: e1c4f6381c843c6fc313d6cc19698138ad7ab674dc6b7ac9f6de84b0812ff2b8
 ---
 {{< toc >}}
 
@@ -109,6 +109,10 @@ sind die einer Kopie oder eines Laufwerks eines einzelnen Geräts, bis auf diese
 Der Ordner eines Geräts erhält den Namen des Geräts, wenn seine Kopie oder sein Laufwerk angelegt wird, oder den Namen mit
 einer Nummer, wenn eine andere Kopie oder ein anderes Laufwerk diesen Ordner schon nutzt. Er bleibt gleich, wenn Sie das Gerät
 später umbenennen.
+
+Ein Ordner, in den ein Gerät geschrieben hat, bleibt der Ordner dieses Geräts, auch wenn Sie es aus dem Profil nehmen oder
+löschen. Ein anderes Gerät mit demselben Namen erhält einen Ordner mit einer Nummer und vermischt seine Dateien so nie mit
+denen des ersten.
 
 Es sind gewöhnliche Kopien und Cloud-Laufwerke: Jedes steht auf dem Tab **Cloud-Speicher** seines Geräts, wo Sie eine Kopie
 auch starten oder pausieren können. Ändern und löschen können Sie sie nur im Profil. Die von mehreren Profilen kommen zusammen,

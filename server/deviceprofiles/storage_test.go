@@ -211,6 +211,48 @@ func (s *offices) rename(id, name string) {
 	s.set(id, func(d *deviceprofiles.Device) { d.Name = name })
 }
 
+// The files of a device that left stay in its folder: no other device gets it, but itself when it comes back.
+func TestFoldersOfAProfileStayTheirDevices(t *testing.T) {
+	s := newOffices(t, nil)
+	s.rename("s2", "SITE S1")
+	p := s.profile([]string{"s1"}, copiesOf(s.exports()))
+	s.sync()
+	p.ClientIDs = []string{"s2"}
+	assert.Equal(t, []string{"create copy s2", "delete copy s1"}, s.update(p))
+	assert.Equal(t, "SITE S1 2/exports/", s.copies()["s2"].Prefix)
+	s.rename("s1", "renamed")
+	p.ClientIDs = []string{"s1", "s2"}
+	assert.Equal(t, []string{"create copy s1"}, s.update(p))
+	assert.Equal(t, "site s1/exports/", s.copies()["s1"].Prefix)
+
+	// a copy to a device doesn't read another device's folder, and gives it none
+	s.rename("s3", "site s1")
+	down := s.exports()
+	down.Direction, down.Prefix = "download", "{device}/exports"
+	q := s.profile([]string{"s3"}, copiesOf(down))
+	assert.Empty(t, s.sync())
+	assert.Equal(t, map[string]string{"s3": "folder_used"}, s.problems(q))
+	s.rename("s3", "forms")
+	assert.Equal(t, []string{"create copy s3"}, s.sync())
+	folders, err := s.store.ListFolders(s.ctx)
+	require.NoError(t, err)
+	assert.Len(t, folders, 2)
+}
+
+// A copy and a drive with one id are two entries.
+func TestCopyAndDriveOfOneID(t *testing.T) {
+	s := newOffices(t, nil)
+	c := s.exports()
+	c.ID = "b0a7c5de-0000-4000-8000-000000000001"
+	d := deviceprofiles.StorageDrive{ID: c.ID, LocationID: s.location, Prefix: "forms", ReadOnly: true}
+	p := s.profile([]string{"w1"}, copiesOf(c))
+	p.Storage.Copies[0].SourcePath = `D:\Exports`
+	assert.Equal(t, []string{"create copy w1"}, s.update(p))
+	p.Storage = drivesOf(d)
+	assert.Equal(t, []string{"create drive w1", "delete copy w1"}, s.update(p))
+	assert.Empty(t, s.copies())
+}
+
 // Copies to the devices share a folder, unless one writes there.
 func TestDownloadsOfAProfile(t *testing.T) {
 	s := newOffices(t, nil)

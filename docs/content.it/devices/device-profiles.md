@@ -2,7 +2,7 @@
 title: "Profili dei dispositivi"
 weight: 32
 slug: device-profiles
-source_hash: 9b113deba8d7deac342ec31d03542a17930a0f696dd91e029c0a6fe0fde21d25
+source_hash: e1c4f6381c843c6fc313d6cc19698138ad7ab674dc6b7ac9f6de84b0812ff2b8
 ---
 {{< toc >}}
 
@@ -108,6 +108,9 @@ dell’unità di un singolo dispositivo, tranne queste:
 
 La cartella di un dispositivo riceve il nome del dispositivo quando la sua copia o unità viene creata, o il nome con un numero se
 un’altra copia o unità usa già quella cartella. Resta la stessa se in seguito rinomini il dispositivo.
+
+Una cartella in cui un dispositivo ha scritto resta di quel dispositivo, anche se lo togli dal profilo o lo elimini. Un altro
+dispositivo con lo stesso nome riceve una cartella con un numero, quindi i suoi file non si mescolano mai con quelli del primo.
 
 Sono normali copie e unità cloud: ognuna è nella scheda **Archiviazione cloud** del suo dispositivo, dove puoi anche eseguire o
 mettere in pausa una copia. Le modifichi e le elimini solo nel profilo. Quelle di più profili si sommano, e quelle che hai creato tu

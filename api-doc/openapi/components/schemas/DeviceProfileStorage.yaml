@@ -2,7 +2,11 @@ type: object
 description: >-
   Cloud storage of a device profile's devices: each device gets a copy or cloud drive (`/clients/{client_id}/storage`) of
   each entry. The server makes them, changes them with the profile, and deletes them when the profile no longer has the
-  entry or no longer is for the device. Files stay, on the device and in the bucket.
+  entry or no longer is for the device. Files stay, on the device and in the bucket. The folder that `{device}` stands for
+  stays the device's for good: no other device of a profile gets it, also after the device left.
+required:
+  - copies
+  - drives
 properties:
   copies:
     type: array

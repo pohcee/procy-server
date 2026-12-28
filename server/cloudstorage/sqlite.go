@@ -292,6 +292,9 @@ func (s *SQLiteStore) DeleteLocation(ctx context.Context, id string) (bool, erro
 		if used {
 			return ErrLocationInUse
 		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM storage_folders WHERE tenant_id = ? AND location_id = ?", tid, id); err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, "DELETE FROM storage_locations WHERE tenant_id = ? AND id = ?", tid, id)
 		if err != nil {
 			return err
@@ -459,6 +462,34 @@ func (s *SQLiteStore) InsertCopy(ctx context.Context, c *Copy) error {
 	}
 	*c = in
 	return nil
+}
+
+func (s *SQLiteStore) ListFolders(ctx context.Context) ([]Folder, error) {
+	tid, err := tenantOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var list []Folder
+	err = s.db.SelectContext(ctx, &list, "SELECT location_id, parent, name, client_id, created_at FROM storage_folders WHERE tenant_id = ? "+
+		"ORDER BY created_at, location_id, parent, name", tid)
+	return list, err
+}
+
+func (s *SQLiteStore) ClaimFolder(ctx context.Context, f *Folder) (bool, error) {
+	tid, err := tenantOf(ctx)
+	if err != nil {
+		return false, err
+	}
+	var owner string
+	err = s.inTx(ctx, "give a device its storage folder", func(tx *sqlx.Tx) error {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO storage_folders (tenant_id, location_id, parent, name, client_id, created_at) "+
+			"VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING", tid, f.LocationID, f.Parent, f.Name, f.ClientID, f.CreatedAt.UTC()); err != nil {
+			return err
+		}
+		return tx.GetContext(ctx, &owner, "SELECT client_id FROM storage_folders WHERE tenant_id = ? AND location_id = ? AND parent = ? AND name = ?",
+			tid, f.LocationID, f.Parent, f.Name)
+	})
+	return err == nil && owner == f.ClientID, err
 }
 
 func (s *SQLiteStore) UpdateCopy(ctx context.Context, c *Copy) (bool, error) {

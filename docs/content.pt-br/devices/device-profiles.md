@@ -2,7 +2,7 @@
 title: "Perfis de dispositivos"
 weight: 32
 slug: device-profiles
-source_hash: 9b113deba8d7deac342ec31d03542a17930a0f696dd91e029c0a6fe0fde21d25
+source_hash: e1c4f6381c843c6fc313d6cc19698138ad7ab674dc6b7ac9f6de84b0812ff2b8
 ---
 {{< toc >}}
 
@@ -107,6 +107,9 @@ ou unidade de um só dispositivo, exceto estas:
 
 A pasta de um dispositivo recebe o nome do dispositivo quando a cópia ou unidade dele é criada, ou o nome com um número se outra
 cópia ou unidade já usa essa pasta. Ela continua a mesma se você renomear o dispositivo depois.
+
+Uma pasta em que um dispositivo gravou continua sendo desse dispositivo, mesmo se você o remover do perfil ou o excluir. Outro
+dispositivo com o mesmo nome recebe uma pasta com um número, então os arquivos dele nunca se misturam com os do primeiro.
 
 São cópias e unidades na nuvem comuns: cada uma fica na aba **Armazenamento em nuvem** do dispositivo dela, onde você também pode
 executar ou pausar uma cópia. Você só as altera e exclui no perfil. As de vários perfis se somam, e as que você mesmo criou

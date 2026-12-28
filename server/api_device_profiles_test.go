@@ -250,7 +250,7 @@ func TestDeviceProfileStorageAPI(t *testing.T) {
 	// a client of the API before them keeps them; the same id keeps the copy
 	a.ok(http.StatusOK, "root", http.MethodPut, "/device-profiles/"+v.ID, map[string]any{"name": "Offices 2", "client_ids": []string{"c1"}})
 	cp["id"], cp["interval_s"] = v.Storage.Copies[0].ID, 600
-	in["client_ids"], in["storage"] = []string{"c1"}, map[string]any{"copies": []any{cp}}
+	in["client_ids"], in["storage"] = []string{"c1"}, map[string]any{"copies": []any{cp}, "drives": []any{}}
 	a.ok(http.StatusOK, "root", http.MethodPut, "/device-profiles/"+v.ID, in)
 	require.NoError(t, a.al.deviceProfiles.SyncStorage(storageTestCtx()))
 	var got deviceProfileView
@@ -272,9 +272,12 @@ func TestDeviceProfileStorageAPI(t *testing.T) {
 	} {
 		bad := map[string]any{"location_id": l.ID, "source_path": "/srv/exports", "prefix": "{device}/exports"}
 		maps.Copy(bad, change)
-		in["storage"] = map[string]any{"copies": []any{bad}}
+		in["storage"] = map[string]any{"copies": []any{bad}, "drives": []any{}}
 		assert.Contains(t, a.code(http.StatusBadRequest, "root", http.MethodPut, "/device-profiles/"+v.ID, in), want)
 	}
+	without := maps.Clone(in)
+	without["storage"] = map[string]any{"copies": []any{cp}}
+	assert.Contains(t, a.code(http.StatusBadRequest, "root", http.MethodPut, "/device-profiles/"+v.ID, without), "both needed")
 
 	n := map[string]int{}
 	for _, e := range a.storageAudit() {

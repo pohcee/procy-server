@@ -220,10 +220,10 @@ func (d *Drive) SetDefaults() {
 // maxFolderName is the most characters FolderName leaves.
 const maxFolderName = 64
 
-// FolderName is name (of a device) as the name of a folder in a location; "" when nothing usable is left.
+// FolderName is name (of a device) as the name of a folder in a location, that Windows takes too; "" when nothing usable is left.
 func FolderName(name string) string {
 	name = strings.TrimSpace(strings.Map(func(r rune) rune {
-		if r == '/' || r == '\\' || unicode.IsControl(r) || r == utf8.RuneError {
+		if strings.ContainsRune(`/\:*?"<>|`, r) || unicode.IsControl(r) || r == utf8.RuneError {
 			return '-'
 		}
 		return r
@@ -231,10 +231,7 @@ func FolderName(name string) string {
 	if r := []rune(name); len(r) > maxFolderName {
 		name = strings.TrimSpace(string(r[:maxFolderName]))
 	}
-	if name == "." || name == ".." {
-		return ""
-	}
-	return name
+	return strings.TrimRight(name, ". ")
 }
 
 // Validate normalizes c and checks it (not its ID, client, location or credential, or times). Defaults are the API's

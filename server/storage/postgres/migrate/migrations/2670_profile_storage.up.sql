@@ -12,3 +12,17 @@ ALTER TABLE storage_drives
     ADD COLUMN profile_item_id text NOT NULL DEFAULT '',
     ADD COLUMN profile_folder  text NOT NULL DEFAULT '';
 CREATE UNIQUE INDEX storage_drives_profile ON storage_drives (tenant_id, profile_id, profile_item_id, client_id) WHERE profile_id <> '';
+
+-- The folders of locations that devices of profiles were given ("name" in "parent"): no other device gets one, since its
+-- files stay in it. No foreign keys to clients and storage_locations: they outlive the device, and shared storage has
+-- no location.
+CREATE TABLE storage_folders (
+    tenant_id   text        NOT NULL REFERENCES tenants (id) ON DELETE CASCADE,
+    location_id text        NOT NULL,
+    parent      text        NOT NULL,
+    name        text        NOT NULL,
+    client_id   text        NOT NULL,
+    created_at  timestamptz NOT NULL,
+    PRIMARY KEY (tenant_id, location_id, parent, name)
+);
+SELECT rport_enable_rls('storage_folders');

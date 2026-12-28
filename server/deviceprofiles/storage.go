@@ -221,7 +221,7 @@ type item struct {
 	drive *cloudstorage.Drive
 }
 
-type itemKey struct{ profile, item, client string }
+type itemKey struct{ profile, kind, item, client string }
 
 func (i item) mark() *cloudstorage.ProfileMark {
 	if i.copy != nil {
@@ -256,7 +256,7 @@ func (i item) updatedAt() time.Time {
 
 func (i item) key() itemKey {
 	m := i.mark()
-	return itemKey{m.ProfileID, m.ProfileItemID, i.clientID()}
+	return itemKey{m.ProfileID, i.placement().Kind, m.ProfileItemID, i.clientID()}
 }
 
 func (i item) setPrefix(p, folder string) {
@@ -296,8 +296,9 @@ func (i item) same(o item) bool {
 // storagePlan is what has to be done so that the devices have the copies and drives of their profiles.
 type storagePlan struct {
 	remove, change, add []item
-	before              map[string]item // what the items of change are, by id
-	later               bool            // as of a tunnelPlan
+	before              map[string]item                // what the items of change are, by id
+	folders             map[string]cloudstorage.Folder // that an item's device has to be given first, by the item's id
+	later               bool                           // as of a tunnelPlan
 	devices             []StorageDevice
 }
 
@@ -306,7 +307,8 @@ type storageInput struct {
 	profiles  []Profile
 	groups    map[string]*cgroups.ClientGroup
 	devices   []Device
-	locations map[string]bool // those that can be used, cloudstorage.SharedID among them
+	folders   []cloudstorage.Folder // that devices were given, the oldest first
+	locations map[string]bool       // those that can be used, cloudstorage.SharedID among them
 	// check reports whether something other than copies and drives is in the way (shared storage in a location's folder).
 	check   func(locationID string, p cloudstorage.Placement) error
 	settled time.Time // as of a tunnelsInput
@@ -319,20 +321,20 @@ type wantedItem struct {
 	it  item // as the profile has it: without id and folder
 }
 
-// wantedItems returns what the devices have to have, in the order in which they get it, and the entries (profile, id)
+// wantedItems returns what the devices have to have, in the order in which they get it, and the entries (keys without a client)
 // there are.
-func wantedItems(in *storageInput, devices []Device) (want []wantedItem, entries map[[2]string]bool) {
-	entries = map[[2]string]bool{}
+func wantedItems(in *storageInput, devices []Device) (want []wantedItem, entries map[itemKey]bool) {
+	entries = map[itemKey]bool{}
 	for i := range in.profiles {
 		pr := &in.profiles[i]
 		if pr.Storage.Empty() {
 			continue
 		}
 		for _, e := range pr.Storage.Copies {
-			entries[[2]string{pr.ID, e.ID}] = true
+			entries[itemKey{pr.ID, cloudstorage.KindCopy, e.ID, ""}] = true
 		}
 		for _, e := range pr.Storage.Drives {
-			entries[[2]string{pr.ID, e.ID}] = true
+			entries[itemKey{pr.ID, cloudstorage.KindDrive, e.ID, ""}] = true
 		}
 		for j := range devices {
 			d := &devices[j]
@@ -342,7 +344,7 @@ func wantedItems(in *storageInput, devices []Device) (want []wantedItem, entries
 				continue
 			}
 			add := func(id string, it item) {
-				key := itemKey{pr.ID, id, d.ID}
+				key := itemKey{pr.ID, it.placement().Kind, id, d.ID}
 				*it.mark() = cloudstorage.ProfileMark{ProfileID: pr.ID, ProfileItemID: id}
 				want = append(want, wantedItem{key, d, it})
 			}
@@ -371,11 +373,67 @@ func wantedItems(in *storageInput, devices []Device) (want []wantedItem, entries
 	return want, entries
 }
 
+// folderIn is a parent folder of a location.
+type folderIn struct{ location, parent string }
+
 // storagePlaces is what is taken: the folders of the locations, and the drive letters and folders of the devices.
 type storagePlaces struct {
 	in     *storageInput
 	used   map[string]map[string]cloudstorage.Placement // of a location, by id
 	mounts map[string]string                            // "client mount" to the drive's id
+	owners map[folderIn]map[string]string               // the device that was given a folder, by its name in lower case
+	own    map[folderIn]map[string][]string             // the folders that a device was given
+}
+
+func newStoragePlaces(in *storageInput) *storagePlaces {
+	s := &storagePlaces{in: in, used: map[string]map[string]cloudstorage.Placement{}, mounts: map[string]string{},
+		owners: map[folderIn]map[string]string{}, own: map[folderIn]map[string][]string{}}
+	for _, f := range in.folders {
+		s.give(folderIn{f.LocationID, f.Parent}, f.Name, f.ClientID)
+	}
+	return s
+}
+
+func (s *storagePlaces) give(in folderIn, name, client string) {
+	if s.owners[in] == nil {
+		s.owners[in], s.own[in] = map[string]string{}, map[string][]string{}
+	}
+	s.owners[in][strings.ToLower(name)] = client
+	s.own[in][client] = append(s.own[in][client], name)
+}
+
+// claim adds the folder that it writes to to claims, by its id, unless the device was given it before.
+func (s *storagePlaces) claim(in folderIn, it item, claims map[string]cloudstorage.Folder) {
+	name := it.mark().ProfileFolder
+	if name == "" || !it.placement().Writes || s.owners[in][strings.ToLower(name)] != "" {
+		return
+	}
+	s.give(in, name, it.clientID())
+	claims[it.id()] = cloudstorage.Folder{LocationID: in.location, Parent: in.parent, Name: name, ClientID: it.clientID()}
+}
+
+// ofAnother reports whether another device than client was given the folder.
+func (s *storagePlaces) ofAnother(in folderIn, name, client string) bool {
+	owner := s.owners[in][strings.ToLower(name)]
+	return owner != "" && owner != client
+}
+
+// folderNames returns the names that w's own folder in may have, the best first: the one it has (old), those it was given
+// before, and its name, with a number for one that writes. None that another device was given: its files are there.
+func (s *storagePlaces) folderNames(in folderIn, w wantedItem, old *item) []string {
+	names := []string{}
+	if old != nil && old.mark().ProfileFolder != "" {
+		names = append(names, old.mark().ProfileFolder)
+	}
+	names = append(names, s.own[in][w.d.ID]...)
+	name := cmp.Or(cloudstorage.FolderName(w.d.Name), cloudstorage.FolderName(w.d.ID), "device")
+	names = append(names, name)
+	if w.it.placement().Writes {
+		for n := 2; n <= maxFolders; n++ {
+			names = append(names, fmt.Sprintf("%s %d", name, n))
+		}
+	}
+	return slices.DeleteFunc(names, func(n string) bool { return s.ofAnother(in, n, w.d.ID) })
 }
 
 func (s *storagePlaces) occupy(it item) {
@@ -449,21 +507,19 @@ func (s *storagePlaces) place(w wantedItem, old *item) (string, error) {
 			return problem, nil
 		}
 	}
-	prefix, folders := it.placement().Prefix, []string{""}
+	prefix, names := it.placement().Prefix, []string{""}
 	if ownFolder(prefix) {
-		name := cmp.Or(cloudstorage.FolderName(w.d.Name), cloudstorage.FolderName(w.d.ID))
-		folders = []string{name}
-		if it.placement().Writes {
-			for n := 2; n <= maxFolders; n++ {
-				folders = append(folders, fmt.Sprintf("%s %d", name, n))
+		names = s.folderNames(parentOf(it), w, old)
+	}
+	for i, n := range names {
+		if i == 1 {
+			// is it the folder's name that is in the way, or something that is for every name?
+			it.setPrefix(inFolder(prefix, "\x00"), "")
+			if ok, err := s.folderFree(it); err != nil || !ok {
+				return ProblemFolder, err
 			}
 		}
-		if old != nil && old.mark().ProfileFolder != "" {
-			folders = append([]string{old.mark().ProfileFolder}, folders...) // a device keeps its folder
-		}
-	}
-	for _, f := range folders {
-		it.setPrefix(inFolder(prefix, f), f)
+		it.setPrefix(inFolder(prefix, n), n)
 		if old != nil && old.location() == it.location() && old.placement() == withID(it.placement(), old.id()) {
 			return "", nil // where it is
 		}
@@ -476,9 +532,15 @@ func (s *storagePlaces) place(w wantedItem, old *item) (string, error) {
 	return ProblemFolder, nil
 }
 
+// parentOf is where the devices' own folders are, of an item as a profile has it.
+func parentOf(it item) folderIn {
+	parent, _, _ := strings.Cut(it.placement().Prefix, DeviceFolder)
+	return folderIn{it.location(), parent}
+}
+
 // planStorage compares the copies and drives there are with those of the profiles, by the rules of planTunnels.
 func planStorage(in storageInput) (storagePlan, error) {
-	p := storagePlan{before: map[string]item{}}
+	p := storagePlan{before: map[string]item{}, folders: map[string]cloudstorage.Folder{}}
 	devices := slices.Clone(in.devices)
 	slices.SortFunc(devices, func(a, b Device) int { return strings.Compare(a.ID, b.ID) })
 	known := map[string]bool{}
@@ -490,11 +552,11 @@ func planStorage(in storageInput) (storagePlan, error) {
 	for _, w := range want {
 		wants[w.key] = true
 	}
-	places := &storagePlaces{in: &in, used: map[string]map[string]cloudstorage.Placement{}, mounts: map[string]string{}}
+	places := newStoragePlaces(&in)
 	mine := map[itemKey]item{}
 	for _, it := range in.have {
 		if key := it.key(); key.profile != "" {
-			if gone := !entries[[2]string{key.profile, key.item}]; gone || !wants[key] && known[key.client] {
+			if gone := !entries[itemKey{key.profile, key.kind, key.item, ""}]; gone || !wants[key] && known[key.client] {
 				if gone || !it.updatedAt().After(in.settled) {
 					p.remove = append(p.remove, it)
 					continue
@@ -520,6 +582,7 @@ func planStorage(in storageInput) (storagePlan, error) {
 			show(o)
 			places.leave(o)
 		}
+		parent := parentOf(w.it)
 		problem, err := places.place(w, old)
 		if err != nil {
 			return storagePlan{}, err
@@ -533,6 +596,7 @@ func planStorage(in storageInput) (storagePlan, error) {
 		case old == nil:
 			next := w.it.with(nil)
 			p.add = append(p.add, next)
+			places.claim(parent, next, p.folders)
 			places.occupy(next)
 			show(next)
 			info.ID, info.Problem = "", ProblemPending
@@ -540,6 +604,7 @@ func planStorage(in storageInput) (storagePlan, error) {
 			next := w.it.with(old)
 			p.before[old.id()] = *old
 			p.change = append(p.change, next)
+			places.claim(parent, next, p.folders)
 			places.occupy(next)
 			show(next)
 			info.Problem = ProblemPending
@@ -631,6 +696,9 @@ func (s *Service) planStorage(ctx context.Context) (storagePlan, []Profile, erro
 	for _, l := range locations {
 		in.locations[l.ID] = true
 	}
+	if in.folders, err = st.Store.ListFolders(ctx); err != nil {
+		return storagePlan{}, nil, err
+	}
 	if in.locations[cloudstorage.SharedID], err = st.SharedOn(ctx); err != nil {
 		return storagePlan{}, nil, err
 	}
@@ -678,7 +746,24 @@ func (s *Service) SyncStorage(ctx context.Context) error {
 			did(it, it.drive, nil, ok, err)
 		}
 	}
+	// mayUse gives the item's device its folder; false when another process gave it to another device meanwhile
+	mayUse := func(it item) bool {
+		f, ok := p.folders[it.id()]
+		if !ok {
+			return true
+		}
+		f.CreatedAt = now
+		ok, err := st.Store.ClaimFolder(ctx, &f)
+		if err != nil || !ok {
+			did(it, nil, nil, false, err)
+			return false
+		}
+		return true
+	}
 	for _, it := range p.change {
+		if !mayUse(it) {
+			continue
+		}
 		user, was := by[it.mark().ProfileID], p.before[it.id()]
 		if it.copy != nil {
 			it.copy.UpdatedAt, it.copy.UpdatedBy = now, user
@@ -691,6 +776,9 @@ func (s *Service) SyncStorage(ctx context.Context) error {
 		}
 	}
 	for _, it := range p.add {
+		if !mayUse(it) {
+			continue
+		}
 		user := by[it.mark().ProfileID]
 		if c := it.copy; c != nil {
 			c.CreatedAt, c.UpdatedAt, c.CreatedBy, c.UpdatedBy = now, now, user, user

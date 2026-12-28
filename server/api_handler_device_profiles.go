@@ -192,17 +192,17 @@ func (al *APIListener) checkProfileStorage(ctx context.Context, s *deviceprofile
 		return errors2.APIError{Message: "storage: cloud storage is turned off on this server", HTTPStatus: http.StatusBadRequest,
 			ErrCode: "storage_off"}
 	}
-	was := map[string]string{} // location by id
+	was := map[string]string{} // location by kind and id
 	if old != nil {
 		for _, c := range old.Storage.Copies {
-			was[c.ID] = c.LocationID
+			was["copies "+c.ID] = c.LocationID
 		}
 		for _, d := range old.Storage.Drives {
-			was[d.ID] = d.LocationID
+			was["drives "+d.ID] = d.LocationID
 		}
 	}
 	check := func(what string, i int, id *string, location string) error {
-		before, had := was[*id]
+		before, had := was[what+" "+*id]
 		if !had {
 			*id = "" // a new one, whatever its id
 		}
@@ -293,6 +293,11 @@ func (al *APIListener) deviceProfileFromInput(req *http.Request, old *deviceprof
 	}
 	switch {
 	case in.Storage != nil:
+		if in.Storage.Copies == nil || in.Storage.Drives == nil {
+			// a list left out by mistake must not take copies or drives away
+			return nil, errors2.APIError{Message: "storage: copies and drives are both needed; [] for none",
+				HTTPStatus: http.StatusBadRequest, ErrCode: "invalid_storage"}
+		}
 		p.Storage = *in.Storage
 		if err := al.checkProfileStorage(ctx, &p.Storage, old); err != nil {
 			return nil, err

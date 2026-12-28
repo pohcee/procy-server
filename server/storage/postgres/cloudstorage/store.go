@@ -211,6 +211,9 @@ func (s *Store) DeleteLocation(ctx context.Context, id string) (bool, error) {
 		if used {
 			return cloudstorage.ErrLocationInUse
 		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM storage_folders WHERE tenant_id = $1 AND location_id = $2", string(tid), id); err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, "DELETE FROM storage_locations WHERE tenant_id = $1 AND id = $2", string(tid), id)
 		if locationInUse(err) {
 			// a copy or drive added meanwhile
@@ -402,6 +405,29 @@ func (s *Store) InsertCopy(ctx context.Context, c *cloudstorage.Copy) error {
 	}
 	*c = in
 	return nil
+}
+
+func (s *Store) ListFolders(ctx context.Context) ([]cloudstorage.Folder, error) {
+	var list []cloudstorage.Folder
+	err := s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
+		list = nil
+		return tx.SelectContext(ctx, &list, `SELECT location_id, parent, name, client_id, created_at FROM storage_folders
+			WHERE tenant_id = $1 ORDER BY created_at, location_id, parent, name`, string(tid))
+	})
+	return list, wrap(err)
+}
+
+func (s *Store) ClaimFolder(ctx context.Context, f *cloudstorage.Folder) (bool, error) {
+	owner := ""
+	err := s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO storage_folders (tenant_id, location_id, parent, name, client_id, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`, string(tid), f.LocationID, f.Parent, f.Name, f.ClientID, f.CreatedAt.UTC()); err != nil {
+			return err
+		}
+		return tx.GetContext(ctx, &owner, `SELECT client_id FROM storage_folders WHERE tenant_id = $1 AND location_id = $2 AND parent = $3
+			AND name = $4`, string(tid), f.LocationID, f.Parent, f.Name)
+	})
+	return err == nil && owner == f.ClientID, wrap(err)
 }
 
 func (s *Store) UpdateCopy(ctx context.Context, c *cloudstorage.Copy) (bool, error) {

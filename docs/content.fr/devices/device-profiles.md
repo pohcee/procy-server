@@ -2,7 +2,7 @@
 title: "Profils d’appareils"
 weight: 32
 slug: device-profiles
-source_hash: 9b113deba8d7deac342ec31d03542a17930a0f696dd91e029c0a6fe0fde21d25
+source_hash: e1c4f6381c843c6fc313d6cc19698138ad7ab674dc6b7ac9f6de84b0812ff2b8
 ---
 {{< toc >}}
 
@@ -108,6 +108,9 @@ de la copie ou du lecteur d’un seul appareil, sauf ceux-ci :
 
 Le dossier d’un appareil prend le nom de l’appareil au moment où sa copie ou son lecteur est créé, ou ce nom suivi d’un numéro
 si une autre copie ou un autre lecteur utilise déjà ce dossier. Il reste le même si vous renommez l’appareil plus tard.
+
+Un dossier dans lequel un appareil a écrit reste celui de cet appareil, même si vous le retirez du profil ou le supprimez. Un
+autre appareil du même nom reçoit un dossier avec un numéro : ses fichiers ne se mélangent donc jamais à ceux du premier.
 
 Ce sont des copies et des lecteurs cloud ordinaires : chacun figure dans l’onglet **Stockage cloud** de son appareil, où vous
 pouvez aussi lancer ou mettre en pause une copie. Vous ne les modifiez et ne les supprimez que dans le profil. Ceux de

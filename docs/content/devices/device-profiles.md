@@ -102,6 +102,9 @@ single device's copy or drive, except for these:
 A device's folder gets the device's name when its copy or drive is made, or the name with a number if another copy or
 drive uses that folder already. It stays the same when you rename the device later.
 
+A folder that a device wrote to stays that device's, also after you remove the device from the profile or delete it. Another
+device with the same name gets a folder with a number, so it never mixes its files with those of the first.
+
 These are ordinary copies and cloud drives: each is on the **Cloud storage** tab of its device, where you can also run or
 pause a copy. You change and delete them in the profile only. Those of several profiles add up, and the ones that you
 created yourself stay as they are.

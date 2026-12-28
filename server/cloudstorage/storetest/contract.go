@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -98,6 +99,40 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		}
 	})
 
+	t.Run("folders of devices", func(t *testing.T) {
+		s := setup(t).Storage
+		l := NewLocation("Archive", "example-archive")
+		require.NoError(t, s.InsertLocation(a, l))
+		f := cloudstorage.Folder{LocationID: l.ID, Parent: "offices/", Name: "site-1", ClientID: "c1", CreatedAt: l.CreatedAt}
+		claim := func(ctx context.Context, change func(f *cloudstorage.Folder), want bool) {
+			t.Helper()
+			g := f
+			change(&g)
+			ok, err := s.ClaimFolder(ctx, &g)
+			require.NoError(t, err)
+			assert.Equal(t, want, ok)
+		}
+		claim(a, func(*cloudstorage.Folder) {}, true)
+		claim(a, func(*cloudstorage.Folder) {}, true)
+		claim(a, func(g *cloudstorage.Folder) { g.ClientID = "c2" }, false)
+		claim(b, func(g *cloudstorage.Folder) { g.ClientID = "c2" }, true)
+		claim(a, func(g *cloudstorage.Folder) { g.ClientID, g.LocationID = "gone", cloudstorage.SharedID }, true)
+		list, err := s.ListFolders(a)
+		require.NoError(t, err)
+		require.Len(t, list, 2)
+		i := slices.IndexFunc(list, func(g cloudstorage.Folder) bool { return g.LocationID == l.ID })
+		assert.True(t, f.CreatedAt.Equal(list[i].CreatedAt))
+		list[i].CreatedAt = f.CreatedAt
+		assert.Equal(t, f, list[i])
+		_, err = s.DeleteLocation(a, l.ID)
+		require.NoError(t, err)
+		list, err = s.ListFolders(a)
+		require.NoError(t, err)
+		assert.Len(t, list, 1, "of the location that is left")
+		list, err = s.ListFolders(b)
+		require.NoError(t, err)
+		assert.Len(t, list, 1, "of the other tenant")
+	})
 	t.Run("of a device profile", func(t *testing.T) {
 		s := setup(t).Storage
 		l := NewLocation("Archive", "example-archive")
