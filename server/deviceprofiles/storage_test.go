@@ -421,9 +421,9 @@ func TestBackupsOfAProfile(t *testing.T) {
 	assert.Empty(t, s.sync())
 
 	// a change of the entry changes the settings; its device, pause and runs stay
+	require.NoError(t, s.backups.RequestRun(s.ctx, &cloudstorage.BackupRun{BackupID: b["s1"].ID, RequestedAt: time.Now(), RequestedBy: "someone"}))
 	paused, err := s.backups.SetPaused(s.ctx, b["s1"].ID, true, time.Now(), "someone")
 	require.NoError(t, err)
-	require.NoError(t, s.backups.RequestRun(s.ctx, &cloudstorage.BackupRun{BackupID: paused.ID, RequestedAt: time.Now(), RequestedBy: "someone"}))
 	p.Storage.Backups[0].KeepLatest, p.Storage.Backups[0].Prefix = new(3), "offices/{device}/"
 	assert.Equal(t, []string{"update backup s1", "update backup s2"}, s.update(p))
 	got := s.backupsOf()["s1"]
