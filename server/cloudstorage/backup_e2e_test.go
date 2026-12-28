@@ -17,7 +17,7 @@ import (
 	"github.com/pohcee/procy-server/share/storage/gcs"
 )
 
-// The client's backup engine uploads a set with the device's add-only token, and the server's check counts it alike:
+// The client's backup engine uploads a set with the copy, location and add-only token the server sends, and the server's check counts it alike:
 // an empty folder's 0-byte "folder/" object is recorded but not counted. The next run of an older set deletes nothing,
 // and a seventh set removes only the oldest.
 func TestBackupWithClientEngine(t *testing.T) {
@@ -35,15 +35,23 @@ func TestBackupWithClientEngine(t *testing.T) {
 	ok, err := bh.store.UpdateBackup(ctxA, b)
 	require.NoError(t, err)
 	require.True(t, ok)
-	l, err := bh.harness.store.GetLocation(ctxA, b.LocationID)
-	require.NoError(t, err)
+	// the device's copy, location and token as the server sends them: the backup's own folder
+	bh.devs.set("c1", cloudstorage.Device{Found: true, Connected: true, Name: "web-01", StorageVersion: storage.VersionBackup,
+		SecretsKey: bh.devs.get("c1").SecretsKey})
+	require.NoError(t, bh.svc.Push(ctxA, "c1"))
+	put := bh.pusher.last().Put
+	require.Len(t, put.Copies, 1)
+	require.Len(t, put.Locations, 1)
+	assert.Equal(t, "procy/web-01/nightly/", put.Locations[0].Prefix)
+	tok := bh.open(t, put.Sealed).Tokens[storage.TokenKey(put.Copies[0].LocationID, true)]
+	require.NotEmpty(t, tok.AccessToken)
 
 	o := bh.f.Options()
-	o.Tokens = gcs.StaticToken(bh.f.ScopedToken(gcs.Rule{Prefix: l.Prefix, Write: true, AddOnly: true}))
+	o.Tokens = gcs.StaticToken(tok.AccessToken)
 	bucket, err := gcs.New(o)
 	require.NoError(t, err)
-	cfg := storagecopy.Config{Copy: b.Wire(), Location: l.Wire(), DataDir: t.TempDir(), Bucket: bucket, Source: source.Local(dir),
-		Now: bh.clock.Now, MaxParallel: 2}
+	cfg := storagecopy.Config{Copy: put.Copies[0], Location: put.Locations[0], DataDir: t.TempDir(), Bucket: bucket,
+		Source: source.Local(dir), Now: bh.clock.Now, MaxParallel: 2}
 	e, err := storagecopy.New(cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = e.Close() })

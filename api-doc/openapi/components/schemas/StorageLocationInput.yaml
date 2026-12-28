@@ -48,6 +48,6 @@ properties:
     default: false
     description: >-
       Devices may add files and read them, but never replace or delete one (their write tokens are Google's
-      objectCreator and objectViewer). Only for `key` and `procy` (400 `invalid_storage` for `device`). Only upload
+      objectCreator and objectViewer), and each item reaches only its own folder. Only for `key` and `procy` (400 `invalid_storage` for `device`). Only upload
       copies that keep deleted files, download copies, read-only cloud drives and backups may use it; a backup needs
       one. Left out of a PUT, the location's value is kept.

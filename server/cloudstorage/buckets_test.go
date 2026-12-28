@@ -170,12 +170,14 @@ func TestPushBackupProcyToken(t *testing.T) {
 	require.Len(t, put.Copies, 1)
 	assert.Equal(t, b.ID, put.Copies[0].ID)
 	require.NotNil(t, put.Copies[0].Backup)
-	assert.Equal(t, []storage.Location{{ID: l.ID, Kind: "gcs", Bucket: f.Bucket, Prefix: "procy/", Access: storage.AccessKey}}, put.Locations)
+	own := cloudstorage.ItemLocationID(l.ID, b.ID)
+	assert.Equal(t, []storage.Location{{ID: own, Kind: "gcs", Bucket: f.Bucket, Prefix: "procy/web-01/nightly/", Access: storage.AccessKey}},
+		put.Locations, "the backup's own folder")
 	secrets := h.open(t, put.Sealed)
-	tok := secrets.Tokens[storage.TokenKey(l.ID, true)]
+	tok := secrets.Tokens[storage.TokenKey(own, true)]
 	rules, ok := f.Rules(tok.AccessToken)
 	require.True(t, ok)
-	assert.Equal(t, []gcs.Rule{{Prefix: "procy/", Write: true, AddOnly: true}}, rules)
+	assert.Equal(t, []gcs.Rule{{Prefix: "procy/web-01/nightly/", Write: true, AddOnly: true}}, rules)
 	labels := f.Calls(gcstest.OpBucket)
 	assert.Positive(t, labels)
 
@@ -209,10 +211,11 @@ func TestPushAddOnlyKeyToken(t *testing.T) {
 	l := storetest.NewAddOnly("Vault", f.Bucket)
 	l.Secret = "enc:" + string(f.ServiceAccountKeyJSON())
 	require.NoError(t, h.store.InsertLocation(ctxA, l))
-	require.NoError(t, h.store.InsertCopy(ctxA, storetest.NewCopy("c1", l.ID)))
+	c := storetest.NewCopy("c1", l.ID)
+	require.NoError(t, h.store.InsertCopy(ctxA, c))
 	require.NoError(t, svc.Push(ctxA, "c1"))
 	secrets := h.open(t, h.pusher.last().Put.Sealed)
-	rules, ok := f.Rules(secrets.Tokens[storage.TokenKey(l.ID, true)].AccessToken)
+	rules, ok := f.Rules(secrets.Tokens[storage.TokenKey(cloudstorage.ItemLocationID(l.ID, c.ID), true)].AccessToken)
 	require.True(t, ok)
-	assert.Equal(t, []gcs.Rule{{Prefix: "procy/", Write: true, AddOnly: true}}, rules)
+	assert.Equal(t, []gcs.Rule{{Prefix: "procy/site-1/exports/", Write: true, AddOnly: true}}, rules)
 }

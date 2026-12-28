@@ -414,9 +414,14 @@ type locationUse struct {
 	roFolders, rwFolders []string
 }
 
-// locationTokens adds to secrets the tokens of location l for use u, and returns the problems of those it can't get.
-func (s *Service) locationTokens(ctx context.Context, tid tenant.ID, l *Location, u *locationUse, shared *SharedPlace, dev Device,
-	secrets *storage.Secrets) []string {
+// ItemLocationID is the location id sent for an item (copy, cloud drive or backup) of an add-only location: each such
+// item gets a location of its own, the location's folder and the item's, so that its tokens reach only that folder.
+func ItemLocationID(locationID, itemID string) string { return locationID + ":" + itemID }
+
+// locationTokens adds to secrets the tokens of location l, sent as id, for use u, and returns the problems of those
+// it can't get.
+func (s *Service) locationTokens(ctx context.Context, tid tenant.ID, id string, l *Location, u *locationUse, shared *SharedPlace,
+	dev Device, secrets *storage.Secrets) []string {
 	var problems []string
 	for _, write := range []bool{false, true} {
 		if (write && !u.rw) || (!write && !u.ro) {
@@ -441,7 +446,7 @@ func (s *Service) locationTokens(ctx context.Context, tid tenant.ID, l *Location
 		if secrets.Tokens == nil {
 			secrets.Tokens = map[string]storage.Token{}
 		}
-		secrets.Tokens[storage.TokenKey(l.ID, write)] = tok
+		secrets.Tokens[storage.TokenKey(id, write)] = tok
 	}
 	return problems
 }
@@ -521,16 +526,27 @@ func (s *Service) build(ctx context.Context, clientID string, dev Device) (put *
 	}
 	put = &storage.Put{Locations: []storage.Location{}, Copies: []storage.Copy{}, Drives: []storage.Drive{}}
 	secrets := storage.Secrets{}
+	// uses and sent are by the location id sent: sent is the location with the folder its tokens are for
 	uses := map[string]*locationUse{}
+	sent := map[string]*Location{}
 	var problems []string
 	refuse := func(kind, id, why string) {
 		left = append(left, Status{Kind: kind, ID: id, Accept: mustJSON(storage.ItemAccept{ID: id, Refused: RefusedServer, Message: why})})
 	}
-	need := func(l *Location, write bool, folder string) {
-		u := uses[l.ID]
+	// need notes that item itemID uses folder of l, and returns the location id and folder to send it with: an item of
+	// an add-only location gets a location of its own (ItemLocationID) with its folder in the location's.
+	need := func(l *Location, itemID, folder string, write bool) (string, string) {
+		id := l.ID
+		if l.AddOnly && l.ID != SharedID {
+			own := *l
+			own.Prefix += folder
+			id, l, folder = ItemLocationID(l.ID, itemID), &own, ""
+		}
+		sent[id] = l
+		u := uses[id]
 		if u == nil {
 			u = &locationUse{}
-			uses[l.ID] = u
+			uses[id] = u
 		}
 		if write {
 			u.rw = true
@@ -539,6 +555,7 @@ func (s *Service) build(ctx context.Context, clientID string, dev Device) (put *
 			u.ro = true
 			u.roFolders = append(u.roFolders, folder)
 		}
+		return id, folder
 	}
 	for _, c := range copies {
 		l, err := location(c.LocationID)
@@ -564,7 +581,7 @@ func (s *Service) build(ctx context.Context, clientID string, dev Device) (put *
 				secrets.Shares[c.ID] = password
 			}
 		}
-		need(l, c.Writes(), c.Prefix)
+		w.LocationID, w.Prefix = need(l, c.ID, c.Prefix, c.Writes())
 		put.Copies = append(put.Copies, w)
 	}
 	for _, d := range drives {
@@ -576,17 +593,19 @@ func (s *Service) build(ctx context.Context, clientID string, dev Device) (put *
 			refuse(KindDrive, d.ID, gone(d.LocationID))
 			continue
 		}
-		need(l, d.Writes(), d.Prefix)
-		uses[l.ID].rwDrive = uses[l.ID].rwDrive || d.Writes()
-		put.Drives = append(put.Drives, wireDrive(d))
+		w := wireDrive(d)
+		w.LocationID, w.Prefix = need(l, d.ID, d.Prefix, d.Writes())
+		uses[w.LocationID].rwDrive = uses[w.LocationID].rwDrive || d.Writes()
+		put.Drives = append(put.Drives, w)
 	}
 	backups, places, refused, err := s.deviceBackups(ctx, clientID, dev, location, gone)
 	if err != nil {
 		return nil, nil, "", err
 	}
 	for i, b := range backups {
-		need(places[i], true, b.Prefix)
-		put.Copies = append(put.Copies, b.Wire())
+		w := b.Wire()
+		w.LocationID, w.Prefix = need(places[i], b.ID, b.Prefix, true)
+		put.Copies = append(put.Copies, w)
 	}
 	for _, r := range refused {
 		refuse(KindCopy, r[0], r[1])
@@ -597,16 +616,18 @@ func (s *Service) build(ctx context.Context, clientID string, dev Device) (put *
 	}
 	slices.Sort(ids)
 	for _, id := range ids {
-		l := locs[id]
+		l := sent[id]
 		if id == SharedID {
 			put.Locations = append(put.Locations, wireShared(l, shared.Full, dev.StorageVersion))
 		} else {
-			put.Locations = append(put.Locations, l.Wire())
+			w := l.Wire()
+			w.ID = id
+			put.Locations = append(put.Locations, w)
 		}
 		if l.Access != storage.AccessKey && l.Access != AccessProcy {
 			continue
 		}
-		problems = append(problems, s.locationTokens(ctx, tid, l, uses[id], shared, dev, &secrets)...)
+		problems = append(problems, s.locationTokens(ctx, tid, id, l, uses[id], shared, dev, &secrets)...)
 	}
 	if len(secrets.Tokens) > 0 || len(secrets.Shares) > 0 {
 		if put.Sealed, err = Seal(secrets, dev.SecretsKey); err != nil {

@@ -45,7 +45,7 @@ properties:
     type: boolean
   add_only:
     type: boolean
-    description: Devices may add and read files there, but never replace or delete one
+    description: Devices may add and read files there, but never replace or delete one; each item reaches only its own folder
   used_by:
     type: array
     description: The copies, cloud drives and backups that use the location
