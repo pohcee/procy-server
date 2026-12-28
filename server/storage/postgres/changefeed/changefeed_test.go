@@ -104,14 +104,15 @@ func TestFeedRecordsChangesOfTrackedTables(t *testing.T) {
 	assert.Equal(t, next, again)
 }
 
-// storage_pushes is not a cache: its rows tell the api processes that a device process asks for a cloud storage push.
+// storage_pushes and storage_backup_reports are not caches: their rows tell the api processes that a device process asks
+// for a cloud storage push, or that a device reported a backup's run.
 func TestFeedTracksEveryCachedTable(t *testing.T) {
 	d := pgtest.New(t)
 	var tables []string
 	require.NoError(t, d.Owner.Select(&tables, `SELECT c.relname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
 		WHERE t.tgname = 'record_change' ORDER BY 1`))
 	assert.Equal(t, []string{"access_request_policies", "api_sessions", "api_tokens", "client_groups", "client_state", "clients", "clients_auth", "device_profiles",
-		"device_settings", "groups", "library_entries", "public_ports", "schedules", "storage_pushes", "stored_tunnels", "user_groups", "users", "vault_wrapped_keys"}, tables)
+		"device_settings", "groups", "library_entries", "public_ports", "schedules", "storage_backup_reports", "storage_pushes", "stored_tunnels", "user_groups", "users", "vault_wrapped_keys"}, tables)
 }
 
 func TestFeedAppRoleCannotWriteIt(t *testing.T) {

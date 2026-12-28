@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"path"
 	"sort"
 	"strings"
@@ -97,10 +98,7 @@ func (al *APIListener) initCloudStorage(ctx context.Context, repos *Repositories
 		so.BackupHooks = backupHooks{al: al}
 		so.BackupMailer = backupMailer{al: al}
 		so.BackupLink = func(ctx context.Context, id string) string {
-			if base := al.webUIBase(ctx); base != "" {
-				return strings.TrimSuffix(base, "/") + "/backups/" + id
-			}
-			return ""
+			return backupPage(al.webUIBase(ctx), id)
 		}
 	}
 	so.Buckets = o.Buckets
@@ -1508,4 +1506,12 @@ func requestTenant(ctx context.Context) tenant.ID {
 		return tenant.Default
 	}
 	return tid
+}
+
+// backupPage is the website's page of backup id, linked from alerts ("" without a website base).
+func backupPage(base, id string) string {
+	if base == "" {
+		return ""
+	}
+	return strings.TrimSuffix(base, "/") + "/backups/view?id=" + url.QueryEscape(id)
 }

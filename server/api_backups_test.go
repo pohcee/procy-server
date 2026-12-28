@@ -258,3 +258,9 @@ func TestDeviceProfileBackupsAPI(t *testing.T) {
 	}
 	assert.Equal(t, []int{2, 2}, []int{n["storage.backup create"], n["storage.backup delete"]}, "%v", n)
 }
+
+func TestBackupPage(t *testing.T) {
+	assert.Equal(t, "https://procy.example/backups/view?id=b9d2", backupPage("https://procy.example/", "b9d2"))
+	assert.Equal(t, "https://procy.example/backups/view?id=a%2Fb+c", backupPage("https://procy.example", "a/b c"))
+	assert.Empty(t, backupPage("", "b9d2"))
+}
