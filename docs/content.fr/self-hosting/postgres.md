@@ -2,7 +2,7 @@
 title: "Postgres et clusters (aperçu)"
 weight: 60
 slug: postgres
-source_hash: decc73235a49b396dd9021f9105ff1c1a00660b6411744c778b6322b5fadbd5f
+source_hash: d489ac0e4e3fc4d56243cd0a467ce4d937677b34590caf7eced5039d43a79dbf
 ---
 {{< toc >}}
 
@@ -139,6 +139,21 @@ et que le rôle des appareils ait des droits sur `device_access_policies(text)` 
 y lisent quels appareils nécessitent une approbation, afin de leur refuser les ports publics, et enregistrent, à la
 connexion de chaque appareil, les groupes d’appareils soumis à approbation auxquels il correspond. D’ici là, le serveur
 refuse d’activer les demandes d’accès.
+
+### Mise à niveau vers la 0.49 {#upgrading-to-049}
+
+La 0.49 ajoute les [copies et lecteurs cloud dans les profils d’appareils](/docs/devices/device-profiles/#cloud-storage).
+`rportd migrate` ajoute la colonne `storage` à `device_profiles`, et `profile_id`, `profile_item_id` et `profile_folder` à
+`storage_copies` et `storage_drives`. Rien de nouveau pour le rôle des appareils.
+
+Tant que tous les nœuds ne sont pas en 0.49, un nœud en 0.48 permet encore de modifier ou de supprimer sur l’appareil les copies
+et lecteurs cloud d’un profil ; un nœud en 0.49 les rétablit ensuite tels que le profil les définit.
+
+### Revenir de la 0.49 à la 0.48 {#going-back-from-049-to-048}
+
+La 0.48 démarre sur la base de données de la 0.49 sans SQL : remettez l’ancienne version sur un nœud après l’autre. Les copies et
+lecteurs cloud créés par les profils restent en place et fonctionnent, mais ne suivent plus leur profil tant que vous n’êtes pas
+revenu à la 0.49.
 
 ### Mise à niveau vers la 0.48 {#upgrading-to-048}
 

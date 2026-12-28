@@ -2,7 +2,7 @@
 title: "Novidades do Procy"
 weight: 5
 slug: whats-new
-source_hash: 7396c59b5045e9614167496b46e0d3a4af18bc0d1a68ef9791675ac678a8c492
+source_hash: 4da891040f99c8667bfae2887580eeca3c34800ddd861b0803dac65c13ab718f
 ---
 {{< toc >}}
 
@@ -10,6 +10,13 @@ As maiores mudanças do Procy, das mais recentes para as mais antigas. Cada uma 
 funcionando com todas as mudanças listadas aqui: quando um recurso precisa de um cliente mais novo, isso é informado.
 
 ## Dezembro de 2026 {#december-2026}
+
+### Perfis de dispositivos: cópias e unidades na nuvem para cada dispositivo {#device-profiles-copies-and-cloud-drives-for-each-device}
+
+Um [perfil de dispositivos](/docs/devices/device-profiles/#cloud-storage) agora pode dar a cada um dos seus dispositivos cópias para
+o armazenamento em nuvem e unidades na nuvem: configuradas uma vez, para todos os dispositivos de um grupo e os que entram nele
+depois. Cada dispositivo que grava recebe a própria pasta no local de armazenamento. Isso requer o servidor 0.49.0, se você mesmo
+o hospeda, e o cliente Procy 0.44.0 nos dispositivos.
 
 ### Perfis de dispositivos: um túnel para cada dispositivo {#device-profiles-a-tunnel-for-each-device}
 

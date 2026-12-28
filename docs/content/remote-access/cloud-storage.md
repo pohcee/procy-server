@@ -18,7 +18,8 @@ Cloud storage connects a device to a bucket in your own Google Cloud Storage. It
 * **Cloud drives.** Make a drive letter or a folder on the device whose contents are a bucket. Programs on the device
   open and save files there as on a local disk. A cache on the device's disk keeps saving fast.
 
-Both are set up on the website, on the device's **Cloud storage** tab. The device does the work.
+Both are set up on the website, on the device's **Cloud storage** tab. The device does the work. To give many devices the
+same copies and cloud drives at once, use a [device profile](/docs/devices/device-profiles/#cloud-storage).
 
 For one storage place that all sites and people of the organization share, which people also open as a drive on their
 own computer, see [shared storage](/docs/remote-access/shared-storage/). Copies and cloud drives can go into it too.

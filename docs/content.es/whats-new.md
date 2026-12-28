@@ -2,7 +2,7 @@
 title: "Novedades"
 weight: 5
 slug: whats-new
-source_hash: 7396c59b5045e9614167496b46e0d3a4af18bc0d1a68ef9791675ac678a8c492
+source_hash: 4da891040f99c8667bfae2887580eeca3c34800ddd861b0803dac65c13ab718f
 ---
 {{< toc >}}
 
@@ -11,6 +11,13 @@ detalles. Los clientes y dispositivos más antiguos siguen
 funcionando con todos los cambios de esta lista: cuando una función necesita un cliente más reciente, se indica.
 
 ## Diciembre de 2026 {#december-2026}
+
+### Perfiles de dispositivos: copias y unidades en la nube para cada dispositivo {#device-profiles-copies-and-cloud-drives-for-each-device}
+
+Un [perfil de dispositivos](/docs/devices/device-profiles/#cloud-storage) ahora puede dar a cada uno de sus dispositivos copias al
+almacenamiento en la nube y unidades en la nube: se configuran una vez, para todos los dispositivos de un grupo y los que se
+añaden más tarde. Cada dispositivo que escribe recibe su propia carpeta en la ubicación de almacenamiento. Requiere el servidor
+0.49.0 si lo alojas tú, y el cliente de Procy 0.44.0 en los dispositivos.
 
 ### Perfiles de dispositivos: un túnel para cada dispositivo {#device-profiles-a-tunnel-for-each-device}
 

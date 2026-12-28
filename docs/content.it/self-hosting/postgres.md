@@ -2,7 +2,7 @@
 title: "Postgres e cluster (anteprima)"
 weight: 60
 slug: postgres
-source_hash: decc73235a49b396dd9021f9105ff1c1a00660b6411744c778b6322b5fadbd5f
+source_hash: d489ac0e4e3fc4d56243cd0a467ce4d937677b34590caf7eced5039d43a79dbf
 ---
 {{< toc >}}
 
@@ -137,6 +137,20 @@ e i diritti del ruolo dei dispositivi su `device_access_policies(text)` e
 leggono tramite queste funzioni quali dispositivi richiedono approvazione, per rifiutare loro le porte pubbliche, e
 registrano a quali gruppi di client che richiedono approvazione corrisponde ogni dispositivo quando si connette. Fino
 ad allora il server si rifiuta di attivare le richieste di accesso.
+
+### Aggiornare alla 0.49 {#upgrading-to-049}
+
+La 0.49 aggiunge le [copie e unità cloud nei profili dei dispositivi](/docs/devices/device-profiles/#cloud-storage).
+`rportd migrate` aggiunge la colonna `storage` a `device_profiles`, e `profile_id`, `profile_item_id` e `profile_folder` a
+`storage_copies` e `storage_drives`. Niente di nuovo per il ruolo dei dispositivi.
+
+Finché non tutti i nodi hanno la 0.49, un nodo della 0.48 permette ancora di modificare o eliminare sul dispositivo le copie e le
+unità cloud di un profilo; un nodo della 0.49 le reimposta poi come dice il profilo.
+
+### Tornare dalla 0.49 alla 0.48 {#going-back-from-049-to-048}
+
+La 0.48 si avvia sul database della 0.49 senza SQL: imposta la vecchia versione su un nodo dopo l’altro. Le copie e le unità cloud
+create dai profili restano e funzionano, ma non seguono più il loro profilo finché non torni alla 0.49.
 
 ### Aggiornare alla 0.48 {#upgrading-to-048}
 

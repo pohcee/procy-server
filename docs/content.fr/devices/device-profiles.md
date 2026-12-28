@@ -2,7 +2,7 @@
 title: "Profils d’appareils"
 weight: 32
 slug: device-profiles
-source_hash: 4aaf80e8fde85fc1c35e66096e4c592e4da6fea1cbd5636c226cb4499317949f
+source_hash: 9b113deba8d7deac342ec31d03542a17930a0f696dd91e029c0a6fe0fde21d25
 ---
 {{< toc >}}
 
@@ -10,11 +10,12 @@ Un profil d’appareils définit des paramètres sur de nombreux appareils à la
 fichier `rport.conf` de chaque appareil, vous choisissez à quels [groupes d’appareils](/docs/devices/client-groups/) il
 s’applique, et Procy l’envoie à leurs appareils en quelques secondes, sans redémarrage. Un appareil qui rejoint un groupe plus
 tard reçoit la même chose. Les profils définissent comment les appareils sont [surveillés](/docs/devices/monitoring/) et
-quels [tunnels entre appareils](/docs/remote-access/tunnels-between-devices/) ils ont.
+quels [tunnels entre appareils](/docs/remote-access/tunnels-between-devices/), copies et [lecteurs
+cloud](/docs/remote-access/cloud-storage/) ils ont.
 
 Les appareils ont besoin du client Procy 0.47.0, et vous avez besoin du serveur 0.47.0 si vous l’hébergez vous-même. Les
 appareils dotés de clients plus anciens continuent de fonctionner avec leur `rport.conf`. Les tunnels dans les profils nécessitent le serveur 0.48.0, et aucun
-client plus récent.
+client plus récent. Les copies et lecteurs cloud dans les profils nécessitent le serveur 0.49.0 et le client 0.44.0.
 
 ## Créer un profil {#create-a-profile}
 
@@ -23,7 +24,7 @@ Les administrateurs trouvent les profils sous **Paramètres → Profils d’appa
 1. Cliquez sur **Ajouter un profil** et donnez-lui un nom.
 2. Choisissez les groupes d’appareils auxquels il s’applique. Vous pouvez aussi ajouter des appareils un par un.
 3. Cochez ce que le profil définit. Ce que vous ne cochez pas dépend du profil suivant et du `rport.conf` de chaque appareil.
-4. Ajoutez des [tunnels](#tunnels) si les appareils en ont besoin.
+4. Ajoutez des [tunnels](#tunnels), ainsi que des [copies et lecteurs cloud](#cloud-storage), si les appareils en ont besoin.
 5. Cliquez sur **Créer le profil**. Ouvrez-le depuis la liste pour voir où il en est sur chacun de ses
    appareils.
 
@@ -85,6 +86,48 @@ La page du profil montre le tunnel de chaque appareil, ou pourquoi il n’en a p
   valeur ([`max_per_client`](/docs/remote-access/tunnels-between-devices/#limits)). Utilisez un autre appareil d’entrée pour
   une partie des appareils.
 - **L’appareil à l’autre extrémité n’existe plus** : choisissez-en un autre dans le profil.
+
+## Stockage cloud {#cloud-storage}
+
+Un profil peut donner à chacun de ses appareils des [copies](/docs/remote-access/cloud-storage/#copies) et des [lecteurs
+cloud](/docs/remote-access/cloud-storage/#cloud-drives), dans un emplacement de stockage ou dans le [stockage
+partagé](/docs/remote-access/shared-storage/). Par exemple, chaque agence copie `D:\Exports` dans le même bucket, chacune dans
+son propre dossier. Cliquez sur **Ajouter la copie** ou **Ajouter un lecteur cloud** dans le profil. Les paramètres sont ceux
+de la copie ou du lecteur d’un seul appareil, sauf ceux-ci :
+
+- **Dossier dans l’emplacement** : `{device}` représente le dossier propre à chaque appareil. Il doit être l’un des dossiers
+  quand les appareils y écrivent, pour qu’ils n’écrasent pas les fichiers les uns des autres : `{device}/Exports/` devient
+  `branch-12/Exports/` sur l’appareil « branch-12 ». Sans lui, tous les appareils utilisent le même dossier, ce que seuls
+  peuvent faire une copie en téléchargement et un lecteur en lecture seule.
+- **Dossier sur chaque appareil** : un dossier Windows comme `D:\Exports`, ou un dossier comme `/srv/exports` pour les autres
+  appareils. Pour un groupe qui a les deux, ajoutez une copie pour chacun. Les lecteurs partagés enregistrés ne sont pas
+  possibles, car ils appartiennent à un seul appareil.
+- **Première lettre de lecteur libre** : chaque appareil Windows reçoit la première lettre à partir de Z: en descendant
+  qu’aucun autre de ses lecteurs cloud n’utilise. Procy ne voit pas quelles autres lettres y sont prises. Choisissez une lettre
+  si elle doit être la même sur tous les appareils.
+
+Le dossier d’un appareil prend le nom de l’appareil au moment où sa copie ou son lecteur est créé, ou ce nom suivi d’un numéro
+si une autre copie ou un autre lecteur utilise déjà ce dossier. Il reste le même si vous renommez l’appareil plus tard.
+
+Ce sont des copies et des lecteurs cloud ordinaires : chacun figure dans l’onglet **Stockage cloud** de son appareil, où vous
+pouvez aussi lancer ou mettre en pause une copie. Vous ne les modifiez et ne les supprimez que dans le profil. Ceux de
+plusieurs profils s’additionnent, et ceux que vous avez créés vous-même restent tels quels.
+
+{{< hint type=important >}}
+Quand un appareil quitte le profil, ou que vous supprimez la copie, le lecteur ou le profil, la copie s’arrête, et le lecteur
+est retiré une fois les fichiers en attente envoyés. Tous les autres fichiers restent, sur l’appareil et dans le bucket.
+{{< /hint >}}
+
+La page du profil montre où en est la copie ou le lecteur de chaque appareil, ou pourquoi il n’en a pas :
+
+- **Une autre copie ou un autre lecteur cloud utilise ce dossier de l’emplacement de stockage** : voir [un dossier, un seul
+  rédacteur](/docs/remote-access/cloud-storage/#one-folder-one-writer). Choisissez un autre dossier dans le profil.
+- **Un autre lecteur cloud de l’appareil a cette lettre de lecteur ou ce dossier** : modifiez l’un des deux.
+- **Ce dossier est destiné à un autre système d’exploitation**, ou **ce n’est pas un appareil Windows** : rien à faire si le
+  groupe contient les deux types d’appareils.
+- **L’emplacement de stockage n’existe plus, ou le stockage partagé est désactivé** : choisissez-en un autre dans le profil.
+- **Le client Procy de cet appareil ne prend pas en charge le stockage cloud** : mettez-le à jour, ou retirez
+  `enabled = false` sous [`[storage]`](/docs/devices/cloud-storage/) dans son `rport.conf`.
 
 ## Quel paramètre compte {#which-setting-counts}
 
@@ -152,7 +195,7 @@ curl -s -u admin@example.com:$TOKEN -X POST https://procy.sh/api/v1/device-profi
   }'
 ```
 
-`PUT /api/v1/device-profiles/{id}` remplace un profil (renvoyez l’`id` de chaque tunnel, sinon les appareils reçoivent de
-nouveaux tunnels), `PUT /api/v1/device-profiles-order` change l’ordre, et
+`PUT /api/v1/device-profiles/{id}` remplace un profil (renvoyez l’`id` de chaque tunnel, copie et lecteur cloud,
+sinon les appareils en reçoivent de nouveaux), `PUT /api/v1/device-profiles-order` change l’ordre, et
 `/api/v1/clients/{client_id}/settings` contient les paramètres d’un appareil. Voir la [référence de l’API](/docs/api/). Les
 modifications figurent dans le journal d’audit.

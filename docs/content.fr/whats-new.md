@@ -2,7 +2,7 @@
 title: "Nouveautés"
 weight: 5
 slug: whats-new
-source_hash: 7396c59b5045e9614167496b46e0d3a4af18bc0d1a68ef9791675ac678a8c492
+source_hash: 4da891040f99c8667bfae2887580eeca3c34800ddd861b0803dac65c13ab718f
 ---
 {{< toc >}}
 
@@ -10,6 +10,13 @@ Les principaux changements de Procy, du plus récent au plus ancien. Chacun renv
 de fonctionner avec chacun des changements listés ici : lorsqu’une fonctionnalité nécessite un client plus récent, c’est indiqué.
 
 ## Décembre 2026 {#december-2026}
+
+### Profils d’appareils : des copies et des lecteurs cloud pour chaque appareil {#device-profiles-copies-and-cloud-drives-for-each-device}
+
+Un [profil d’appareils](/docs/devices/device-profiles/#cloud-storage) peut désormais donner à chacun de ses appareils des copies
+vers le stockage cloud et des lecteurs cloud : configurés une seule fois, pour tous les appareils d’un groupe et ceux qui le
+rejoignent plus tard. Chaque appareil qui écrit a son propre dossier dans l’emplacement de stockage. Cela nécessite le serveur
+0.49.0 si vous l’hébergez vous-même, et le client Procy 0.44.0 sur les appareils.
 
 ### Profils d’appareils : un tunnel pour chaque appareil {#device-profiles-a-tunnel-for-each-device}
 

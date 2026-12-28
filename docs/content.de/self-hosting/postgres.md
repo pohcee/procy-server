@@ -2,7 +2,7 @@
 title: "Postgres und Cluster (Vorschau)"
 weight: 60
 slug: postgres
-source_hash: decc73235a49b396dd9021f9105ff1c1a00660b6411744c778b6322b5fadbd5f
+source_hash: d489ac0e4e3fc4d56243cd0a467ce4d937677b34590caf7eced5039d43a79dbf
 ---
 {{< toc >}}
 
@@ -130,6 +130,21 @@ Geräterolle auf `device_access_policies(text)` und `device_access_gating(text, 
 `rportd migrate` erteilt: Geräteprozesse lesen darüber, welche Geräte eine Genehmigung brauchen, um ihnen öffentliche Ports zu
 verweigern, und halten fest, welchen genehmigungspflichtigen Client-Gruppen jedes Gerät beim Verbinden entspricht. Bis dahin
 verweigert der Server das Einschalten von Zugriffsanfragen.
+
+### Upgrade auf 0.49 {#upgrading-to-049}
+
+0.49 fügt [Kopien und Cloud-Laufwerke in Geräteprofilen](/docs/devices/device-profiles/#cloud-storage) hinzu. `rportd migrate`
+fügt die Spalte `storage` zu `device_profiles` hinzu und `profile_id`, `profile_item_id` und `profile_folder` zu
+`storage_copies` und `storage_drives`. Nichts Neues für die Geräterolle.
+
+Bis jeder Knoten mit 0.49 läuft, lässt ein Knoten mit 0.48 noch zu, dass die Kopien und Cloud-Laufwerke eines Profils am Gerät
+geändert oder gelöscht werden; ein Knoten mit 0.49 richtet sie dann wieder so ein, wie das Profil es sagt.
+
+### Zurück von 0.49 auf 0.48 {#going-back-from-049-to-048}
+
+0.48 startet ohne SQL auf der Datenbank von 0.49: Stellen Sie einen Knoten nach dem anderen auf die alte Version. Die Kopien und
+Cloud-Laufwerke, die Profile angelegt haben, bleiben bestehen und funktionieren, folgen ihrem Profil aber erst wieder, wenn Sie
+zurück auf 0.49 sind.
 
 ### Upgrade auf 0.48 {#upgrading-to-048}
 

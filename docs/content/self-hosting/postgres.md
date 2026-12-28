@@ -130,6 +130,20 @@ grants: device processes read through them which devices need approval, to refus
 client groups that need approval each device matches when it connects. Until then, the server refuses to turn access
 requests on.
 
+### Upgrading to 0.49
+
+0.49 adds [copies and cloud drives in device profiles](/docs/devices/device-profiles/#cloud-storage). `rportd migrate` adds
+the column `storage` to `device_profiles`, and `profile_id`, `profile_item_id` and `profile_folder` to `storage_copies` and
+`storage_drives`. Nothing new for the device role.
+
+Until every node runs 0.49, a 0.48 node still lets people change or delete a profile's copies and cloud drives on the
+device; a 0.49 node then sets them up again as the profile says.
+
+### Going back from 0.49 to 0.48
+
+0.48 starts on the database of 0.49 with no SQL: set the old version on one node after the other. The copies and cloud
+drives that profiles made stay and work, but no longer follow their profile until you're back on 0.49.
+
 ### Upgrading to 0.48
 
 0.48 adds [tunnels in device profiles](/docs/devices/device-profiles/#tunnels). `rportd migrate` adds the column `tunnels` to

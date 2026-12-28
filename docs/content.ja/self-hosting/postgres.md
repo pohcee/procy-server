@@ -2,7 +2,7 @@
 title: "Postgresとクラスター（プレビュー）：複数ノードでのセルフホスト"
 weight: 60
 slug: postgres
-source_hash: decc73235a49b396dd9021f9105ff1c1a00660b6411744c778b6322b5fadbd5f
+source_hash: d489ac0e4e3fc4d56243cd0a467ce4d937677b34590caf7eced5039d43a79dbf
 ---
 {{< toc >}}
 
@@ -104,6 +104,16 @@ rportd -c /etc/rport/rportd.conf
 
 [アクセス申請](/docs/remote-access/access-requests/)には、すべてのノードが新しいリリースであることと、`device_access_policies(text)` と `device_access_gating(text, text, text[])`
 に対するデバイスロールの権限が必要です。権限は同じ `rportd migrate` コマンドで付与されます。デバイスプロセスはこれらを通じて、どのデバイスに承認が必要かを読み取って公開ポートを拒否し、各デバイスが接続時に、承認が必要などのクライアントグループに一致するかを記録します。それまでは、サーバーはアクセス申請を有効にすることを拒否します。
+
+### 0.49へのアップグレード {#upgrading-to-049}
+
+0.49では、[デバイスプロファイルのコピーとクラウドドライブ](/docs/devices/device-profiles/#cloud-storage)が追加されます。`rportd migrate` は、`device_profiles` に列 `storage` を、`storage_copies` と `storage_drives` に `profile_id`、`profile_item_id`、`profile_folder` を追加します。デバイスロールには新しいものはありません。
+
+すべてのノードが0.49になるまでは、0.48のノードではプロファイルのコピーとクラウドドライブをデバイス側で変更または削除できてしまいます。その場合は、0.49のノードがプロファイルのとおりに設定し直します。
+
+### 0.49から0.48に戻す {#going-back-from-049-to-048}
+
+0.48は、0.49のデータベースでSQLなしに起動します。ノードを1つずつ古いバージョンに戻してください。プロファイルが作成したコピーとクラウドドライブは残って動作しますが、0.49に戻るまではプロファイルの変更に追従しません。
 
 ### 0.48へのアップグレード {#upgrading-to-048}
 

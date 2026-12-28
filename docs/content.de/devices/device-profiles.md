@@ -2,7 +2,7 @@
 title: "Geräteprofile"
 weight: 32
 slug: device-profiles
-source_hash: 4aaf80e8fde85fc1c35e66096e4c592e4da6fea1cbd5636c226cb4499317949f
+source_hash: 9b113deba8d7deac342ec31d03542a17930a0f696dd91e029c0a6fe0fde21d25
 ---
 {{< toc >}}
 
@@ -10,10 +10,12 @@ Ein Geräteprofil legt Einstellungen für viele Geräte auf einmal fest. Sie ver
 jedes Geräts und wählen, für welche [Gerätegruppen](/docs/devices/client-groups/) es gilt. Procy sendet es innerhalb von
 Sekunden an deren Geräte, ohne Neustart. Ein Gerät, das später in eine Gruppe kommt, erhält dasselbe. Profile
 legen fest, wie Geräte [überwacht](/docs/devices/monitoring/) werden und welche [Tunnel zwischen
-Geräten](/docs/remote-access/tunnels-between-devices/) sie haben.
+Geräten](/docs/remote-access/tunnels-between-devices/), Kopien und
+[Cloud-Laufwerke](/docs/remote-access/cloud-storage/) sie haben.
 
 Auf den Geräten ist der Procy-Client 0.47.0 nötig und Server 0.47.0, wenn Sie ihn selbst hosten. Geräte mit älteren Clients
-arbeiten mit ihrer `rport.conf` weiter. Tunnel in Profilen brauchen Server 0.48.0, aber keinen neueren Client.
+arbeiten mit ihrer `rport.conf` weiter. Tunnel in Profilen brauchen Server 0.48.0, aber keinen neueren Client. Kopien und
+Cloud-Laufwerke in Profilen brauchen Server 0.49.0 und den Client 0.44.0.
 
 ## Ein Profil erstellen {#create-a-profile}
 
@@ -23,7 +25,7 @@ Administratoren finden die Profile unter **Einstellungen → Geräteprofile**.
 2. Wählen Sie die Gerätegruppen, für die es gilt. Sie können auch einzelne Geräte hinzufügen.
 3. Kreuzen Sie an, was das Profil festlegt. Was Sie nicht ankreuzen, bleibt dem nächsten Profil und der `rport.conf` jedes
    Geräts überlassen.
-4. Fügen Sie [Tunnel](#tunnels) hinzu, wenn die Geräte welche brauchen.
+4. Fügen Sie [Tunnel](#tunnels) sowie [Kopien und Cloud-Laufwerke](#cloud-storage) hinzu, wenn die Geräte welche brauchen.
 5. Klicken Sie auf **Profil erstellen**. Öffnen Sie es in der Liste, um den Stand auf jedem seiner Geräte
    zu sehen.
 
@@ -84,6 +86,49 @@ Die Seite des Profils zeigt den Tunnel jedes Geräts oder warum es keinen hat:
   ([`max_per_client`](/docs/remote-access/tunnels-between-devices/#limits)). Verwenden Sie für einige der Geräte ein anderes
   Eingangsgerät.
 - **Das Gerät am anderen Ende gibt es nicht mehr**: Wählen Sie im Profil ein anderes.
+
+## Cloud-Speicher {#cloud-storage}
+
+Ein Profil kann jedem seiner Geräte [Kopien](/docs/remote-access/cloud-storage/#copies) und
+[Cloud-Laufwerke](/docs/remote-access/cloud-storage/#cloud-drives) geben, in einem Speicherort oder im [gemeinsamen
+Speicher](/docs/remote-access/shared-storage/). Zum Beispiel kopiert jede Filiale `D:\Exports` in denselben Bucket, jede in
+einen eigenen Ordner. Klicken Sie im Profil auf **Kopie hinzufügen** oder **Cloud-Laufwerk hinzufügen**. Die Einstellungen
+sind die einer Kopie oder eines Laufwerks eines einzelnen Geräts, bis auf diese:
+
+- **Ordner im Speicherort**: `{device}` steht für den eigenen Ordner jedes Geräts. Er muss einer der Ordner sein, wenn die
+  Geräte dorthin schreiben, damit sie einander keine Dateien überschreiben: Aus `{device}/Exports/` wird auf dem Gerät
+  „branch-12“ `branch-12/Exports/`. Ohne ihn nutzen alle Geräte denselben Ordner, was nur bei einer Download-Kopie und einem
+  schreibgeschützten Laufwerk geht.
+- **Ordner auf jedem Gerät**: ein Windows-Ordner wie `D:\Exports` oder für die anderen Geräte einer wie `/srv/exports`. Für
+  eine Gruppe mit beiden fügen Sie je eine Kopie hinzu. Gespeicherte freigegebene Laufwerke gehen nicht, da sie zu einem
+  einzelnen Gerät gehören.
+- **Erster freier Laufwerksbuchstabe**: Jedes Windows-Gerät bekommt den ersten Buchstaben ab Z: abwärts, den kein anderes
+  seiner Cloud-Laufwerke hat. Welche Buchstaben dort sonst belegt sind, sieht Procy nicht. Wählen Sie einen Buchstaben, wenn
+  er auf jedem Gerät derselbe sein muss.
+
+Der Ordner eines Geräts erhält den Namen des Geräts, wenn seine Kopie oder sein Laufwerk angelegt wird, oder den Namen mit
+einer Nummer, wenn eine andere Kopie oder ein anderes Laufwerk diesen Ordner schon nutzt. Er bleibt gleich, wenn Sie das Gerät
+später umbenennen.
+
+Es sind gewöhnliche Kopien und Cloud-Laufwerke: Jedes steht auf dem Tab **Cloud-Speicher** seines Geräts, wo Sie eine Kopie
+auch starten oder pausieren können. Ändern und löschen können Sie sie nur im Profil. Die von mehreren Profilen kommen zusammen,
+und die, die Sie selbst angelegt haben, bleiben, wie sie sind.
+
+{{< hint type=important >}}
+Verlässt ein Gerät das Profil oder löschen Sie die Kopie, das Laufwerk oder das Profil, hört die Kopie auf, und das Laufwerk
+wird entfernt, nachdem die wartenden Dateien hochgeladen wurden. Alle anderen Dateien bleiben, auf dem Gerät und im Bucket.
+{{< /hint >}}
+
+Die Seite des Profils zeigt, wie es um die Kopie oder das Laufwerk jedes Geräts steht oder warum es keine hat:
+
+- **Eine andere Kopie oder ein anderes Cloud-Laufwerk nutzt diesen Ordner des Speicherorts**: siehe [ein Ordner, ein
+  Schreiber](/docs/remote-access/cloud-storage/#one-folder-one-writer). Wählen Sie im Profil einen anderen Ordner.
+- **Ein anderes Cloud-Laufwerk des Geräts hat diesen Laufwerksbuchstaben oder Ordner**: Ändern Sie eines der beiden.
+- **Dieser Ordner ist für ein anderes Betriebssystem** oder **das ist kein Windows-Gerät**: Hat die Gruppe beide Arten von
+  Geräten, ist nichts zu tun.
+- **Der Speicherort existiert nicht mehr, oder der gemeinsame Speicher ist ausgeschaltet**: Wählen Sie im Profil einen anderen.
+- **Der Procy-Client auf diesem Gerät nimmt keinen Cloud-Speicher an**: Aktualisieren Sie ihn, oder entfernen Sie
+  `enabled = false` unter [`[storage]`](/docs/devices/cloud-storage/) in seiner `rport.conf`.
 
 ## Welche Einstellung gilt {#which-setting-counts}
 
@@ -150,7 +195,7 @@ curl -s -u admin@example.com:$TOKEN -X POST https://procy.sh/api/v1/device-profi
   }'
 ```
 
-`PUT /api/v1/device-profiles/{id}` ersetzt ein Profil (senden Sie die `id` jedes Tunnels zurück, sonst erhalten die Geräte
-neue Tunnel), `PUT /api/v1/device-profiles-order` ändert die Reihenfolge, und
+`PUT /api/v1/device-profiles/{id}` ersetzt ein Profil (senden Sie die `id` jedes Tunnels, jeder Kopie und jedes
+Cloud-Laufwerks zurück, sonst erhalten die Geräte neue), `PUT /api/v1/device-profiles-order` ändert die Reihenfolge, und
 `/api/v1/clients/{client_id}/settings` enthält die Einstellungen eines Geräts. Siehe die [API-Referenz](/docs/api/).
 Änderungen stehen im Audit-Protokoll.

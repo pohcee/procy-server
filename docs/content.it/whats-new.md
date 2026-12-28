@@ -2,7 +2,7 @@
 title: "Novità di Procy"
 weight: 5
 slug: whats-new
-source_hash: 7396c59b5045e9614167496b46e0d3a4af18bc0d1a68ef9791675ac678a8c492
+source_hash: 4da891040f99c8667bfae2887580eeca3c34800ddd861b0803dac65c13ab718f
 ---
 {{< toc >}}
 
@@ -11,6 +11,13 @@ i dispositivi più vecchi continuano a funzionare con ogni modifica elencata qui
 client più recente, viene indicato.
 
 ## Dicembre 2026 {#december-2026}
+
+### Profili dei dispositivi: copie e unità cloud per ogni dispositivo {#device-profiles-copies-and-cloud-drives-for-each-device}
+
+Un [profilo dei dispositivi](/docs/devices/device-profiles/#cloud-storage) ora può dare a ciascuno dei suoi dispositivi copie verso
+l’archiviazione cloud e unità cloud: configurate una volta, per tutti i dispositivi di un gruppo e per quelli che vi entrano più
+tardi. Ogni dispositivo che scrive riceve una propria cartella nella posizione di archiviazione. Richiede il server 0.49.0 se lo
+ospiti tu e il client Procy 0.44.0 sui dispositivi.
 
 ### Profili dei dispositivi: un tunnel per ogni dispositivo {#device-profiles-a-tunnel-for-each-device}
 

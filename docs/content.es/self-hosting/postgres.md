@@ -2,7 +2,7 @@
 title: "Postgres y clústeres (versión preliminar)"
 weight: 60
 slug: postgres
-source_hash: decc73235a49b396dd9021f9105ff1c1a00660b6411744c778b6322b5fadbd5f
+source_hash: d489ac0e4e3fc4d56243cd0a467ce4d937677b34590caf7eced5039d43a79dbf
 ---
 {{< toc >}}
 
@@ -129,6 +129,20 @@ Las [solicitudes de acceso](/docs/remote-access/access-requests/) necesitan todo
 a través de ellas, los procesos de dispositivos leen qué dispositivos necesitan aprobación, para negarles los puertos públicos, y registran con qué
 grupos de clientes que requieren aprobación coincide cada dispositivo al conectarse. Hasta entonces, el servidor se niega a activar las solicitudes
 de acceso.
+
+### Actualizar a la 0.49 {#upgrading-to-049}
+
+La 0.49 añade las [copias y unidades en la nube en perfiles de dispositivos](/docs/devices/device-profiles/#cloud-storage).
+`rportd migrate` añade la columna `storage` a `device_profiles`, y `profile_id`, `profile_item_id` y `profile_folder` a
+`storage_copies` y `storage_drives`. Nada nuevo para el rol de los dispositivos.
+
+Hasta que todos los nodos tengan la 0.49, un nodo de la 0.48 todavía permite cambiar o eliminar en el dispositivo las copias y
+unidades en la nube de un perfil; un nodo de la 0.49 las vuelve a configurar después como dice el perfil.
+
+### Volver de la 0.49 a la 0.48 {#going-back-from-049-to-048}
+
+La 0.48 arranca con la base de datos de la 0.49 sin SQL: pon la versión anterior en un nodo tras otro. Las copias y unidades en
+la nube que crearon los perfiles se conservan y funcionan, pero ya no siguen a su perfil hasta que vuelvas a la 0.49.
 
 ### Actualizar a la 0.48 {#upgrading-to-048}
 

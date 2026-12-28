@@ -2,7 +2,7 @@
 title: "Perfis de dispositivos"
 weight: 32
 slug: device-profiles
-source_hash: 4aaf80e8fde85fc1c35e66096e4c592e4da6fea1cbd5636c226cb4499317949f
+source_hash: 9b113deba8d7deac342ec31d03542a17930a0f696dd91e029c0a6fe0fde21d25
 ---
 {{< toc >}}
 
@@ -10,11 +10,12 @@ Um perfil de dispositivos define configurações em muitos dispositivos de uma v
 `rport.conf` de cada dispositivo, escolhe para quais [grupos de dispositivos](/docs/devices/client-groups/) ele vale, e o
 Procy o envia aos dispositivos deles em segundos, sem reiniciar nada. Um dispositivo que entra depois em um grupo recebe o
 mesmo. Os perfis definem como os dispositivos são [monitorados](/docs/devices/monitoring/) e quais [túneis entre
-dispositivos](/docs/remote-access/tunnels-between-devices/) eles têm.
+dispositivos](/docs/remote-access/tunnels-between-devices/), cópias e [unidades na
+nuvem](/docs/remote-access/cloud-storage/) eles têm.
 
 Os dispositivos precisam do cliente Procy 0.47.0, e você precisa do servidor 0.47.0, se você mesmo o hospeda. Os dispositivos
 com clientes mais antigos continuam funcionando com o `rport.conf` deles. Túneis em perfis precisam do servidor 0.48.0, e de
-nenhum cliente mais novo.
+nenhum cliente mais novo. Cópias e unidades na nuvem em perfis precisam do servidor 0.49.0 e do cliente 0.44.0.
 
 ## Criar um perfil {#create-a-profile}
 
@@ -23,7 +24,7 @@ Os administradores encontram os perfis em **Configurações → Perfis de dispos
 1. Clique em **Adicionar perfil** e dê um nome a ele.
 2. Escolha os grupos de dispositivos para os quais ele vale. Você também pode adicionar dispositivos avulsos.
 3. Marque o que o perfil define. O que você não marcar fica com o próximo perfil e com o `rport.conf` de cada dispositivo.
-4. Adicione [túneis](#tunnels) se os dispositivos precisarem deles.
+4. Adicione [túneis](#tunnels), e [cópias e unidades na nuvem](#cloud-storage), se os dispositivos precisarem deles.
 5. Clique em **Criar perfil**. Abra-o na lista para ver como ele está em cada um dos seus
    dispositivos.
 
@@ -84,6 +85,48 @@ A página do perfil mostra o túnel de cada dispositivo, ou por que ele não tem
   valor ([`max_per_client`](/docs/remote-access/tunnels-between-devices/#limits)). Use outro dispositivo de entrada para
   alguns dos dispositivos.
 - **O dispositivo na outra ponta não existe mais**: escolha outro no perfil.
+
+## Armazenamento em nuvem {#cloud-storage}
+
+Um perfil pode dar a cada um dos seus dispositivos [cópias](/docs/remote-access/cloud-storage/#copies) e [unidades na
+nuvem](/docs/remote-access/cloud-storage/#cloud-drives), em um local de armazenamento ou no [armazenamento
+compartilhado](/docs/remote-access/shared-storage/). Por exemplo, cada filial copia `D:\Exports` para o mesmo bucket, cada uma
+para a própria pasta. Clique em **Adicionar cópia** ou **Adicionar unidade na nuvem** no perfil. As configurações são as da cópia
+ou unidade de um só dispositivo, exceto estas:
+
+- **Pasta no local**: `{device}` representa a pasta própria de cada dispositivo. Ela precisa ser uma das pastas quando os
+  dispositivos gravam ali, para que não sobrescrevam os arquivos uns dos outros: `{device}/Exports/` vira
+  `branch-12/Exports/` no dispositivo "branch-12". Sem ela, todos os dispositivos usam a mesma pasta, o que só uma cópia de
+  download e uma unidade somente leitura podem fazer.
+- **Pasta em cada dispositivo**: uma pasta do Windows como `D:\Exports`, ou uma como `/srv/exports` para os demais
+  dispositivos. Para um grupo com os dois, adicione uma cópia para cada tipo. Unidades compartilhadas salvas não podem ser
+  usadas, porque pertencem a um só dispositivo.
+- **Primeira letra de unidade livre**: cada dispositivo Windows recebe a primeira letra a partir de Z:, em ordem decrescente,
+  que nenhuma outra das suas unidades na nuvem usa. O Procy não vê quais outras letras estão em uso ali. Escolha uma letra se
+  ela precisar ser a mesma em todos os dispositivos.
+
+A pasta de um dispositivo recebe o nome do dispositivo quando a cópia ou unidade dele é criada, ou o nome com um número se outra
+cópia ou unidade já usa essa pasta. Ela continua a mesma se você renomear o dispositivo depois.
+
+São cópias e unidades na nuvem comuns: cada uma fica na aba **Armazenamento em nuvem** do dispositivo dela, onde você também pode
+executar ou pausar uma cópia. Você só as altera e exclui no perfil. As de vários perfis se somam, e as que você mesmo criou
+ficam como estão.
+
+{{< hint type=important >}}
+Quando um dispositivo sai do perfil, ou você exclui a cópia, a unidade ou o perfil, a cópia para, e a unidade é removida depois
+que os arquivos em espera são enviados. Todos os outros arquivos ficam, no dispositivo e no bucket.
+{{< /hint >}}
+
+A página do perfil mostra como está a cópia ou unidade de cada dispositivo, ou por que ele não tem nenhuma:
+
+- **Outra cópia ou unidade na nuvem usa esta pasta do local de armazenamento**: veja [uma pasta, um
+  gravador](/docs/remote-access/cloud-storage/#one-folder-one-writer). Escolha outra pasta no perfil.
+- **Outra unidade na nuvem do dispositivo tem esta letra de unidade ou pasta**: altere uma das duas.
+- **Esta pasta é para outro sistema operacional**, ou **este não é um dispositivo Windows**: não há nada a fazer se o grupo tem
+  os dois tipos de dispositivos.
+- **O local de armazenamento não existe mais, ou o armazenamento compartilhado está desativado**: escolha outro no perfil.
+- **O cliente Procy deste dispositivo não aceita armazenamento em nuvem**: atualize-o, ou remova `enabled = false` em
+  [`[storage]`](/docs/devices/cloud-storage/) no `rport.conf` dele.
 
 ## Qual configuração vale {#which-setting-counts}
 
@@ -150,7 +193,7 @@ curl -s -u admin@example.com:$TOKEN -X POST https://procy.sh/api/v1/device-profi
   }'
 ```
 
-`PUT /api/v1/device-profiles/{id}` substitui um perfil (envie de volta o `id` de cada túnel, ou os dispositivos recebem
-túneis novos), `PUT /api/v1/device-profiles-order` altera a ordem, e
+`PUT /api/v1/device-profiles/{id}` substitui um perfil (envie de volta o `id` de cada túnel, cópia e unidade na nuvem,
+ou os dispositivos recebem novos), `PUT /api/v1/device-profiles-order` altera a ordem, e
 `/api/v1/clients/{client_id}/settings` tem as configurações de um dispositivo. Veja a [referência da API](/docs/api/). As
 alterações ficam no log de auditoria.
