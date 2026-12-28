@@ -2,14 +2,14 @@
 title: "Pianificazioni: eseguire comandi e script a orari fissi"
 weight: 30
 slug: schedules
-source_hash: b78eadb9bf73cd02a7cfd52c9bb428ee938412c17383d9912b47f06433dbaead
+source_hash: 27ef750128b104c4788642c7266bf2933f6451d0c541fb28d358003bb5d7f3ba
 ---
 {{< toc >}}
 
 Una pianificazione esegue un comando, uno script o un [elemento della libreria](/docs/automation/scripts/#library-entries)
-su un insieme di dispositivi a orari fissi, indicati con un’espressione cron. Usala per lavori ricorrenti come gli
-aggiornamenti del sistema operativo, gli aggiornamenti del client o le pulizie. Questa pagina vale per Procy in hosting
-e per i server self-hosted.
+su un insieme di dispositivi a orari fissi, indicati con un’espressione cron. Può anche eseguire un
+[backup](/docs/devices/backups/). Usala per lavori ricorrenti come gli aggiornamenti del sistema operativo, gli
+aggiornamenti del client o le pulizie. Questa pagina vale per Procy in hosting e per i server self-hosted.
 
 Un’esecuzione pianificata funziona come un’esecuzione dalla pagina Esegui: sui dispositivi devono essere abilitati i
 comandi remoti (e, per gli script, gli script remoti), vedi
@@ -33,6 +33,9 @@ Apri **Pianificazioni** nel menu e fai clic su **Nuova pianificazione**.
      **Implementato per**, i sistemi operativi supportati. Ogni esecuzione usa la versione attiva dell’elemento in quel momento e ogni
      dispositivo esegue l’implementazione per il proprio sistema operativo; l’elemento stabilisce interprete,
      directory di lavoro, timeout e sudo.
+   * **Backup**: scegli un backup, o il backup di un profilo dei dispositivi per tutti i dispositivi del profilo. Il
+     backup dice cosa si copia e da quale dispositivo, quindi non ci sono destinazioni. Solo gli amministratori creano
+     o modificano queste pianificazioni.
 5. Opzioni:
    * **Un dispositivo alla volta**: esegue sui dispositivi uno dopo l’altro invece che su tutti contemporaneamente.
    * **Interrompi in caso di errore**: con un dispositivo alla volta, si ferma al primo dispositivo che non riesce.
@@ -62,7 +65,21 @@ L’espressione ha cinque campi: minuto, ora, giorno del mese, mese e giorno del
 | `@daily`, `@hourly`, `@weekly`, `@monthly` | all’inizio di ogni giorno, ora, settimana o mese |
 | `@every 6h` | ogni 6 ore |
 
-Gli orari sono nel fuso orario del server. Procy in hosting usa UTC.
+Gli orari sono nel fuso orario del server, a meno che l’espressione non ne indichi un altro (vedi
+[fusi orari](#time-zones)). Procy in hosting usa UTC.
+
+### Fusi orari {#time-zones}
+
+Ogni pianificazione può usare un fuso orario tutto suo. Metti `CRON_TZ=` e il nome del fuso davanti all’espressione:
+
+| Espressione | Esegue |
+| --- | --- |
+| `CRON_TZ=America/Chicago 30 4 * * 2,4,6` | il martedì, il giovedì e il sabato alle 04:30, ora di Chicago |
+| `CRON_TZ=Europe/Berlin 0 3 * * *` | ogni giorno alle 03:00, ora di Berlino |
+
+Usa un nome del [database dei fusi orari](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones), come
+`America/Chicago`. Gli orari seguono l’ora legale di quel fuso. Funziona anche `TZ=`. Un fuso sconosciuto viene
+rifiutato al salvataggio. In un cluster, ogni esecuzione parte una sola volta.
 
 Una pianificazione non avvia una nuova esecuzione finché quella precedente è ancora in corso; quell’esecuzione viene
 saltata. Per un elemento della libreria, "ancora in corso" si valuta in base al timeout più lungo tra le
@@ -112,10 +129,14 @@ Campi:
 : Il nome e l’espressione cron.
 
 `type` (obbligatorio)
-: `command`, `script` o `library`.
+: `command`, `script`, `library` o `backup`.
 
 `command`, `script`, `library_entry_id`
 : Cosa eseguire, in base al tipo. `script` è codificato in base64.
+
+`backup_id`, `profile_backup_id`
+: Per `backup`: un backup, o il backup di un profilo dei dispositivi su tutti i dispositivi del profilo. Esattamente uno
+  dei due. Una pianificazione di backup non ha destinazioni. Ogni esecuzione è un multi-job con un job per dispositivo.
 
 `client_ids`, `group_ids`, `tags`
 : Le destinazioni, come per i [comandi su più dispositivi](/docs/automation/command-execution/#several-devices).

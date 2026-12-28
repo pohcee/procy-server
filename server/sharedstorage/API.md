@@ -37,7 +37,8 @@ update (`{"old","new"}` rules); `storage.shared.session` start, end, disconnect;
  "procy": null, "procy_offered": false, "problem": ""}
 ```
 
-- `place`: `""` (not chosen), `"procy"` (Procy storage) or `"location"` (`location_id`, a key-based storage location).
+- `place`: `""` (not chosen), `"procy"` (Procy storage) or `"location"` (`location_id`, a key-based storage location
+  that isn't add-only).
   `folder` is `""` or ends with `/`. Users without access get `place`, `location_id` and `folder` empty.
 - `my_access`: `write`, `read` or `none`; `my_rules` the folders the caller may use (merged).
 - `procy` (administrators, place `procy`): `{bytes, limit_bytes, measured_at, full, delete_after}`.

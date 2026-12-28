@@ -239,5 +239,12 @@
 	"Procy's operators declined the request of %s for %s.\n": "Gli operatori di Procy hanno rifiutato la richiesta di %s per %s.\n",
 	"Their answer:\n%s": "La risposta degli operatori:\n%s",
 	"An administrator can ask again on the website, where the feature is offered.": "Un amministratore può chiederlo di nuovo sul sito web, dove la funzione è offerta.",
-	"Remote desktops that are recorded now stay recorded until an administrator turns their recording off, but their recording can't be turned on or made stricter, and recorded desktops can't be chosen for new approvals.": "I desktop remoti registrati ora continuano a essere registrati finché un amministratore non disattiva la registrazione, ma la registrazione non può essere attivata né resa più rigida, e i desktop registrati non possono essere scelti per nuove approvazioni."
+	"Remote desktops that are recorded now stay recorded until an administrator turns their recording off, but their recording can't be turned on or made stricter, and recorded desktops can't be chosen for new approvals.": "I desktop remoti registrati ora continuano a essere registrati finché un amministratore non disattiva la registrazione, ma la registrazione non può essere attivata né resa più rigida, e i desktop registrati non possono essere scelti per nuove approvazioni.",
+	"Backup %[1]s on %[2]s is late": "Il backup %[1]s su %[2]s è in ritardo",
+	"Backup %[1]s of device %[2]s has had no complete set for %[3]d hours. Check that the device is connected, that the backups it copies are made, and the backup's last runs.": "Il backup %[1]s del dispositivo %[2]s non ha un set completo da %[3]d ore. Verifica che il dispositivo sia connesso, che i backup che copia vengano creati e le ultime esecuzioni del backup.",
+	"Backup %[1]s on %[2]s: a set is smaller than usual": "Backup %[1]s su %[2]s: un set è più piccolo del solito",
+	"Set %[1]s of backup %[2]s of device %[3]s has less than half the bytes of the largest set kept since the last accepted one. It is kept, and no set is deleted until it is accepted on the backup's page or a usual set follows.": "Il set %[1]s del backup %[2]s del dispositivo %[3]s ha meno della metà dei byte del set più grande conservato dall'ultimo accettato. Viene conservato, e nessun set viene eliminato finché non viene accettato nella pagina del backup o non segue un set normale.",
+	"Backup %[1]s on %[2]s works again": "Il backup %[1]s su %[2]s funziona di nuovo",
+	"Backup %[1]s of device %[2]s has a complete set again: %[3]s.": "Il backup %[1]s del dispositivo %[2]s ha di nuovo un set completo: %[3]s.",
+	"Backup: %s": "Backup: %s"
 }

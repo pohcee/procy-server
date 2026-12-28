@@ -75,9 +75,13 @@ func (l *Location) Validate() error {
 		return invalid("prefix", "%v", err)
 	}
 	switch l.Access {
-	case storage.AccessKey, storage.AccessDevice:
+	case storage.AccessKey, storage.AccessDevice, AccessProcy:
 	default:
-		return invalid("access", `"key" (a service account key kept in the vault) or "device" (the device's own Google credentials)`)
+		return invalid("access", `"key" (a service account key kept in the vault), "device" (the device's own Google `+
+			`credentials) or "procy" (Procy's account for customers)`)
+	}
+	if l.AddOnly && l.Access == storage.AccessDevice {
+		return invalid("add_only", `not for access "device": devices use their own credentials, which Procy can't limit`)
 	}
 	return nil
 }

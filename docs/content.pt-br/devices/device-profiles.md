@@ -2,7 +2,7 @@
 title: "Perfis de dispositivos"
 weight: 32
 slug: device-profiles
-source_hash: e1c4f6381c843c6fc313d6cc19698138ad7ab674dc6b7ac9f6de84b0812ff2b8
+source_hash: 1db5ab255e8018205f887b676308a46122e25670eea86408b19354f71f214677
 ---
 {{< toc >}}
 
@@ -10,12 +10,13 @@ Um perfil de dispositivos define configurações em muitos dispositivos de uma v
 `rport.conf` de cada dispositivo, escolhe para quais [grupos de dispositivos](/docs/devices/client-groups/) ele vale, e o
 Procy o envia aos dispositivos deles em segundos, sem reiniciar nada. Um dispositivo que entra depois em um grupo recebe o
 mesmo. Os perfis definem como os dispositivos são [monitorados](/docs/devices/monitoring/) e quais [túneis entre
-dispositivos](/docs/remote-access/tunnels-between-devices/), cópias e [unidades na
-nuvem](/docs/remote-access/cloud-storage/) eles têm.
+dispositivos](/docs/remote-access/tunnels-between-devices/), cópias, [unidades na
+nuvem](/docs/remote-access/cloud-storage/) e [backups](/docs/devices/backups/) eles têm.
 
 Os dispositivos precisam do cliente Procy 0.47.0, e você precisa do servidor 0.47.0, se você mesmo o hospeda. Os dispositivos
 com clientes mais antigos continuam funcionando com o `rport.conf` deles. Túneis em perfis precisam do servidor 0.48.0, e de
-nenhum cliente mais novo. Cópias e unidades na nuvem em perfis precisam do servidor 0.49.0 e do cliente 0.44.0.
+nenhum cliente mais novo. Cópias e unidades na nuvem em perfis precisam do servidor 0.49.0 e do cliente 0.44.0. Backups
+em perfis precisam do servidor 0.50.0 e do cliente 0.50.0.
 
 ## Criar um perfil {#create-a-profile}
 
@@ -24,7 +25,8 @@ Os administradores encontram os perfis em **Configurações → Perfis de dispos
 1. Clique em **Adicionar perfil** e dê um nome a ele.
 2. Escolha os grupos de dispositivos para os quais ele vale. Você também pode adicionar dispositivos avulsos.
 3. Marque o que o perfil define. O que você não marcar fica com o próximo perfil e com o `rport.conf` de cada dispositivo.
-4. Adicione [túneis](#tunnels), e [cópias e unidades na nuvem](#cloud-storage), se os dispositivos precisarem deles.
+4. Adicione [túneis](#tunnels), [cópias e unidades na nuvem](#cloud-storage), e [backups](#backups), se os
+   dispositivos precisarem deles.
 5. Clique em **Criar perfil**. Abra-o na lista para ver como ele está em cada um dos seus
    dispositivos.
 
@@ -131,6 +133,30 @@ A página do perfil mostra como está a cópia ou unidade de cada dispositivo, o
 - **O cliente Procy deste dispositivo não aceita armazenamento em nuvem**: atualize-o, ou remova `enabled = false` em
   [`[storage]`](/docs/devices/cloud-storage/) no `rport.conf` dele.
 
+## Backups {#backups}
+
+Um perfil pode dar a cada um dos seus dispositivos um [backup](/docs/devices/backups/). Por exemplo, cada filial copia o
+backup mais recente de `D:\Backups` para o mesmo bucket, cada uma para a própria pasta. Clique em **Adicionar backup** no
+perfil. As configurações são as do backup de um só dispositivo, exceto estas:
+
+- **Pasta no local**: `{device}` representa a pasta própria de cada dispositivo e precisa ser uma das pastas, como
+  `{device}/Nightly/`.
+- **Pasta em cada dispositivo**: uma pasta do Windows como `D:\Backups`, ou uma como `/srv/backups` para os demais
+  dispositivos.
+
+O perfil não diz quando os backups são executados. Depois de salvar o perfil, adicione para ele um agendamento do tipo
+**Backup** na página **Agendamentos**: escolha o backup do perfil em **O que executar**. Ele é executado em todos os
+dispositivos do perfil.
+
+Cada dispositivo com o cliente Procy 0.50.0 ou mais recente recebe um backup. São backups comuns: cada um fica na página
+**Backups** e na aba **Armazenamento em nuvem** do seu dispositivo, onde você também pode executá-lo e pausá-lo. Você só
+os altera e exclui no perfil.
+
+{{< hint type=important >}}
+Quando um dispositivo sai do perfil, ou você exclui o backup ou o perfil, o Procy exclui a configuração de backup do
+dispositivo. Os backups copiados até então ficam no bucket.
+{{< /hint >}}
+
 ## Qual configuração vale {#which-setting-counts}
 
 Um dispositivo pode ter vários perfis. Para cada configuração, vale o primeiro destes que a define:
@@ -196,7 +222,7 @@ curl -s -u admin@example.com:$TOKEN -X POST https://procy.sh/api/v1/device-profi
   }'
 ```
 
-`PUT /api/v1/device-profiles/{id}` substitui um perfil (envie de volta o `id` de cada túnel, cópia e unidade na nuvem,
-ou os dispositivos recebem novos), `PUT /api/v1/device-profiles-order` altera a ordem, e
+`PUT /api/v1/device-profiles/{id}` substitui um perfil (envie de volta o `id` de cada túnel, cópia, unidade na nuvem e
+backup, ou os dispositivos recebem novos), `PUT /api/v1/device-profiles-order` altera a ordem, e
 `/api/v1/clients/{client_id}/settings` tem as configurações de um dispositivo. Veja a [referência da API](/docs/api/). As
 alterações ficam no log de auditoria.

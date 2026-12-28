@@ -89,6 +89,12 @@ type Capabilities struct {
 	// Storage: cloud storage — storage locations (Google Cloud Storage buckets), copies of device folders to them and
 	// cloud drives (/storage, /clients/{id}/storage); off with [cloud_storage] enabled = false.
 	Storage bool `json:"storage,omitempty"`
+	// Backups: backups of devices to add-only storage locations (/backups, schedules of type backup). Reported only
+	// when true.
+	Backups bool `json:"backups,omitempty"`
+	// StorageProcyAccount is the server's account for storage locations without a key (access "procy",
+	// [cloud_storage] customer_account); "" (left out) when it has none.
+	StorageProcyAccount string `json:"storage_procy_account,omitempty"`
 	// SharedStorage: the organization's shared storage that people mount with procy (/shared-storage), with cloud
 	// storage and a store. Reported only when true.
 	SharedStorage bool `json:"shared_storage,omitempty"`

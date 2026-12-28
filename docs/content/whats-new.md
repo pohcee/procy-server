@@ -10,6 +10,19 @@ working with every change listed here: where a feature needs a newer client, it 
 
 ## December 2026
 
+### Backups: copy the backups that devices make, and keep one per week (beta)
+
+The new **Backups** section copies the newest backup that a device already makes into a folder, such as a nightly
+backup, to your own Google Cloud Storage bucket on a schedule. Procy waits until the backup is finished, checks in the
+bucket that every file arrived, keeps one backup per week for 4 weeks by default (or the latest few), and deletes only
+backups it copied itself. Nothing is deleted while the newest backup is smaller than usual, until an administrator
+accepts it. Administrators get an email when backups stop arriving. Backups go to an **add-only** storage location:
+devices can add files there, but never change or delete one. A location can now also use **Procy's Google account**
+instead of a key: you give that account access to your bucket and label the bucket with your organization's id.
+Schedules can now run in a time zone of their own, with `CRON_TZ=`. Procy copies backups; it doesn't make them. It needs
+the Procy client 0.50.0 on the devices, and server 0.50.0 if you host it yourself. See [backups](/docs/devices/backups/)
+and [schedules](/docs/automation/schedules/#time-zones).
+
 ### Device profiles: copies and cloud drives for each device
 
 A [device profile](/docs/devices/device-profiles/#cloud-storage) can now give each of its devices copies to cloud storage

@@ -1,0 +1,51 @@
+post:
+  tags:
+    - Cloud Storage
+  summary: Accept smaller sets
+  description: |-
+    Accepts the newest smaller set(s) (less than half the bytes of the set before); then what isn't kept is
+    deleted. No body. Answers the backup. Administrators only. Written to the audit log (`storage.backup`,
+    `accept`).
+  operationId: BackupAccept
+  parameters:
+    - name: backup_id
+      in: path
+      description: backup ID
+      required: true
+      schema:
+        type: string
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/Backup.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such backup, its device isn't visible, or cloud storage is turned off on this server
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: >-
+        `nothing_to_accept`: no smaller set waits to be accepted
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

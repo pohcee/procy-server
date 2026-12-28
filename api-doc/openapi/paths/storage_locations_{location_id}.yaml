@@ -45,8 +45,9 @@ put:
     - Cloud Storage
   summary: Replace a storage location
   description: |-
-    All settings; `key` left out (or `""`) keeps the stored key, and switching to `device` drops it. Administrators
-    with the `vault` permission. Written to the audit log with the old and new values (`key_changed: true` when a
+    All settings; `key` left out (or `""`) keeps the stored key, and switching to `device` drops it; `add_only` left
+    out keeps the location's value. A change of bucket or access of a `procy` location reads the bucket's label
+    first. Administrators with the `vault` permission. Written to the audit log with the old and new values (`key_changed: true` when a
     new key was given), never the key.
   operationId: StorageLocationPut
   parameters:
@@ -73,7 +74,11 @@ put:
               data:
                 $ref: ../components/schemas/StorageLocation.yaml
     '400':
-      description: '`invalid_storage`: invalid location; the title starts with the field'
+      description: >-
+        `invalid_storage`: invalid location; the title starts with the field. Also for `add_only` with `device`
+        access, and for a `procy` location in a bucket of this Procy server itself. `procy_unavailable`: `access`
+        `procy`, but the server has no account for customers. `organization_id_not_label`: `access` `procy`, but the organization's id isn't a
+        Google label value as it is (1 to 63 lower-case letters, digits, `-` or `_`)
       content:
         application/json:
           schema:
@@ -85,7 +90,9 @@ put:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
     '403':
-      description: Not an administrator, or no `vault` permission
+      description: >-
+        Not an administrator, or no `vault` permission; or `bucket_not_marked`: a `procy` location's bucket doesn't
+        have the label `procy-organization=<organization id>` (`detail` is the command that sets it)
       content:
         application/json:
           schema:
@@ -99,9 +106,14 @@ put:
     '409':
       description: >-
         The vault is locked or not set up, and the request needs it; or `location_in_use`: the bucket or prefix of a
-        location that copies or cloud drives use can't change, nor the bucket, prefix or access of the location
-        shared storage is on in (the answer lists them in `used_by`); or `prefix_overlap`: the location would be in
-        the bucket of shared storage at its folder, inside it or around it (`used_by` kind `shared_storage`)
+        location that copies, cloud drives or backups use can't change, nor the bucket, prefix or access of the
+        location shared storage is on in; `add_only` can't be turned on while items it doesn't allow use the
+        location, nor off (or `access` changed to `device`) while backups use it, nor on while shared storage is in
+        it (the answer lists the items in the way in `used_by`); or `prefix_overlap`: the location would be in
+        the bucket of shared storage at its folder, inside it or around it (`used_by` kind `shared_storage`); or
+        `location_overlap`: a change of `bucket`, `prefix` or `add_only` would put an add-only location and another
+        location of the organization in the same bucket at the same folder, one inside the other's or around it
+        (`used_by` kind `location`)
       content:
         application/json:
           schema:
@@ -109,13 +121,14 @@ put:
               - $ref: ../components/schemas/ErrorPayload.yaml
               - $ref: ../components/schemas/StorageLocationInUse.yaml
               - $ref: ../components/schemas/StoragePrefixOverlap.yaml
+              - $ref: ../components/schemas/StorageLocationOverlap.yaml
 delete:
   tags:
     - Cloud Storage
   summary: Delete a storage location
   description: |-
-    Refused (409 `location_in_use`) while copies or cloud drives use it, or shared storage is on in it; the answer
-    lists them. Administrators with
+    Refused (409 `location_in_use`) while copies, cloud drives or backups use it, or shared storage is on in it; the
+    answer lists them. Administrators with
     the `vault` permission. Written to the audit log.
   operationId: StorageLocationDelete
   parameters:
@@ -148,7 +161,8 @@ delete:
             $ref: ../components/schemas/ErrorPayload.yaml
     '409':
       description: >-
-        `location_in_use`: copies or cloud drives use the location, or shared storage is on in it (`used_by`)
+        `location_in_use`: copies, cloud drives or backups use the location, or shared storage is on in it
+        (`used_by`)
       content:
         application/json:
           schema:

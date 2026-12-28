@@ -31,7 +31,7 @@ type Location struct {
 	Kind     string    `json:"kind" db:"kind"`
 	Bucket   string    `json:"bucket" db:"bucket"`
 	Prefix   string    `json:"prefix" db:"prefix"` // "" or ends with "/"
-	Access   string    `json:"access" db:"access"` // storage.AccessKey or storage.AccessDevice
+	Access   string    `json:"access" db:"access"` // storage.AccessKey, storage.AccessDevice or AccessProcy
 	// Secret is the service-account key (JSON), encrypted with the organization's vault key; "" for AccessDevice.
 	// Never in an API answer, a log or the audit log.
 	Secret string `json:"-" db:"secret"`
@@ -41,11 +41,38 @@ type Location struct {
 	CreatedBy string    `json:"created_by" db:"created_by"`
 	UpdatedAt time.Time `json:"updated_at" db:"updated_at"`
 	UpdatedBy string    `json:"updated_by" db:"updated_by"`
+	// AddOnly: devices' write tokens may add and read objects, never replace or delete one.
+	AddOnly bool `json:"add_only" db:"add_only"`
+	// Keyless is how the stores keep AccessProcy: access 'key' (the CHECK of before stays) without a key. Only set in
+	// what Stored returns.
+	Keyless bool `json:"-" db:"keyless"`
 }
+
+// AccessProcy is the access of a location without a key: the server mints the tokens of its own account for
+// customers ([cloud_storage] customer_account). Devices see it as storage.AccessKey.
+const AccessProcy = "procy"
 
 // Wire is l as devices get it.
 func (l Location) Wire() storage.Location {
-	return storage.Location{ID: l.ID, Kind: l.Kind, Bucket: l.Bucket, Prefix: l.Prefix, Access: l.Access}
+	access := l.Access
+	if access == AccessProcy {
+		access = storage.AccessKey
+	}
+	return storage.Location{ID: l.ID, Kind: l.Kind, Bucket: l.Bucket, Prefix: l.Prefix, Access: access}
+}
+
+// Stored is l as the stores write it: AccessProcy as storage.AccessKey with Keyless.
+func (l Location) Stored() Location {
+	l.Keyless = l.Access == AccessProcy
+	if l.Keyless {
+		l.Access, l.Secret = storage.AccessKey, ""
+	}
+	return l
+}
+
+// ServerAccess reports whether the server itself can reach l's bucket (a key, or its account for customers).
+func (l Location) ServerAccess() bool {
+	return l.Access == storage.AccessKey || l.Access == AccessProcy
 }
 
 // Copy replicates a folder of a device, or a shared drive it reaches, with a folder of a location.

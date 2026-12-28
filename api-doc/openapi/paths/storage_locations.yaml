@@ -3,7 +3,8 @@ get:
     - Cloud Storage
   summary: List the storage locations
   description: |-
-    Every storage location of the organization, with the copies and cloud drives that use each. Never a key.
+    Every storage location of the organization, with the copies, cloud drives and backups that use each. Never a
+    key.
     Administrators only.
   operationId: StorageLocationsList
   responses:
@@ -41,9 +42,10 @@ post:
     - Cloud Storage
   summary: Create a storage location
   description: |-
-    A folder of a Google Cloud Storage bucket that copies and cloud drives use. A `key` location's service account
-    key is kept encrypted in the vault, which must be unlocked. Administrators with the `vault` permission. Written
-    to the audit log (`storage.location`), without the key.
+    A folder of a Google Cloud Storage bucket that copies, cloud drives and backups use. A `key` location's service
+    account key is kept encrypted in the vault, which must be unlocked. A `procy` location's bucket must carry the
+    organization's label, which the server reads first. Administrators with the `vault` permission. Written to the
+    audit log (`storage.location`), without the key.
   operationId: StorageLocationCreate
   requestBody:
     content:
@@ -62,7 +64,12 @@ post:
               data:
                 $ref: ../components/schemas/StorageLocation.yaml
     '400':
-      description: '`invalid_storage`: invalid location; the title starts with the field (`bucket: …`)'
+      description: >-
+        `invalid_storage`: invalid location; the title starts with the field (`bucket: …`). Also for `add_only` with
+        `device` access, and for a `procy` location in a bucket of this Procy server itself (Procy storage, its usage
+        logs, desktop recordings). `procy_unavailable`: `access` `procy`, but the server has no account for customers
+        (`[cloud_storage] customer_account`). `organization_id_not_label`: `access` `procy`, but the organization's id isn't a
+        Google label value as it is (1 to 63 lower-case letters, digits, `-` or `_`)
       content:
         application/json:
           schema:
@@ -74,7 +81,9 @@ post:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
     '403':
-      description: Not an administrator, or no `vault` permission
+      description: >-
+        Not an administrator, or no `vault` permission; or `bucket_not_marked`: a `procy` location's bucket doesn't
+        have the label `procy-organization=<organization id>` (`detail` is the command that sets it)
       content:
         application/json:
           schema:
@@ -88,10 +97,13 @@ post:
     '409':
       description: >-
         The vault is locked or not set up, and the request needs it; or `prefix_overlap`: the location is in the
-        bucket of shared storage at its folder, inside it or around it (`used_by` kind `shared_storage`)
+        bucket of shared storage at its folder, inside it or around it (`used_by` kind `shared_storage`); or
+        `location_overlap`: the location is add-only and another location of the organization is in the same bucket
+        at its folder, inside it or around it, or the other way round (`used_by` kind `location`)
       content:
         application/json:
           schema:
             oneOf:
               - $ref: ../components/schemas/ErrorPayload.yaml
               - $ref: ../components/schemas/StoragePrefixOverlap.yaml
+              - $ref: ../components/schemas/StorageLocationOverlap.yaml

@@ -75,6 +75,16 @@ type Options struct {
 	Cluster cluster.Coordinator
 	// Claimer takes the push requests of device processes (Postgres); nil: none (a standalone server pushes itself).
 	Claimer PushClaimer
+	// Buckets is the server's own access to buckets (add-only locations, locations without a key, backups); nil: GCS{}.
+	Buckets Buckets
+	// Procy is the server's account for customers ([cloud_storage] customer_account); nil: access "procy" is off.
+	Procy *ProcyAccount
+	// Backups keeps backups (nil: none are sent to devices); BackupHooks, BackupMailer (alerts) and BackupLink (the
+	// link to a backup's page in alerts) may be nil.
+	Backups      BackupStore
+	BackupHooks  BackupHooks
+	BackupMailer BackupMailer
+	BackupLink   func(ctx context.Context, backupID string) string
 	// Shared resolves the location SharedID (the organization's shared storage); nil: copies and drives into it are
 	// refused.
 	Shared SharedStorage
@@ -94,6 +104,11 @@ type Options struct {
 type Service struct {
 	o    Options
 	life context.Context //nolint:containedctx // the server's: pushes run after the call that caused them returned
+
+	// backupBusy holds the runs a check goes on for (tenant/run id); noMailLogged: that alerts can't be mailed was said
+	backupBusy   sync.Map
+	backupGoing  sync.WaitGroup
+	noMailLogged atomic.Bool
 
 	mu      sync.Mutex
 	pending map[clientKey]*pendingPush
@@ -129,7 +144,11 @@ type tokenKey struct {
 	bucket, prefix string
 	write          bool
 	key            [32]byte // of the encrypted key: a new key makes new tokens
+	addOnly        bool
+	access         string
 }
+
+func keyHash(secret string) [32]byte { return sha256.Sum256([]byte(secret)) }
 
 // Defaults of the options.
 const (
@@ -162,6 +181,9 @@ func NewService(life context.Context, o Options) (*Service, error) {
 	}
 	if o.Google == nil {
 		o.Google = NoGoogle{}
+	}
+	if o.Buckets == nil {
+		o.Buckets = GCS{}
 	}
 	if o.Cluster == nil {
 		o.Cluster = cluster.Standalone{}
@@ -383,6 +405,79 @@ func trimAccept(a storage.ItemAccept) storage.ItemAccept {
 
 // build makes the put_storage of a device: its locations, copies, drives and sealed secrets. left are the statuses
 // of items it leaves out (refused by the server); problem says what secrets couldn't be made ("" none).
+// locationUse is what the items of a device do with a location.
+type locationUse struct {
+	ro, rw bool
+	// rwDrive: a cloud drive writes (its helper doesn't hold writes while the location is full)
+	rwDrive bool
+	// folders of the items of shared storage, by use
+	roFolders, rwFolders []string
+}
+
+// ItemLocationID is the location id sent for an item (copy, cloud drive or backup) of an add-only location: each such
+// item gets a location of its own, the location's folder and the item's, so that its tokens reach only that folder.
+func ItemLocationID(locationID, itemID string) string { return locationID + ":" + itemID }
+
+// locationTokens adds to secrets the tokens of location l, sent as id, for use u, and returns the problems of those
+// it can't get.
+func (s *Service) locationTokens(ctx context.Context, tid tenant.ID, id string, l *Location, u *locationUse, shared *SharedPlace,
+	dev Device, secrets *storage.Secrets) []string {
+	var problems []string
+	for _, write := range []bool{false, true} {
+		if (write && !u.rw) || (!write && !u.ro) {
+			continue
+		}
+		var tok storage.Token
+		var err error
+		switch {
+		case l.ID == SharedID:
+			// cloud drives don't hold writes while full (procy's helper): read only then
+			version := dev.StorageVersion * boolInt(!u.rwDrive)
+			tok, err = s.sharedToken(ctx, shared, u.roFolders, u.rwFolders, write, version)
+		case l.AddOnly || l.Access == AccessProcy:
+			tok, err = s.tokenFrom(ctx, tid, l, write)
+		default:
+			tok, err = s.token(ctx, tid, l, write)
+		}
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("no token for the storage location %q: %v", l.Name, err))
+			continue
+		}
+		if secrets.Tokens == nil {
+			secrets.Tokens = map[string]storage.Token{}
+		}
+		secrets.Tokens[storage.TokenKey(id, write)] = tok
+	}
+	return problems
+}
+
+// deviceBackups returns the backups of the device whose client takes them, with their locations (looked up with
+// location), and why the others can't be sent ({id, why}).
+func (s *Service) deviceBackups(ctx context.Context, clientID string, dev Device, location func(string) (*Location, error),
+	gone func(string) string) (ok []Backup, places []*Location, refused [][2]string, err error) {
+	if s.o.Backups == nil || dev.StorageVersion < storage.VersionBackup {
+		return nil, nil, nil, nil
+	}
+	backups, err := s.o.Backups.ListBackups(ctx, clientID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for _, b := range backups {
+		l, err := location(b.LocationID)
+		switch {
+		case err != nil:
+			return nil, nil, nil, err
+		case l == nil:
+			refused = append(refused, [2]string{b.ID, gone(b.LocationID)})
+		case !l.AddOnly:
+			refused = append(refused, [2]string{b.ID, "its storage location isn't add-only"})
+		default:
+			ok, places = append(ok, b), append(places, l)
+		}
+	}
+	return ok, places, refused, nil
+}
+
 func (s *Service) build(ctx context.Context, clientID string, dev Device) (put *storage.Put, left []Status, problem string, err error) {
 	tid, err := tenant.FromContext(ctx)
 	if err != nil {
@@ -431,23 +526,27 @@ func (s *Service) build(ctx context.Context, clientID string, dev Device) (put *
 	}
 	put = &storage.Put{Locations: []storage.Location{}, Copies: []storage.Copy{}, Drives: []storage.Drive{}}
 	secrets := storage.Secrets{}
-	type use struct {
-		ro, rw bool
-		// rwDrive: a cloud drive writes (its helper doesn't hold writes while the location is full)
-		rwDrive bool
-		// folders of the items of shared storage, by use
-		roFolders, rwFolders []string
-	}
-	uses := map[string]*use{}
+	// uses and sent are by the location id sent: sent is the location with the folder its tokens are for
+	uses := map[string]*locationUse{}
+	sent := map[string]*Location{}
 	var problems []string
 	refuse := func(kind, id, why string) {
 		left = append(left, Status{Kind: kind, ID: id, Accept: mustJSON(storage.ItemAccept{ID: id, Refused: RefusedServer, Message: why})})
 	}
-	need := func(l *Location, write bool, folder string) {
-		u := uses[l.ID]
+	// need notes that item itemID uses folder of l, and returns the location id and folder to send it with: an item of
+	// an add-only location gets a location of its own (ItemLocationID) with its folder in the location's.
+	need := func(l *Location, itemID, folder string, write bool) (string, string) {
+		id := l.ID
+		if l.AddOnly && l.ID != SharedID {
+			own := *l
+			own.Prefix += folder
+			id, l, folder = ItemLocationID(l.ID, itemID), &own, ""
+		}
+		sent[id] = l
+		u := uses[id]
 		if u == nil {
-			u = &use{}
-			uses[l.ID] = u
+			u = &locationUse{}
+			uses[id] = u
 		}
 		if write {
 			u.rw = true
@@ -456,6 +555,7 @@ func (s *Service) build(ctx context.Context, clientID string, dev Device) (put *
 			u.ro = true
 			u.roFolders = append(u.roFolders, folder)
 		}
+		return id, folder
 	}
 	for _, c := range copies {
 		l, err := location(c.LocationID)
@@ -481,7 +581,7 @@ func (s *Service) build(ctx context.Context, clientID string, dev Device) (put *
 				secrets.Shares[c.ID] = password
 			}
 		}
-		need(l, c.Writes(), c.Prefix)
+		w.LocationID, w.Prefix = need(l, c.ID, c.Prefix, c.Writes())
 		put.Copies = append(put.Copies, w)
 	}
 	for _, d := range drives {
@@ -493,9 +593,22 @@ func (s *Service) build(ctx context.Context, clientID string, dev Device) (put *
 			refuse(KindDrive, d.ID, gone(d.LocationID))
 			continue
 		}
-		need(l, d.Writes(), d.Prefix)
-		uses[l.ID].rwDrive = uses[l.ID].rwDrive || d.Writes()
-		put.Drives = append(put.Drives, wireDrive(d))
+		w := wireDrive(d)
+		w.LocationID, w.Prefix = need(l, d.ID, d.Prefix, d.Writes())
+		uses[w.LocationID].rwDrive = uses[w.LocationID].rwDrive || d.Writes()
+		put.Drives = append(put.Drives, w)
+	}
+	backups, places, refused, err := s.deviceBackups(ctx, clientID, dev, location, gone)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	for i, b := range backups {
+		w := b.Wire()
+		w.LocationID, w.Prefix = need(places[i], b.ID, b.Prefix, true)
+		put.Copies = append(put.Copies, w)
+	}
+	for _, r := range refused {
+		refuse(KindCopy, r[0], r[1])
 	}
 	ids := make([]string, 0, len(uses))
 	for id := range uses {
@@ -503,38 +616,18 @@ func (s *Service) build(ctx context.Context, clientID string, dev Device) (put *
 	}
 	slices.Sort(ids)
 	for _, id := range ids {
-		l := locs[id]
+		l := sent[id]
 		if id == SharedID {
 			put.Locations = append(put.Locations, wireShared(l, shared.Full, dev.StorageVersion))
 		} else {
-			put.Locations = append(put.Locations, l.Wire())
+			w := l.Wire()
+			w.ID = id
+			put.Locations = append(put.Locations, w)
 		}
-		if l.Access != storage.AccessKey {
+		if l.Access != storage.AccessKey && l.Access != AccessProcy {
 			continue
 		}
-		u := uses[id]
-		for _, write := range []bool{false, true} {
-			if (write && !u.rw) || (!write && !u.ro) {
-				continue
-			}
-			var tok storage.Token
-			var err error
-			if id == SharedID {
-				// cloud drives don't hold writes while full (procy's helper): read only then
-				version := dev.StorageVersion * boolInt(!u.rwDrive)
-				tok, err = s.sharedToken(ctx, shared, u.roFolders, u.rwFolders, write, version)
-			} else {
-				tok, err = s.token(ctx, tid, l, write)
-			}
-			if err != nil {
-				problems = append(problems, fmt.Sprintf("no token for the storage location %q: %v", l.Name, err))
-				continue
-			}
-			if secrets.Tokens == nil {
-				secrets.Tokens = map[string]storage.Token{}
-			}
-			secrets.Tokens[storage.TokenKey(l.ID, write)] = tok
-		}
+		problems = append(problems, s.locationTokens(ctx, tid, id, l, uses[id], shared, dev, &secrets)...)
 	}
 	if len(secrets.Tokens) > 0 || len(secrets.Shares) > 0 {
 		if put.Sealed, err = Seal(secrets, dev.SecretsKey); err != nil {
@@ -571,7 +664,8 @@ func (s *Service) share(ctx context.Context, clientID string, credentialID int64
 
 // token returns a token for location l: one cached while it is valid long enough, else a new one from its key.
 func (s *Service) token(ctx context.Context, tid tenant.ID, l *Location, write bool) (storage.Token, error) {
-	k := tokenKey{tid: tid, location: l.ID, bucket: l.Bucket, prefix: l.Prefix, write: write, key: sha256.Sum256([]byte(l.Secret))}
+	k := tokenKey{tid: tid, location: l.ID, bucket: l.Bucket, prefix: l.Prefix, write: write, key: keyHash(l.Secret),
+		access: l.Access}
 	now := s.o.Now()
 	s.tokensMu.Lock()
 	tok, ok := s.tokens[k]
@@ -664,6 +758,7 @@ func (s *Service) Report(ctx context.Context, clientID string, r storage.Report)
 	if s.o.Shared != nil && len(inc) > 0 {
 		s.sharedWrote(ctx, clientID, inc)
 	}
+	s.backupReports(ctx, clientID, r)
 }
 
 // hideProcy returns r with the messages of the device's items in shared storage (in Procy storage) hidden
@@ -925,8 +1020,9 @@ const EntityPushes = "storage_pushes"
 
 var _ cluster.Watcher = (*Service)(nil)
 
-// OnChanges takes the push requests that device processes wrote.
+// OnChanges takes the push requests that device processes wrote, and processes the backups they stored reports of.
 func (s *Service) OnChanges(_ context.Context, changes []cluster.Change) {
+	s.onBackupChanges(changes)
 	if s.o.Claimer == nil {
 		return
 	}

@@ -84,7 +84,8 @@ put:
               data:
                 $ref: ../components/schemas/StorageDrive.yaml
     '400':
-      description: '`invalid_storage`: invalid cloud drive; the title starts with the field'
+      description: >-
+        `invalid_storage`: invalid cloud drive; the title starts with the field. `add_only`: the location is add-only and only read-only cloud drives may use it
       content:
         application/json:
           schema:

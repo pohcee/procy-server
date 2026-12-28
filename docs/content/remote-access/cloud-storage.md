@@ -21,6 +21,10 @@ Cloud storage connects a device to a bucket in your own Google Cloud Storage. It
 Both are set up on the website, on the device's **Cloud storage** tab. The device does the work. To give many devices the
 same copies and cloud drives at once, use a [device profile](/docs/devices/device-profiles/#cloud-storage).
 
+To copy the backups that a device already makes, and keep one per week, see [backups](/docs/devices/backups/). A copy
+keeps a whole folder in step with the bucket; a backup copies only the newest backup in a folder, on a schedule, and
+devices can't delete anything there.
+
 For one storage place that all sites and people of the organization share, which people also open as a drive on their
 own computer, see [shared storage](/docs/remote-access/shared-storage/). Copies and cloud drives can go into it too.
 
@@ -52,6 +56,7 @@ transfer. Google bills you for the bucket.
 | **Storage location** | a bucket, with an optional folder in it, and how devices reach it. Set up once for the organization |
 | **Copy** | a folder or shared drive of one device, copied to a folder of a storage location on a schedule |
 | **Cloud drive** | a folder of a storage location that appears as a drive or folder on one device |
+| **Add-only location** | a storage location where devices can add and read files, but never change or delete one. [Backups](/docs/devices/backups/) need one |
 
 ## Set up a bucket
 
@@ -90,12 +95,13 @@ sure that a mistake can be undone:
 
 ### 3. Give access
 
-Choose how devices reach the bucket. You can't mix both in one storage location, but you can have two locations for
+Choose how devices reach the bucket. You can't mix them in one storage location, but you can have several locations for
 the same bucket.
 
 | Access | Procy keeps | The device gets |
 | --- | --- | --- |
 | **Service account key** (the default) | the key, encrypted in the organization's [vault](/docs/automation/vault/) | only tokens that last an hour and work only in this bucket and folder |
+| **Procy's Google account** | nothing secret: you give Procy's own Google account access to the bucket | the same short tokens as with a key |
 | **The device's own access** | nothing secret | nothing from Procy: it uses Google credentials that are already on it |
 
 **With a service account key**, make a service account, give it access to the bucket, and make a key:
@@ -118,7 +124,24 @@ gcloud iam service-accounts keys create procy-storage.json \
 ```
 
 Give the role on the bucket, not on the project, so the key opens this bucket only. Upload `procy-storage.json` in the
-next step, then delete the file. If your organization doesn't allow service account keys, use the device's own access.
+next step, then delete the file. If your organization doesn't allow service account keys, use Procy's Google account or
+the device's own access.
+
+**With Procy's Google account**, you keep no key at all. The website shows this choice only when the server offers it.
+It shows the account's email and the commands to run, with your bucket and organization filled in:
+
+```shell
+gcloud storage buckets add-iam-policy-binding gs://example-archive \
+  --member=serviceAccount:<Procy's account> --role=roles/storage.objectAdmin
+gcloud storage buckets add-iam-policy-binding gs://example-archive \
+  --member=serviceAccount:<Procy's account> --role=roles/storage.legacyBucketReader
+gcloud storage buckets update gs://example-archive --update-labels=procy-organization=<organization id>
+```
+
+Procy's account is the same for every organization. So the bucket must carry the label
+`procy-organization=<organization id>`, which says that it belongs to your organization: no other organization can use
+your bucket through Procy. Procy reads the label before it adds the location, and before it gives a device new access.
+See [access without a key](/docs/devices/backups/#access-without-a-key).
 
 **With the device's own access**, the device uses, in this order:
 
@@ -146,11 +169,12 @@ buckets it needs.
 * **Name**, such as "Archive".
 * **Bucket**: its name, `example-archive`.
 * **Folder in the bucket** (optional): devices see only this folder, such as `procy/`. Empty for the whole bucket.
-* **Access**: upload the key file, or choose the device's own access.
+* **Access**: upload the key file, choose Procy's Google account, or choose the device's own access.
+* **Devices can only add files** (optional): see [add-only locations](#add-only-locations).
 
-The key is never shown again. To replace it, upload a new one. With a key, Procy then checks the access: it lists the
-folder, writes and deletes a 1-byte file `.procy-check-…` in it, and reads the bucket's soft delete setting. It shows
-which of these worked. **Check access** in the location's menu does it again.
+The key is never shown again. To replace it, upload a new one. With a key or Procy's Google account, Procy then checks the
+access: it lists the folder, writes and deletes a 1-byte file `.procy-check-…` in it, and reads the bucket's soft delete
+setting. It shows which of these worked. **Check access** in the location's menu does it again.
 
 Changing the bucket or the folder of a location, and deleting it, is refused while copies or cloud drives use it. The
 message lists them.
@@ -159,7 +183,26 @@ message lists them.
 and write everything under the location's folder, not only its own copy's folder: the tokens that Procy makes are
 limited to the location's bucket and folder. Devices that only download or have only read-only drives on it get
 read-only access. To keep sites or departments apart, give each its own location, with its own folder (or bucket), such
-as `site-1/` and `site-2/`.
+as `site-1/` and `site-2/`. In an [add-only location](#add-only-locations), each item reaches only its own folder.
+
+### Add-only locations
+
+With **Devices can only add files**, devices get access that can add files and read them, but never change or delete
+one. A device that is broken into can't harm what is already in the bucket. It works with a key and with Procy's Google
+account, not with the device's own access.
+
+[Backups](/docs/devices/backups/) need such a location. Besides backups, it takes only Upload copies with **Keep**,
+Download copies and read-only cloud drives. Copies that delete or change files in the bucket, and drives that write,
+can't use it. **Check access** also tries to delete its test file with a device's access: **Devices can't delete files,
+as it should be** is the good result.
+
+In an add-only location, each copy, cloud drive or backup gets access to its own folder only, not to the whole
+location. So devices can share the location without reading each other's backups. An item whose folder is the
+location's top still reaches the whole location: give each one a folder of its own.
+
+An add-only location can't share its folder with another storage location of the organization in the same bucket: not
+the same folder, one inside it or one around it. [Shared storage](/docs/remote-access/shared-storage/) can't be in an
+add-only location.
 
 ## Copies
 
@@ -428,6 +471,8 @@ When the device is offline, both show its last report, with its time.
 | "NAME has cloud storage turned off in its configuration" | `[storage] enabled = false` in its `rport.conf`, or a mistake there |
 | Refused: unsupported | a cloud drive on a device that can't run one: not Linux or Windows, or no usable `procy` next to the client |
 | Refused by the server | the location or saved shared drive is gone, the vault is locked, or the key can't make a token. The message says which |
+| "The bucket doesn't have your organization's label yet" | with Procy's Google account: run the label command that the website shows, then save again |
+| Saving says the storage location is add-only | only backups, Upload copies with **Keep**, Download copies and read-only drives may use it. See [add-only locations](#add-only-locations) |
 | 403 or "permission denied" from Google | the account lacks the role on the bucket. **Check access** shows what works |
 | Can't write files | only Download copies and read-only drives work. Give `roles/storage.objectUser`, not `objectViewer` |
 | Held: the folder is missing or empty | reconnect the disk or share. **Continue** only if it really is empty now |
@@ -457,6 +502,10 @@ choose a longer **Check every** for large two-way copies.
 * **The service account key** is kept encrypted in the organization's vault and never shown again. It never goes to a
   device. The server uses it to make tokens that last an hour and that Google limits to the location's bucket and
   folder: read-only for Download copies and read-only drives.
+* **Procy's Google account** needs no key. It uses only buckets that carry your organization's label, and the server
+  limits its tokens to the location's bucket and folder, as with a key.
+* **Add-only locations** give devices tokens that can add and read files, never change or delete one, and only in
+  their own item's folder.
 * **The storage location is the security boundary.** A device with any copy or cloud drive on a location can read
   and write everything under the location's folder, not only its own copy's or drive's folder (read only, if all it
   has there are Download copies and read-only drives). Use one location per site or folder to keep sites apart.
@@ -486,6 +535,7 @@ The API has everything the website does. See the [API reference](/docs/api/) (*C
 | --- | --- |
 | `GET`, `POST /storage/locations`; `GET`, `PUT`, `DELETE /storage/locations/{id}` | storage locations |
 | `POST /storage/locations/{id}/check` | check a location's access |
+| `/backups` | [backups](/docs/devices/backups/#through-the-api) |
 | `GET /storage` | every copy and cloud drive you can see, with its status |
 | `GET /clients/{id}/storage` | a device's copies and cloud drives, and whether it supports them |
 | `GET`, `POST /clients/{id}/storage/copies`; `GET`, `PUT`, `DELETE …/copies/{copy_id}` | copies |

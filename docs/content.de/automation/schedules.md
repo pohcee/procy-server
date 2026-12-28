@@ -2,13 +2,14 @@
 title: "Zeitpläne: Befehle und Skripte zeitgesteuert ausführen"
 weight: 30
 slug: schedules
-source_hash: b78eadb9bf73cd02a7cfd52c9bb428ee938412c17383d9912b47f06433dbaead
+source_hash: 27ef750128b104c4788642c7266bf2933f6451d0c541fb28d358003bb5d7f3ba
 ---
 {{< toc >}}
 
 Ein Zeitplan führt einen Befehl, ein Skript oder einen [Bibliothekseintrag](/docs/automation/scripts/#library-entries) zu
-festen Zeiten auf einer Gruppe von Geräten aus, angegeben als Cron-Ausdruck. Verwenden Sie ihn für wiederkehrende Aufgaben wie
-Betriebssystem-Updates, Client-Updates oder Aufräumarbeiten. Diese Seite gilt für das gehostete Procy und für selbst gehostete
+festen Zeiten auf einer Gruppe von Geräten aus, angegeben als Cron-Ausdruck. Er kann auch ein
+[Backup](/docs/devices/backups/) ausführen. Verwenden Sie ihn für wiederkehrende Aufgaben wie Betriebssystem-Updates,
+Client-Updates oder Aufräumarbeiten. Diese Seite gilt für das gehostete Procy und für selbst gehostete
 Server.
 
 Eine geplante Ausführung funktioniert wie eine Ausführung von der Seite Ausführen: Auf den Geräten müssen Fernbefehle (und für
@@ -32,6 +33,9 @@ Benutzergruppe braucht die Berechtigung **scheduler** (siehe [Berechtigungen](/d
      für die er **Implementiert für** ist. Jede Ausführung verwendet die zu diesem Zeitpunkt aktive Version des Eintrags, und
      jedes Gerät führt die Implementierung für sein Betriebssystem aus; der Eintrag legt Interpreter, Arbeitsverzeichnis,
      Zeitlimit und sudo fest.
+   * **Backup**: Wählen Sie ein Backup oder das Backup eines Geräteprofils für alle Geräte des Profils. Das Backup legt
+     fest, was von welchem Gerät kopiert wird, daher gibt es keine Ziele. Nur Administratoren legen solche Zeitpläne an
+     oder ändern sie.
 5. Optionen:
    * **Ein Gerät nach dem anderen**: die Geräte nacheinander statt alle gleichzeitig ausführen.
    * **Bei Fehler abbrechen**: Bei „Ein Gerät nach dem anderen“ beim ersten fehlgeschlagenen Gerät anhalten.
@@ -59,7 +63,21 @@ Der Ausdruck hat fünf Felder: Minute, Stunde, Tag des Monats, Monat und Wochent
 | `@daily`, `@hourly`, `@weekly`, `@monthly` | zu Beginn jedes Tages, jeder Stunde, jeder Woche oder jedes Monats |
 | `@every 6h` | alle 6 Stunden |
 
-Die Zeiten gelten in der Zeitzone des Servers. Das gehostete Procy läuft in UTC.
+Die Zeiten gelten in der Zeitzone des Servers, außer der Ausdruck nennt eine andere (siehe [Zeitzonen](#time-zones)).
+Das gehostete Procy läuft in UTC.
+
+### Zeitzonen {#time-zones}
+
+Jeder Zeitplan kann in einer eigenen Zeitzone laufen. Setzen Sie `CRON_TZ=` und den Namen der Zone vor den Ausdruck:
+
+| Ausdruck | Läuft |
+| --- | --- |
+| `CRON_TZ=America/Chicago 30 4 * * 2,4,6` | dienstags, donnerstags und samstags um 04:30, Chicagoer Zeit |
+| `CRON_TZ=Europe/Berlin 0 3 * * *` | jeden Tag um 03:00, Berliner Zeit |
+
+Verwenden Sie einen Namen aus der [Zeitzonen-Datenbank](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones),
+etwa `America/Chicago`. Die Zeiten folgen der Sommerzeit in dieser Zone. `TZ=` geht auch. Eine unbekannte Zone wird beim
+Speichern abgelehnt. In einem Cluster startet jede Ausführung nur einmal.
 
 Ein Zeitplan startet keine neue Ausführung, solange seine vorherige Ausführung noch läuft; diese Ausführung wird übersprungen.
 Bei einem Bibliothekseintrag bemisst sich „läuft noch“ am längsten Zeitlimit unter den Implementierungen des Eintrags.
@@ -107,10 +125,14 @@ Felder:
 : Der Name und der Cron-Ausdruck.
 
 `type` (erforderlich)
-: `command`, `script` oder `library`.
+: `command`, `script`, `library` oder `backup`.
 
 `command`, `script`, `library_entry_id`
 : Was ausgeführt wird, passend zum Typ. `script` ist Base64-kodiert.
+
+`backup_id`, `profile_backup_id`
+: Für `backup`: ein Backup oder das Backup eines Geräteprofils auf allen Geräten des Profils. Genau eines der beiden. Ein
+  Backup-Zeitplan hat keine Ziele. Jede Ausführung ist ein Multi-Job mit einem Job pro Gerät.
 
 `client_ids`, `group_ids`, `tags`
 : Die Ziele, wie bei [Befehlen für mehrere Geräte](/docs/automation/command-execution/#several-devices).

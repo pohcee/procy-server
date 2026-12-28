@@ -25,11 +25,14 @@ import (
 	"github.com/pohcee/procy-server/share/devicesettings"
 )
 
-// offices has the devices s1 to s3 (linux) and w1, w2 (windows) and the storage location "Archive".
+// offices has the devices s1 to s3 (linux) and w1, w2 (windows) and the storage locations "Archive" and "Vault"
+// (add-only).
 type offices struct {
 	*world
 	store    cloudstorage.Store
+	backups  cloudstorage.BackupStore
 	location string
+	vault    string
 	sharedOn bool
 	inTheWay string // a folder of a location that something else uses
 	mu       sync.Mutex
@@ -45,7 +48,8 @@ func newOffices(t *testing.T, c cluster.Coordinator) *offices {
 	profiles := deviceprofiles.NewSQLiteStore(db, quiet)
 	w := &world{t: t, ctx: repotest.Ctx(repotest.TenantA), sent: map[string][]devicesettings.Put{}, devices: map[string]deviceprofiles.Device{},
 		Repos: storetest.Repos{Clients: clients.NewSQLiteStore(db, nil), Profiles: profiles}}
-	s := &offices{world: w, store: cloudstorage.NewSQLiteStore(db, quiet), told: map[string]int{}}
+	store := cloudstorage.NewSQLiteStore(db, quiet)
+	s := &offices{world: w, store: store, backups: store.Backups(), told: map[string]int{}}
 	for _, id := range []string{"s1", "s2", "s3", "w1", "w2"} {
 		os := "windows"
 		if strings.HasPrefix(id, "s") {
@@ -57,6 +61,9 @@ func newOffices(t *testing.T, c cluster.Coordinator) *offices {
 	l := cloudtest.NewLocation("Archive", "example-archive")
 	require.NoError(t, s.store.InsertLocation(w.ctx, l))
 	s.location = l.ID
+	v := cloudtest.NewAddOnly("Vault", "example-vault")
+	require.NoError(t, s.store.InsertLocation(w.ctx, v))
+	s.vault = v.ID
 	note := func(what string, v any) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -65,12 +72,14 @@ func newOffices(t *testing.T, c cluster.Coordinator) *offices {
 			s.done = append(s.done, what+" copy "+v.ClientID)
 		case *cloudstorage.Drive:
 			s.done = append(s.done, what+" drive "+v.ClientID)
+		case *cloudstorage.Backup:
+			s.done = append(s.done, what+" backup "+v.ClientID)
 		}
 	}
 	life, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	w.s, err = deviceprofiles.NewService(life, deviceprofiles.Options{Store: profiles, Devices: w, Groups: w, Pusher: w, Log: quiet, Cluster: c,
-		Storage: &deviceprofiles.StorageItems{Store: s.store,
+		Storage: &deviceprofiles.StorageItems{Store: s.store, Backups: s.backups,
 			SharedOn: func(context.Context) (bool, error) { return s.sharedOn, nil },
 			Check: func(_ context.Context, _ string, p cloudstorage.Placement) error {
 				if s.inTheWay != "" && cloudstorage.PrefixesOverlap(p.Prefix, s.inTheWay) {
@@ -363,6 +372,132 @@ func TestValidateStorage(t *testing.T) {
 		"drives[0]: mount":                   drivesOf(deviceprofiles.StorageDrive{LocationID: "l", Mount: "x", ReadOnly: true}),
 		"drives[0]: prefix: {device}":        drivesOf(deviceprofiles.StorageDrive{LocationID: "l", Prefix: "x"}),
 		"at most 20 copies":                  copiesOf(make([]deviceprofiles.StorageCopy, 21)...),
+	} {
+		p := storetest.NewProfile("x", nil, nil)
+		p.Storage = st
+		assert.ErrorContains(t, p.Validate(), want)
+	}
+}
+
+func (s *offices) backupsOf() map[string]cloudstorage.Backup {
+	s.t.Helper()
+	list, err := s.backups.ListBackups(s.ctx, "")
+	require.NoError(s.t, err)
+	out := map[string]cloudstorage.Backup{}
+	for _, b := range list {
+		out[b.ClientID] = b
+	}
+	return out
+}
+
+func (s *offices) nightly() deviceprofiles.StorageBackup {
+	return deviceprofiles.StorageBackup{Name: "Nightly", LocationID: s.vault, Prefix: "{device}/Nightly", SourcePath: "/srv/backups"}
+}
+
+func backupsOf(b ...deviceprofiles.StorageBackup) deviceprofiles.Storage {
+	return deviceprofiles.Storage{Backups: b}
+}
+
+func TestBackupsOfAProfile(t *testing.T) {
+	s := newOffices(t, nil)
+	p := s.profile([]string{"s1", "s2", "w1"}, backupsOf(s.nightly()))
+	require.Len(t, p.Storage.Backups, 1)
+	entry := p.Storage.Backups[0]
+	assert.Equal(t, []any{"*", 600, 4, 0, 192, []string{}}, []any{entry.Pattern, entry.SettleS, *entry.KeepWeekly, *entry.KeepLatest,
+		*entry.AlertAfterH, *entry.Skip}, "the defaults")
+	assert.Equal(t, map[string]string{"s1": "pending", "s2": "pending", "w1": "wrong_system"}, s.problems(p))
+	assert.Equal(t, []string{"create backup s1", "create backup s2"}, s.sync())
+	assert.Equal(t, map[string]int{"s1": 1, "s2": 1}, s.told)
+	all, err := s.s.StorageDevices(s.ctx)
+	require.NoError(t, err)
+	for _, d := range all[p.ID] {
+		assert.Equal(t, cloudstorage.KindBackup, d.Kind)
+	}
+	b := s.backupsOf()
+	assert.Equal(t, []any{"site s1/Nightly/", "Nightly", p.ID, entry.ID, "site s1", 4, 192, "root"},
+		[]any{b["s1"].Prefix, b["s1"].Name, b["s1"].ProfileID, b["s1"].ProfileItemID, b["s1"].ProfileFolder, b["s1"].KeepWeekly,
+			b["s1"].AlertAfterH, b["s1"].CreatedBy})
+	assert.Equal(t, "site s2/Nightly/", b["s2"].Prefix)
+	assert.Empty(t, s.sync())
+
+	// a change of the entry changes the settings; its device, pause and runs stay
+	require.NoError(t, s.backups.RequestRun(s.ctx, &cloudstorage.BackupRun{BackupID: b["s1"].ID, RequestedAt: time.Now(), RequestedBy: "someone"}))
+	paused, err := s.backups.SetPaused(s.ctx, b["s1"].ID, true, time.Now(), "someone")
+	require.NoError(t, err)
+	p.Storage.Backups[0].KeepLatest, p.Storage.Backups[0].Prefix = new(3), "offices/{device}/"
+	assert.Equal(t, []string{"update backup s1", "update backup s2"}, s.update(p))
+	got := s.backupsOf()["s1"]
+	assert.Equal(t, []any{paused.ID, "s1", true, 3, "offices/site s1/"}, []any{got.ID, got.ClientID, got.Paused, got.KeepLatest, got.Prefix})
+	assert.NotNil(t, got.RunRequestedAt)
+	runs, err := s.backups.ListRuns(s.ctx, got.ID, 10)
+	require.NoError(t, err)
+	assert.Len(t, runs, 1)
+	assert.Empty(t, s.sync())
+
+	// a device that leaves loses its backup, and the entry going the rest
+	p.ClientIDs = []string{"s2"}
+	assert.Equal(t, []string{"delete backup s1"}, s.update(p))
+	p.Storage = deviceprofiles.Storage{}
+	assert.Equal(t, []string{"delete backup s2"}, s.update(p))
+	assert.Empty(t, s.backupsOf())
+}
+
+func TestBackupOfAProfileNeedsAddOnly(t *testing.T) {
+	s := newOffices(t, nil)
+	e := s.nightly()
+	e.LocationID = s.location
+	p := s.profile([]string{"s1"}, backupsOf(e))
+	assert.Empty(t, s.sync())
+	assert.Equal(t, map[string]string{"s1": "add_only"}, s.problems(p))
+	assert.Empty(t, s.backupsOf())
+
+	// nor may a copy that deletes use an add-only location
+	c := s.exports()
+	c.LocationID, c.Deletions = s.vault, "mirror"
+	q := s.profile([]string{"s2"}, copiesOf(c))
+	assert.Empty(t, s.sync())
+	assert.Equal(t, map[string]string{"s2": "add_only"}, s.problems(q))
+
+	p.Storage.Backups[0].LocationID = s.vault
+	assert.Equal(t, []string{"create backup s1"}, s.update(p))
+}
+
+// A backup writes: it doesn't share a folder with a copy.
+func TestBackupAndCopyOfAProfileInOneFolder(t *testing.T) {
+	s := newOffices(t, nil)
+	hand := cloudtest.InFolder(cloudtest.NewCopy("w2", s.vault), "site s1/Nightly/")
+	hand.Deletions = "keep"
+	require.NoError(t, s.store.InsertCopy(s.ctx, hand))
+	s.profile([]string{"s1"}, backupsOf(s.nightly()))
+	assert.Equal(t, []string{"create backup s1"}, s.sync())
+	assert.Equal(t, "site s1 2/Nightly/", s.backupsOf()["s1"].Prefix)
+}
+
+func TestHasBackupEntry(t *testing.T) {
+	s := newOffices(t, nil)
+	p := s.profile([]string{"s1"}, backupsOf(s.nightly()))
+	ok, err := s.s.HasBackupEntry(s.ctx, p.Storage.Backups[0].ID)
+	require.NoError(t, err)
+	assert.True(t, ok)
+	ok, err = s.s.HasBackupEntry(s.ctx, "b0a7c5de-0000-4000-8000-000000000001")
+	require.NoError(t, err)
+	assert.False(t, ok)
+}
+
+func TestValidateBackups(t *testing.T) {
+	backupOf := func(change func(b *deviceprofiles.StorageBackup)) deviceprofiles.Storage {
+		b := deviceprofiles.StorageBackup{Name: "Nightly", LocationID: "l", SourcePath: `D:\Backups`, Prefix: "{device}"}
+		change(&b)
+		return backupsOf(b)
+	}
+	for want, st := range map[string]deviceprofiles.Storage{
+		"backups[0]: name":              backupOf(func(b *deviceprofiles.StorageBackup) { b.Name = "" }),
+		"backups[0]: location_id: a":    backupOf(func(b *deviceprofiles.StorageBackup) { b.LocationID = cloudstorage.SharedID }),
+		"backups[0]: prefix: {device}":  backupOf(func(b *deviceprofiles.StorageBackup) { b.Prefix = "all" }),
+		"backups[0]: pattern":           backupOf(func(b *deviceprofiles.StorageBackup) { b.Pattern = "a/../b" }),
+		"backups[0]: keep_latest":       backupOf(func(b *deviceprofiles.StorageBackup) { b.KeepWeekly = new(0) }),
+		"backups[0]: settle_s":          backupOf(func(b *deviceprofiles.StorageBackup) { b.SettleS = 1 }),
+		"at most 20 copies, 20 cloud d": backupsOf(make([]deviceprofiles.StorageBackup, 21)...),
 	} {
 		p := storetest.NewProfile("x", nil, nil)
 		p.Storage = st

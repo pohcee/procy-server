@@ -233,5 +233,12 @@
 	"Procy's operators declined the request of %s for %s.\n": "Procy の運用者が、%sによる%sの申請を却下しました。\n",
 	"Their answer:\n%s": "運用者からの回答:\n%s",
 	"An administrator can ask again on the website, where the feature is offered.": "管理者は、この機能が提供されているウェブサイト上の画面から再度申請できます。",
-	"Remote desktops that are recorded now stay recorded until an administrator turns their recording off, but their recording can't be turned on or made stricter, and recorded desktops can't be chosen for new approvals.": "現在録画されているリモートデスクトップは、管理者が録画を無効にするまで録画され続けます。ただし、録画を有効にしたり厳しくしたりすることはできず、新しい承認で録画付きデスクトップを選ぶこともできません。"
+	"Remote desktops that are recorded now stay recorded until an administrator turns their recording off, but their recording can't be turned on or made stricter, and recorded desktops can't be chosen for new approvals.": "現在録画されているリモートデスクトップは、管理者が録画を無効にするまで録画され続けます。ただし、録画を有効にしたり厳しくしたりすることはできず、新しい承認で録画付きデスクトップを選ぶこともできません。",
+	"Backup %[1]s on %[2]s is late": "%[2]sのバックアップ%[1]sが遅れています",
+	"Backup %[1]s of device %[2]s has had no complete set for %[3]d hours. Check that the device is connected, that the backups it copies are made, and the backup's last runs.": "デバイス%[2]sのバックアップ%[1]sには、%[3]d時間完全なセットがありません。デバイスが接続されていること、コピー対象のバックアップが作成されていること、およびバックアップの最近の実行を確認してください。",
+	"Backup %[1]s on %[2]s: a set is smaller than usual": "%[2]sのバックアップ%[1]s: セットが通常より小さくなっています",
+	"Set %[1]s of backup %[2]s of device %[3]s has less than half the bytes of the largest set kept since the last accepted one. It is kept, and no set is deleted until it is accepted on the backup's page or a usual set follows.": "デバイス%[3]sのバックアップ%[2]sのセット%[1]sは、最後に承認されたセット以降に保持されている最大のセットのバイト数の半分未満です。このセットは保持され、バックアップのページで承認されるか通常のセットが続くまで、セットは削除されません。",
+	"Backup %[1]s on %[2]s works again": "%[2]sのバックアップ%[1]sが再び動作しています",
+	"Backup %[1]s of device %[2]s has a complete set again: %[3]s.": "デバイス%[2]sのバックアップ%[1]sに再び完全なセットがあります: %[3]s。",
+	"Backup: %s": "バックアップ: %s"
 }

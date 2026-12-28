@@ -59,6 +59,9 @@ func (al *APIListener) initDeviceProfiles(ctx context.Context, repos *Repositori
 	if al.storage != nil {
 		items = &deviceprofiles.StorageItems{Store: al.storage.store, SharedOn: al.sharedStorageOn, Check: al.sharedStorageInTheWay,
 			Changed: al.storageChanged, Audit: al.auditProfileStorage}
+		if al.storage.backups != nil {
+			items.Backups = al.storage.backups
+		}
 	}
 	svc, err := deviceprofiles.NewService(ctx, deviceprofiles.Options{Store: repos.DeviceProfiles,
 		Devices: settingsDevices{al.clientService}, Groups: al.clientGroupProvider, Pusher: al.dispatcher, Cluster: c, Tunnels: tunnels, Storage: items,
@@ -115,6 +118,8 @@ func (al *APIListener) auditProfileStorage(ctx context.Context, before, after an
 		id, clientID = v.ID, v.ClientID
 	case *cloudstorage.Drive:
 		application, id, clientID = auditlog.ApplicationClientStorageDrive, v.ID, v.ClientID
+	case *cloudstorage.Backup:
+		application, id, clientID = auditlog.ApplicationStorageBackup, v.ID, v.ClientID
 	}
 	al.auditLog.Entry(application, action).WithContext(ctx).WithID(id).WithClientID(clientID).WithRequest(values).Save()
 }

@@ -2,7 +2,7 @@
 title: "Novità di Procy"
 weight: 5
 slug: whats-new
-source_hash: 4da891040f99c8667bfae2887580eeca3c34800ddd861b0803dac65c13ab718f
+source_hash: 859c2c33c8bec22d9070da55cb7cd87843b3680682cdde713f87aaff18759d21
 ---
 {{< toc >}}
 
@@ -11,6 +11,20 @@ i dispositivi più vecchi continuano a funzionare con ogni modifica elencata qui
 client più recente, viene indicato.
 
 ## Dicembre 2026 {#december-2026}
+
+### Backup: copiare i backup creati dai dispositivi e conservarne uno a settimana (beta) {#backups-copy-the-backups-that-devices-make-and-keep-one-per-week-beta}
+
+La nuova sezione **Backup** copia il backup più recente che un dispositivo crea già in una cartella, per esempio un
+backup notturno, nel tuo bucket Google Cloud Storage, secondo una pianificazione. Procy aspetta che il backup sia
+completato, controlla nel bucket che ogni file sia arrivato, conserva per impostazione predefinita un backup a settimana
+per 4 settimane (o gli ultimi), ed elimina solo i backup che ha copiato lui. Non si elimina nulla finché il backup più
+recente è più piccolo del solito, fino a quando un amministratore non lo accetta. Gli amministratori ricevono un’email
+quando i backup smettono di arrivare. I backup vanno in una posizione di archiviazione di **sola aggiunta**: lì i
+dispositivi possono aggiungere file, ma mai modificarli o eliminarli. Una posizione ora può usare anche **L’account
+Google di Procy** invece di una chiave: dai a quell’account l’accesso al tuo bucket e metti sul bucket l’etichetta con
+l’id della tua organizzazione. Le pianificazioni ora possono usare un fuso orario tutto loro, con `CRON_TZ=`. Procy
+copia i backup; non li crea. Richiede il client Procy 0.50.0 sui dispositivi e il server 0.50.0 se lo ospiti tu. Vedi
+[backup](/docs/devices/backups/) e [pianificazioni](/docs/automation/schedules/#time-zones).
 
 ### Profili dei dispositivi: copie e unità cloud per ogni dispositivo {#device-profiles-copies-and-cloud-drives-for-each-device}
 

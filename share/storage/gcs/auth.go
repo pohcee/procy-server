@@ -397,9 +397,12 @@ const MaxRules = 10
 
 // Rule is one rule of a downscoped token: objects whose names start with Prefix ("" = the whole bucket; else ending
 // with "/"), and listings of such prefixes. Write gives roles/storage.objectUser, else roles/storage.objectViewer.
+// AddOnly with Write gives roles/storage.objectCreator and objectViewer: new objects can be added and all be read, but
+// none replaced or deleted. Without Write it changes nothing.
 type Rule struct {
-	Prefix string
-	Write  bool
+	Prefix  string
+	Write   bool
+	AddOnly bool
 }
 
 // Downscope exchanges the access token source (of an account with access to the bucket, made with scope
@@ -477,12 +480,15 @@ func AccessBoundaryRules(bucket string, rules []Rule) (string, error) {
 				return "", fmt.Errorf("gcs: downscope: invalid prefix %q (must end with /)", prefix)
 			}
 		}
-		role := "inRole:roles/storage.objectViewer"
-		if r.Write {
-			role = "inRole:roles/storage.objectUser"
+		roles := []string{"inRole:roles/storage.objectViewer"}
+		switch {
+		case r.Write && r.AddOnly:
+			roles = append(roles, "inRole:roles/storage.objectCreator")
+		case r.Write:
+			roles = []string{"inRole:roles/storage.objectUser"}
 		}
 		rule := map[string]any{
-			"availablePermissions": []string{role},
+			"availablePermissions": roles,
 			"availableResource":    "//storage.googleapis.com/projects/_/buckets/" + bucket,
 		}
 		if prefix != "" {

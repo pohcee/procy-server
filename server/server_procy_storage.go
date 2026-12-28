@@ -179,11 +179,18 @@ type procyStorageMailer struct {
 }
 
 func (m procyStorageMailer) MailAdmins(ctx context.Context, tid tenant.ID, f func(l i18n.Lang) (string, string)) error {
+	_, err := m.mailAdmins(ctx, tid, f)
+	return err
+}
+
+// mailAdmins is MailAdmins that says how many emails were sent.
+func (m procyStorageMailer) mailAdmins(ctx context.Context, tid tenant.ID, f func(l i18n.Lang) (string, string)) (int, error) {
 	ctx = tenant.WithID(ctx, tid)
 	all, err := m.users(ctx)
 	if err != nil {
-		return err
+		return 0, err
 	}
+	sent := 0
 	type email struct{ subject, body string }
 	byLang := map[i18n.Lang]email{}
 	var errs []error
@@ -217,10 +224,12 @@ func (m procyStorageMailer) MailAdmins(ctx context.Context, tid tenant.ID, f fun
 			Content:     e.body,
 			ContentType: notifications.ContentTypeTextPlain,
 		}); err != nil {
-			errs = append(errs, err)
+			errs = append(errs, fmt.Errorf("%s: %w", to, err))
+			continue
 		}
+		sent++
 	}
-	return errors.Join(errs...)
+	return sent, errors.Join(errs...)
 }
 
 // procyStorageAudit records what happens to an organization's Procy storage in its audit log, or in the operators'

@@ -16,6 +16,9 @@ const (
 	TypeCommand = "command"
 	TypeScript  = "script"
 	TypeLibrary = "library"
+	// TypeBackup runs backups (server/cloudstorage): Details.BackupID, or Details.ProfileBackupID for the backups a
+	// device profile's entry made.
+	TypeBackup = "backup"
 )
 
 type Schedule struct {
@@ -85,6 +88,8 @@ type Details struct {
 	AbortOnError        *bool                 `json:"abort_on_error" db:"-"`
 	Overlaps            bool                  `json:"overlaps" db:"-"`
 	LibraryEntryID      string                `json:"library_entry_id,omitempty" db:"-"`
+	BackupID            string                `json:"backup_id,omitempty" db:"-"`
+	ProfileBackupID     string                `json:"profile_backup_id,omitempty" db:"-"`
 }
 
 func (d *Details) Scan(value interface{}) error {

@@ -41,6 +41,14 @@ func (al *APIListener) prepareHandleSchedules(req *http.Request) (schedule.Sched
 	}
 	username = curUser.GetUsername()
 
+	if scheduleInput.Type == schedule.TypeBackup {
+		// runs backups, not commands on devices: only administrators, and no devices to check
+		if !curUser.IsAdmin() {
+			return scheduleInput, username, nil, errBackupScheduleAdmin
+		}
+		return scheduleInput, username, nil, nil
+	}
+
 	orderedClients, _, err = al.getOrderedClientsWithValidation(ctx, &scheduleInput)
 	if err != nil {
 		return scheduleInput, username, orderedClients, err
@@ -56,6 +64,25 @@ func (al *APIListener) prepareHandleSchedules(req *http.Request) (schedule.Sched
 		return scheduleInput, username, orderedClients, err
 	}
 	return scheduleInput, username, orderedClients, nil
+}
+
+var errBackupScheduleAdmin = errors2.APIError{Message: "only administrators may make or change schedules of backups",
+	HTTPStatus: http.StatusForbidden}
+
+// checkBackupSchedule refuses a change of a schedule of backups by someone who isn't an administrator.
+func (al *APIListener) checkBackupSchedule(req *http.Request, id string) error {
+	old, err := al.scheduleManager.Get(req.Context(), id)
+	if err != nil || old == nil || old.Type != schedule.TypeBackup {
+		return err
+	}
+	user, err := al.getUserModelForAuth(req.Context())
+	if err != nil {
+		return err
+	}
+	if !user.IsAdmin() {
+		return errBackupScheduleAdmin
+	}
+	return nil
 }
 
 func (al *APIListener) handlePostSchedules(w http.ResponseWriter, req *http.Request) {
@@ -91,6 +118,10 @@ func (al *APIListener) handleUpdateSchedule(w http.ResponseWriter, req *http.Req
 		return
 	}
 
+	if err := al.checkBackupSchedule(req, idStr); err != nil {
+		al.jsonError(w, err)
+		return
+	}
 	scheduleInput, _, orderedClients, err := al.prepareHandleSchedules(req)
 	if err != nil {
 		al.jsonError(w, err)
@@ -148,6 +179,10 @@ func (al *APIListener) handleDeleteSchedule(w http.ResponseWriter, req *http.Req
 		return
 	}
 
+	if err := al.checkBackupSchedule(req, idStr); err != nil {
+		al.jsonError(w, err)
+		return
+	}
 	err := al.scheduleManager.Delete(req.Context(), idStr)
 	if err != nil {
 		al.jsonError(w, err)

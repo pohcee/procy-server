@@ -1,0 +1,150 @@
+get:
+  tags:
+    - Cloud Storage
+  summary: Get a backup
+  description: |-
+    Whoever can see the backup's device (administrators: all).
+  operationId: BackupGet
+  parameters:
+    - name: backup_id
+      in: path
+      description: backup ID
+      required: true
+      schema:
+        type: string
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/Backup.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such backup, its device isn't visible, or cloud storage is turned off on this server
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+put:
+  tags:
+    - Cloud Storage
+  summary: Change a backup
+  description: |-
+    Every field left out is kept. `client_id` can't change (400). Changing `location_id` or `prefix` leaves the sets
+    made before in the bucket and in the list; they are no longer counted for what is kept and never deleted by the
+    server. Administrators only. Written to the audit log with the old and new values.
+  operationId: BackupPut
+  parameters:
+    - name: backup_id
+      in: path
+      description: backup ID
+      required: true
+      schema:
+        type: string
+  requestBody:
+    content:
+      application/json:
+        schema:
+          $ref: ../components/schemas/BackupInput.yaml
+    required: true
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/Backup.yaml
+    '400':
+      description: >-
+        `invalid_storage`: invalid backup; the title starts with the field. `add_only`:
+        the location isn't add-only (`location_id: a backup needs an add-only storage location`)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such backup, its device isn't visible, or cloud storage is turned off on this server
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: >-
+        `prefix_overlap`: the folder overlaps another item of the location (`used_by`).
+        `managed_by_profile`: a device profile made it; change it there
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - $ref: ../components/schemas/ErrorPayload.yaml
+              - $ref: ../components/schemas/StoragePrefixOverlap.yaml
+delete:
+  tags:
+    - Cloud Storage
+  summary: Delete a backup
+  description: |-
+    The device stops backing up; the sets stay in the bucket. Refused while a schedule runs it. Administrators only.
+    Written to the audit log.
+  operationId: BackupDelete
+  parameters:
+    - name: backup_id
+      in: path
+      description: backup ID
+      required: true
+      schema:
+        type: string
+  responses:
+    '204':
+      description: Deleted
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such backup, its device isn't visible, or cloud storage is turned off on this server
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: >-
+        `backup_scheduled`: a schedule runs it (the answer lists them in `schedules`). `managed_by_profile`: a
+        device profile made it; change it there
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - $ref: ../components/schemas/ErrorPayload.yaml
+              - $ref: ../components/schemas/BackupScheduled.yaml

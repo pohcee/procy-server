@@ -22,9 +22,14 @@ properties:
     enum:
       - key
       - device
+      - procy
+    description: >-
+      `procy`: no key; the server uses its own Google account for customers (`storage_procy_account` in `GET /status`)
   key_email:
     type: string
-    description: The `client_email` of the key (who it acts as); `""` without a key
+    description: >-
+      The `client_email` of the key (who it acts as); for `procy`, the server's account for customers (the email to
+      give access to the bucket); `""` without a key
     example: copier@example-project.iam.gserviceaccount.com
   created_at:
     type: string
@@ -38,8 +43,11 @@ properties:
     type: string
   has_key:
     type: boolean
+  add_only:
+    type: boolean
+    description: Devices may add and read files there, but never replace or delete one; each item reaches only its own folder
   used_by:
     type: array
-    description: The copies and cloud drives that use the location
+    description: The copies, cloud drives and backups that use the location
     items:
       $ref: ./StorageLocationUse.yaml

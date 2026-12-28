@@ -8,8 +8,8 @@
 // CRC32C; preconditions (412); ranged reads; listings with prefixes, delimiters and pages; multipart and resumable
 // uploads (308 with Range); rewrite; metadata patches; the bucket's soft-delete policy, with soft-deleted objects
 // (kept on delete and overwrite while the policy is on), their listing and restore. Faults are injected with Fail
-// and CutUpload; Calls counts requests by operation. Tokens made by its STS are held to their access boundary (one
-// or more rules).
+// and CutUpload; Calls counts requests by operation. Tokens made by its STS (or ScopedToken) are held to their access
+// boundary (one or more rules); an add-only rule adds and reads objects but can't replace or delete them.
 package gcstest
 
 import (
@@ -85,6 +85,7 @@ type session struct {
 	contentType string
 	ifGen       *int64
 	crc         *uint32
+	addOnly     bool   // opened with an add-only token: it may not replace an object
 	done        []byte // the final object's JSON
 }
 
@@ -100,6 +101,25 @@ func (b boundary) allows(name string, write bool) bool {
 	}
 	return false
 }
+
+// addOnly says whether the rules let name be added but not replaced or deleted: an AddOnly write rule covers it and
+// no other write rule does.
+func (b boundary) addOnly(name string) bool {
+	add := false
+	for _, r := range b {
+		if !r.Write || !strings.HasPrefix(name, r.Prefix) {
+			continue
+		}
+		if !r.AddOnly {
+			return false
+		}
+		add = true
+	}
+	return add
+}
+
+// errAddOnly is the answer to a token that may only add objects, asked to replace or delete one.
+var errAddOnly = &apiErr{http.StatusForbidden, "the token may add objects but not replace or delete them"}
 
 // softObject is a soft-deleted generation.
 type softObject struct {
@@ -121,6 +141,7 @@ type Fake struct {
 	gen       int64
 	now       func() time.Time
 	softDel   int64
+	labels    map[string]string
 	fails     map[string][]int
 	cut       int64
 	cutRead   int64
@@ -229,6 +250,13 @@ func (f *Fake) LastQuery(op string) url.Values {
 	return f.queries[op]
 }
 
+// SetLabels sets the bucket's labels.
+func (f *Fake) SetLabels(labels map[string]string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.labels = maps(labels)
+}
+
 // SetSoftDeleteDays sets the bucket's soft-delete retention (0 = off).
 func (f *Fake) SetSoftDeleteDays(days int) {
 	f.mu.Lock()
@@ -310,6 +338,15 @@ func (f *Fake) Rules(token string) ([]gcs.Rule, bool) {
 	defer f.mu.Unlock()
 	b, ok := f.scoped[token]
 	return slices.Clone([]gcs.Rule(b)), ok
+}
+
+// ScopedToken makes a token held to rules, as the fake's STS would make it (for tests that don't exchange one).
+func (f *Fake) ScopedToken(rules ...gcs.Rule) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t := f.issue("fake-downscoped")
+	f.scoped[t] = slices.Clone(rules)
+	return t
 }
 
 // SoftDeleted are the names of the soft-deleted objects not yet gone for good, sorted, a name once per generation.
@@ -652,9 +689,9 @@ func (f *Fake) serveOp(w http.ResponseWriter, r *http.Request, op string, names 
 		f.serveRestore(w, r, names[0])
 	case OpBucket:
 		f.mu.Lock()
-		s := f.softDel
+		s, labels := f.softDel, maps(f.labels)
 		f.mu.Unlock()
-		writeJSON(w, http.StatusOK, map[string]any{"kind": "storage#bucket", "name": f.Bucket,
+		writeJSON(w, http.StatusOK, map[string]any{"kind": "storage#bucket", "name": f.Bucket, "labels": labels,
 			"softDeletePolicy": map[string]string{"retentionDurationSeconds": strconv.FormatInt(s, 10)}})
 	}
 }
@@ -691,7 +728,14 @@ func (f *Fake) authorize(r *http.Request, op string, names []string, write bool)
 		if !b.allows(names[0], false) || !b.allows(names[1], true) {
 			return &apiErr{http.StatusForbidden, "the token may not copy " + names[0] + " to " + names[1]}
 		}
+		if b.addOnly(names[1]) && f.objects[names[1]] != nil {
+			return errAddOnly
+		}
 		return nil
+	case OpDelete, OpPatch, OpRestore:
+		if b.addOnly(names[0]) {
+			return errAddOnly
+		}
 	}
 	for _, n := range names {
 		if !b.allows(n, write) {
@@ -708,6 +752,15 @@ func (f *Fake) allowedName(r *http.Request, name string) bool {
 	defer f.mu.Unlock()
 	b, ok := f.scoped[tok]
 	return !ok || b.allows(name, true)
+}
+
+// addOnlyName says whether the request's token may add name but not replace it.
+func (f *Fake) addOnlyName(r *http.Request, name string) bool {
+	tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	b, ok := f.scoped[tok]
+	return ok && b.addOnly(name)
 }
 
 func parseGen(q url.Values, key string) (*int64, bool) {
@@ -973,7 +1026,8 @@ type resource struct {
 }
 
 // store writes an object after checking the precondition and the checksums; it returns the object's JSON.
-func (f *Fake) store(q url.Values, res resource, data []byte, hashHeader []string) (map[string]any, *apiErr) {
+// store writes an object; addOnly refuses to replace one (after the preconditions, which Google checks first too).
+func (f *Fake) store(q url.Values, res resource, data []byte, hashHeader []string, addOnly bool) (map[string]any, *apiErr) {
 	if err := gcs.ValidName(res.Name); err != nil {
 		return nil, &apiErr{http.StatusBadRequest, "Invalid object name"}
 	}
@@ -996,6 +1050,9 @@ func (f *Fake) store(q url.Values, res resource, data []byte, hashHeader []strin
 	defer f.mu.Unlock()
 	if e := precondition(q, f.objects[res.Name]); e != nil {
 		return nil, e
+	}
+	if addOnly && f.objects[res.Name] != nil {
+		return nil, errAddOnly
 	}
 	ct := res.ContentType
 	if ct == "" {
@@ -1060,7 +1117,7 @@ func (f *Fake) servePut(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "the token may not use "+res.Name)
 		return
 	}
-	j, e := f.store(q, res, data, r.Header.Values("X-Goog-Hash"))
+	j, e := f.store(q, res, data, r.Header.Values("X-Goog-Hash"), f.addOnlyName(r, res.Name))
 	if e != nil {
 		writeErr(w, e.status, e.msg)
 		return
@@ -1089,7 +1146,8 @@ func (f *Fake) serveStart(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "the token may not use "+res.Name)
 		return
 	}
-	s := &session{name: res.Name, size: -1, metadata: res.Metadata, contentType: res.ContentType}
+	s := &session{name: res.Name, size: -1, metadata: res.Metadata, contentType: res.ContentType,
+		addOnly: f.addOnlyName(r, res.Name)}
 	if v := r.Header.Get("X-Upload-Content-Length"); v != "" {
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil || n < 0 {
@@ -1269,7 +1327,7 @@ func (f *Fake) serveChunk(w http.ResponseWriter, r *http.Request) {
 	if s.crc != nil {
 		res.CRC32C = gcs.EncodeCRC32C(*s.crc)
 	}
-	j, e := f.store(q, res, s.data, nil)
+	j, e := f.store(q, res, s.data, nil, s.addOnly)
 	if e != nil {
 		f.mu.Lock()
 		delete(f.sessions, id)
@@ -1655,19 +1713,18 @@ func (f *Fake) serveSTS(w http.ResponseWriter, r *http.Request) {
 	}
 	var b boundary
 	for _, rule := range rules {
-		if len(rule.AvailablePermissions) != 1 {
-			tokenErr(w, http.StatusBadRequest, "invalid_request", "one permission per rule expected")
-			return
-		}
+		perms := strings.Join(rule.AvailablePermissions, " ")
 		if rule.AvailableResource != "//storage.googleapis.com/projects/_/buckets/"+f.Bucket {
 			tokenErr(w, http.StatusBadRequest, "invalid_request", "unknown resource "+rule.AvailableResource)
 			return
 		}
 		var br gcs.Rule
-		switch rule.AvailablePermissions[0] {
+		switch perms {
 		case "inRole:roles/storage.objectViewer":
 		case "inRole:roles/storage.objectUser":
 			br.Write = true
+		case "inRole:roles/storage.objectViewer inRole:roles/storage.objectCreator":
+			br.Write, br.AddOnly = true, true
 		default:
 			tokenErr(w, http.StatusBadRequest, "invalid_request", "unsupported permission")
 			return

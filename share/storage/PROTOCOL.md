@@ -58,6 +58,10 @@ and checked again before each run or start.
   location is over its size limit, its tokens may not write, and copies that write to it (upload, two-way) are held
   with `HeldReason` `"storage_full"` (`storage.HeldStorageFull`) until it isn't; download copies run. A client that
   understands `Full` reports `StorageVersion` 2; `storage.Version` (1) stays the lowest version either side talks to.
+  An item of an add-only location (server 0.50.0 and later) is sent with a location of its own, so that its tokens
+  reach only its folder: `ID` = `"<location id>:<item id>"`, `Prefix` = the location's prefix + the item's, and the
+  item's `Prefix` `""`. Object names are the same as with the location itself; nothing changes for the client (any
+  version), which takes it as any other location.
 - `Copy`: `LocationID` and `Prefix` (inside the location's prefix, `""` or ending in `/`; objects are named
   `Location.Prefix + Copy.Prefix + <slash path of the file>`); the source (`SourceKind` `"folder"` with an absolute
   `SourcePath`, or `"share"` with `Share` and a folder inside it); `Direction` (`"upload"`, `"download"`, `"both"`);
@@ -77,6 +81,41 @@ settings: `[storage] allowed_paths`/`allowed_buckets`; a write into, inside or a
 configuration file), `"disabled"` (storage is off), `"unsupported"` (e.g. a cloud drive without a usable `procy`
 program), `"invalid"`, with a `Message`.
 
+### Backups (`Copy.Backup`)
+
+A copy with `Backup` is a backup; it is sent only to clients reporting `StorageVersion >= storage.VersionBackup` (3),
+which a client that knows it reports (older ones would take it for an ordinary copy). It must be `SourceKind` `"folder"`,
+`Direction` `"upload"`, `Deletions` `"keep"` (or empty); `Backup.Pattern` is 1 to 4 slash-separated parts, each valid for
+`path.Match`, none empty, `.` or `..`; `Backup.SettleS` is 60 to 86400; else the copy is refused as `"invalid"`.
+`IntervalS` and the window aren't used (any value is accepted). The folder rules of copies apply.
+
+- **When.** Never by an interval or at start: a run starts for a new `RunRequested`, acted on once also across
+  restarts. A run under way goes on after a restart; a newer `RunRequested` that comes meanwhile is taken by it.
+  `Paused` stops it; it goes on when resumed.
+- **Which set.** The entries (files or folders, never links) that match the pattern, without skipped ones; the newest is
+  the one with the newest modified time of its files. If it isn't newer than the last set uploaded, the run ends
+  `nothing_new` (older sets are never uploaded, also when the server deleted them from the bucket). The set is finished
+  when its paths, sizes and times stayed the same for `SettleS`, as seen by looking again over time (a file written on a
+  network share may keep an old time), and its newest time is `SettleS` old. Device times aren't trusted ahead of the
+  device's clock: a file time more than 5 minutes later than the clock is left out of its set's time, a set with only
+  such times is never taken (so a set dated, say, 2099 never hides the sets after it), and when every set is like that
+  the run fails with a message naming one and saying the device's clock or the files' times are wrong. A last uploaded
+  time in the future is ignored too. `MadeAt` is never later than the device's clock. With the device's state lost
+  (a new index), the newest set is taken whatever its times; what is in the bucket already counts as uploaded.
+- **Upload.** Objects are `Location.Prefix + Copy.Prefix + <slash path of the file in the source folder>`, with the copy
+  engine (resumable uploads, CRC32C, `RateKbps`, `Skip`), always with `ifGenerationMatch=0`: nothing is replaced or
+  deleted, so add-only tokens are enough. An object that is there with the same size and CRC32C counts as uploaded; with
+  other content the run fails. A set that changes after it was taken as finished fails the run. Failures that may pass
+  (a broken line, an expired token, 5xx) are tried again every 5 minutes; the run stays `running` with a `Message`.
+- **Status.** `CopyStatus.Backup` (`BackupRun`) is the last run, also after a restart. `Files` and `Bytes` count the
+  objects below the set's folder whose names don't end in `/`: an empty folder in the set gets a 0-byte `folder/`
+  object, which isn't counted. `CopyStatus.State` is `up_to_date` after `uploaded` or `nothing_new`, `error` with the
+  message after `failed`, else `waiting`, `scanning` or `copying`; `Files`/`Bytes` are those of the last set uploaded.
+- **What the server does with it.** It takes `MadeAt` for display only and orders sets by when it recorded them. A set
+  name that doesn't match the pattern, or isn't clean, fails the run. A `nothing_new` naming a set the server hasn't
+  recorded is checked like an `uploaded` one. A refusal reported for the copy after the run was asked for ends the run
+  as failed, as does a connected client older than `VersionBackup`.
+
 ### Sealed secrets
 
 `Put.Sealed` is `nacl/box.SealAnonymous` (golang.org/x/crypto/nacl/box) of the JSON of `Secrets` to the device's
@@ -91,7 +130,9 @@ private half of `storage.key`, keeps secrets in memory only, and drops them with
   JWT-bearer, `gcs.ServiceAccountKey(key, gcs.ScopeCloudPlatform)` — STS refuses a source token without the
   cloud-platform scope — minted fresh for each exchange) and then downscoped by Google's STS (`gcs.Downscope`) to the
   location's bucket and prefix: `ro` (`roles/storage.objectViewer`) for Download copies and read-only drives, `rw`
-  (`roles/storage.objectUser`) for the others. `Expires` is what STS says (about an hour).
+  (`roles/storage.objectUser`) for the others. `Expires` is what STS says (about an hour). For an add-only location
+  the `rw` token may add and read objects but not replace or delete one, and each item has its own location and
+  tokens (above).
 - `Shares`: the SMB password of each `SourceShare` copy, by copy ID.
 
 `AccessDevice` locations carry no token: the device uses `gcs.DeviceCredentials([storage] google_credentials)`.
@@ -221,7 +262,9 @@ one that succeeded may answer `ErrNotFound`. Restoring needs `storage.objects.re
 
 **The fake (`gcs/gcstest`).** `gcstest.New(t)` serves one bucket (`example-bucket`) with everything above, plus
 Google's OAuth token endpoint, STS (which refuses key-made source tokens without the cloud-platform scope, and holds
-its tokens to their boundary, of one or more rules — `Rules(token)`) and a metadata server (`UseForAuth`). With
+its tokens to their boundary, of one or more rules — `Rules(token)`; `ScopedToken(rules...)` makes such a token
+without an exchange; an `AddOnly` rule may add objects but not replace or delete them: 412 when `ifGenerationMatch`
+fails, else 403) and a metadata server (`UseForAuth`). With
 `SetSoftDeleteDays(n)` it keeps deleted and overwritten generations (`SoftDeleted()`), lists and restores them.
 Fault hooks: `Fail(op, n, status)` (status 0 drops the connection), `LoseAnswer(op, n)` (the request takes effect, the
 answer is lost), `CutUpload(after)`, `CutRead(after)`, `ExpireUploads()`; `Calls(op)` and `LastQuery(op)` count and

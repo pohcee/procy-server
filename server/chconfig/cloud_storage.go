@@ -64,6 +64,11 @@ type CloudStorageConfig struct {
 	// roles/iam.serviceAccountTokenCreator on it, and it needs roles/storage.objectAdmin on ProcyBucket. "": made of
 	// ProcyCredentials' own token, and work up to an hour.
 	ProcyTokenAccount string `mapstructure:"procy_token_account"`
+	// CustomerAccount is the service account (email) of storage locations without a key (access "procy"): an
+	// organization grants it access to its own bucket and marks the bucket with the label
+	// procy-organization=<organization id>. Its tokens are made with ProcyCredentials (iamcredentials
+	// generateAccessToken: roles/iam.serviceAccountTokenCreator on it). "": such locations are off.
+	CustomerAccount string `mapstructure:"customer_account"`
 }
 
 func setCloudStorageDefaults(v *viper.Viper) {
@@ -100,6 +105,11 @@ func (c *CloudStorageConfig) validate() error {
 	case c.StatusRetention < MinCloudStorageStatusRetention:
 		return fmt.Errorf("[cloud_storage] status_retention must be at least %s", MinCloudStorageStatusRetention)
 	}
+	c.CustomerAccount = strings.TrimSpace(c.CustomerAccount)
+	if a := c.CustomerAccount; a != "" && !serviceAccountEmail(a) {
+		return fmt.Errorf("[cloud_storage] customer_account %q: a service account's email, such as "+
+			"'procy-customers@example-project.iam.gserviceaccount.com'", a)
+	}
 	return c.validateProcy()
 }
 
@@ -124,8 +134,7 @@ func (c *CloudStorageConfig) validateProcy() error {
 		}
 	}
 	c.ProcyTokenAccount = strings.TrimSpace(c.ProcyTokenAccount)
-	if a := c.ProcyTokenAccount; a != "" && (strings.Count(a, "@") != 1 || strings.HasPrefix(a, "@") ||
-		!strings.HasSuffix(a, ".gserviceaccount.com") || strings.ContainsAny(a, "/ ")) {
+	if a := c.ProcyTokenAccount; a != "" && !serviceAccountEmail(a) {
 		return fmt.Errorf("[cloud_storage] procy_token_account %q: a service account's email, such as "+
 			"'procy-tokens@example-project.iam.gserviceaccount.com'", a)
 	}
@@ -147,6 +156,12 @@ func (c *CloudStorageConfig) validateProcy() error {
 	}
 	c.ProcyDefaultLimitBytes = n
 	return nil
+}
+
+// serviceAccountEmail reports whether a looks like a service account's email.
+func serviceAccountEmail(a string) bool {
+	return strings.Count(a, "@") == 1 && !strings.HasPrefix(a, "@") && strings.HasSuffix(a, ".gserviceaccount.com") &&
+		!strings.ContainsAny(a, "/ ")
 }
 
 // sizeUnits are the units ParseSize knows: decimal (KB = 1000) and binary (KiB = 1024), as the website and procy

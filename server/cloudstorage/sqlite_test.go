@@ -29,7 +29,7 @@ func newSQLite(t *testing.T) (*sqlx.DB, *cloudstorage.SQLiteStore) {
 
 func newRepos(t *testing.T) storetest.Repos {
 	db, s := newSQLite(t)
-	return storetest.Repos{Clients: clients.NewSQLiteStore(db, nil), Storage: s,
+	return storetest.Repos{Clients: clients.NewSQLiteStore(db, nil), Storage: s, Backups: s.Backups(),
 		DeleteClients: func(ctx context.Context, ids []string) error {
 			tid, err := tenant.FromContext(ctx)
 			if err != nil {
@@ -53,5 +53,7 @@ func newRepos(t *testing.T) storetest.Repos {
 func TestSQLiteContract(t *testing.T) {
 	storetest.Contract(t, newRepos)
 	storetest.Overlaps(t, newRepos)
+	storetest.LocationOverlaps(t, newRepos)
 	storetest.Shared(t, newRepos)
+	storetest.Backups(t, newRepos)
 }

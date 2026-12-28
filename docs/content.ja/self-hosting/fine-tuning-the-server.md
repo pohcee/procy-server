@@ -2,7 +2,7 @@
 title: "サーバーのチューニング（再接続・公開ポート・デバイス間トンネル）"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: ff0d911bac57bbf43693f237ecd85ce9ed23c6dc0c055bf7398400576623c797
+source_hash: ccb882b55e657703e5dc27484042339d3a9dbaa180997f24f9008d9a70191843
 ---
 {{< toc >}}
 
@@ -221,3 +221,37 @@ gcloud services enable iamcredentials.googleapis.com --project=example-project
   が必要ですが、制限はIAMで行われます）でサインインし、`storage.googleapis.com` で一覧表示、復元、削除を行います。いずれもTCP 443です。人々のコンピューターとデバイスは、自分で `storage.googleapis.com` に接続します。
 * **料金。** Googleからは、保存されているもの（ソフト削除されたファイルも7日間）、リクエスト、インターネットへダウンロードされたデータについて請求されます。[Googleの料金](https://cloud.google.com/storage/pricing)を参照してください。
 * **プライバシー。** あなたはProcyストレージのファイルを読むことができ、Procyはそれを暗号化しません。procy.shが[プライバシーポリシー](https://procy.sh/privacy)でそうしているように、組織にそのことを伝えてください。
+
+### キーなしの保存先 {#locations-without-a-key}
+
+組織は、自分のキーの代わりに **ProcyのGoogleアカウント**
+で、保存先にアクセス権を与えられます（[バックアップ](/docs/devices/backups/#access-without-a-key)を参照してください）。このアカウントは、運用者であるあなたのサービスアカウントです。サーバー0.50.0以降で使えます。`customer_account` がない場合、この選択肢は表示されず、既存のそのような保存先にはトークンが作られません。
+
+```toml
+[cloud_storage]
+  ## The service account of storage locations without a key. Default: '' (not offered)
+  #customer_account = 'procy-customers@example-project.iam.gserviceaccount.com'
+```
+
+一度だけ設定します。
+
+```shell
+# The account that organizations give access to their buckets
+gcloud iam service-accounts create procy-customers --project=example-project \
+  --display-name="Procy for customers"
+
+# The server's account (of procy_credentials, here the nodes' service account) makes its tokens
+gcloud iam service-accounts add-iam-policy-binding procy-customers@example-project.iam.gserviceaccount.com \
+  --project=example-project --role=roles/iam.serviceAccountTokenCreator \
+  --member=serviceAccount:procy-node@example-project.iam.gserviceaccount.com
+gcloud services enable iamcredentials.googleapis.com --project=example-project
+```
+
+* **アカウント自体にはロールを与えないでください。** 組織が自分のバケットに対するロールを与えます。Storage Object Adminと、バケットのラベルを読むためのStorage Legacy Bucket
+  Readerです。あなたのバケットへのアクセス権は決して与えないでください。いずれにしても、サーバーは `procy_bucket`、`procy_usage_logs_bucket`、デスクトップ録画のバケットを拒否します。
+* **ラベル。** そのような保存先を追加する前と、新しいトークンを作るたびに、サーバーはこのアカウントでバケットのラベル `procy-organization` を読み取ります。ラベルが組織のIDである場合にだけ、バケットを使います。そのため、アカウントはすべての組織で同じでも、組織が他の組織のバケットを指定することはできません。
+* **トークン。** サーバーは `procy_credentials`（またはアプリケーションのデフォルト認証情報）でアカウントのトークンを作り、キーの場合と同じように、保存先のバケットとフォルダーに限定します。デバイスからは、このような保存先はキーを使う保存先と同じに見えます。クライアントには新しいものは何も必要ありません。
+* **外向きの通信。** `iamcredentials.googleapis.com`、`sts.googleapis.com`、`storage.googleapis.com`、いずれもTCP 443です。
+* **クラスター。** すべてのノードで同じ `customer_account` を設定してください。
+
+[バックアップ](/docs/devices/backups/)は、バックアップが届かなくなったときに組織の管理者にメールも送ります。メールは[`[smtp]`](/docs/self-hosting/2fa-messaging/#smtp)を通じて送られます。

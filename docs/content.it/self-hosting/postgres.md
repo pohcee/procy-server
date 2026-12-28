@@ -2,7 +2,7 @@
 title: "Postgres e cluster (anteprima)"
 weight: 60
 slug: postgres
-source_hash: d489ac0e4e3fc4d56243cd0a467ce4d937677b34590caf7eced5039d43a79dbf
+source_hash: 4ff668a3b3a616d4fa77bb22f6c4e022e269aaeea5ecb5fd059a305e72bb7bbf
 ---
 {{< toc >}}
 
@@ -137,6 +137,24 @@ e i diritti del ruolo dei dispositivi su `device_access_policies(text)` e
 leggono tramite queste funzioni quali dispositivi richiedono approvazione, per rifiutare loro le porte pubbliche, e
 registrano a quali gruppi di client che richiedono approvazione corrisponde ogni dispositivo quando si connette. Fino
 ad allora il server si rifiuta di attivare le richieste di accesso.
+
+### Aggiornare alla 0.50 {#upgrading-to-050}
+
+La 0.50 aggiunge i [backup](/docs/devices/backups/), le posizioni di archiviazione di sola aggiunta e le posizioni senza
+chiave. `rportd migrate` aggiunge le colonne `add_only` e `keyless` a `storage_locations`, le tabelle `storage_backups`,
+`storage_backup_runs`, `storage_backup_sets`, `storage_backup_objects`, `storage_backup_alerts` e
+`storage_backup_reports`, e una nuova versione di `device_storage_report`. Niente di nuovo per il ruolo dei dispositivi.
+
+Un nodo della 0.49 accanto a uno della 0.50 non legge nessuna delle nuove tabelle. Non conosce le posizioni di sola
+aggiunta, quindi i token che crea per esse permettono ai dispositivi di modificare ed eliminare file, e non crea token
+per le posizioni senza chiave. Aggiorna tutti i nodi prima di attivare **I dispositivi possono solo aggiungere file** o
+di aggiungere backup.
+
+### Tornare dalla 0.50 alla 0.49 {#going-back-from-050-to-049}
+
+La 0.49 si avvia sul database della 0.50 senza SQL: imposta la vecchia versione su un nodo dopo l’altro. I backup si
+fermano, e le posizioni di sola aggiunta si comportano come quelle normali, come sopra. I backup già copiati restano nel
+bucket.
 
 ### Aggiornare alla 0.49 {#upgrading-to-049}
 

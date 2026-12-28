@@ -117,15 +117,18 @@ func (s *Store) InsertLocation(ctx context.Context, l *cloudstorage.Location) er
 	}
 	in.TenantID = tid
 	err = postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
+		if err := checkLocationOverlap(ctx, tx, tid, &in); err != nil {
+			return err
+		}
 		_, err := tx.NamedExecContext(ctx, `INSERT INTO storage_locations (tenant_id, `+cloudstorage.LocationColumns+`)
 			VALUES (:tenant_id, :id, :name, :kind, :bucket, :prefix, :access, :secret, :key_email, :created_at, :created_by,
-			:updated_at, :updated_by)`, in)
+			:updated_at, :updated_by, :add_only, :keyless)`, in.Stored())
 		return err
 	})
 	if err != nil {
 		return wrap(err)
 	}
-	*l = in
+	*l = cloudstorage.UTCLocation(in.Stored())
 	return nil
 }
 
@@ -155,9 +158,23 @@ func (s *Store) UpdateLocation(ctx context.Context, l *cloudstorage.Location) (b
 				return cloudstorage.ErrLocationInUse
 			}
 		}
+		if old.AddOnly != in.AddOnly {
+			var uses []cloudstorage.Usage
+			if err := tx.SelectContext(ctx, &uses, usages, string(tid), in.ID); err != nil {
+				return err
+			}
+			if err := cloudstorage.CheckAddOnlyChange(old, &in, uses); err != nil {
+				return err
+			}
+		}
+		if cloudstorage.LocationMoves(old, &in) {
+			if err := checkLocationOverlap(ctx, tx, tid, &in); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.NamedExecContext(ctx, `UPDATE storage_locations SET name = :name, kind = :kind, bucket = :bucket,
 			prefix = :prefix, access = :access, secret = :secret, key_email = :key_email, updated_at = :updated_at,
-			updated_by = :updated_by WHERE tenant_id = :tenant_id AND id = :id`, in); err != nil {
+			updated_by = :updated_by, add_only = :add_only, keyless = :keyless WHERE tenant_id = :tenant_id AND id = :id`, in.Stored()); err != nil {
 			return err
 		}
 		stored, err = getLocation(ctx, tx, tid, in.ID)
@@ -182,22 +199,49 @@ func lockLocation(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, id string) (*
 	if err != nil {
 		return nil, err
 	}
+	l = cloudstorage.UTCLocation(l)
 	return &l, nil
 }
 
-// locationUsed reports whether a copy or drive uses the location.
+// checkLocationOverlap returns a *cloudstorage.LocationOverlapError when l and another location of the tenant in its
+// bucket overlap and one is add-only. A lock of the tenant's bucket until the end of tx makes the checks and writes
+// of locations in one bucket one at a time.
+func checkLocationOverlap(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, l *cloudstorage.Location) error {
+	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('storage_locations/' || $1 || '/' || $2, 0))",
+		string(tid), l.Bucket); err != nil {
+		return err
+	}
+	var others []cloudstorage.Location
+	if err := tx.SelectContext(ctx, &others, selectLocation+"WHERE tenant_id = $1 AND bucket = $2 AND id <> $3 ORDER BY name, id",
+		string(tid), l.Bucket, l.ID); err != nil {
+		return err
+	}
+	return cloudstorage.CheckLocationOverlap(l, others)
+}
+
+// locationUsed reports whether a copy, drive or backup uses the location.
 func locationUsed(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, id string) (bool, error) {
 	var used bool
 	err := tx.GetContext(ctx, &used, `SELECT EXISTS (SELECT 1 FROM storage_copies WHERE tenant_id = $1 AND location_id = $2)
-		OR EXISTS (SELECT 1 FROM storage_drives WHERE tenant_id = $1 AND location_id = $2)`, string(tid), id)
+		OR EXISTS (SELECT 1 FROM storage_drives WHERE tenant_id = $1 AND location_id = $2)
+		OR EXISTS (SELECT 1 FROM storage_backups WHERE tenant_id = $1 AND location_id = $2)`, string(tid), id)
 	return used, err
 }
 
-// locationInUse reports whether err is the foreign key of a copy or drive refusing the deletion of its location.
+// usages lists the items of location $2 with what decides whether an add-only location allows them.
+const usages = `SELECT kind, id, client_id, direction, deletions, read_only FROM (
+		SELECT 'copy' AS kind, id, client_id, direction, deletions, false AS read_only FROM storage_copies
+			WHERE tenant_id = $1 AND location_id = $2
+		UNION ALL SELECT 'drive', id, client_id, '', '', read_only FROM storage_drives WHERE tenant_id = $1 AND location_id = $2
+		UNION ALL SELECT 'backup', id, client_id, '', '', false FROM storage_backups WHERE tenant_id = $1 AND location_id = $2) u
+	ORDER BY client_id COLLATE "C", kind, id COLLATE "C"`
+
+// locationInUse reports whether err is the foreign key of a copy, drive or backup refusing the deletion of its location.
 func locationInUse(err error) bool {
 	var pe *pgconn.PgError
 	return errors.As(err, &pe) && pe.Code == "23503" &&
-		(pe.ConstraintName == "storage_copies_location" || pe.ConstraintName == "storage_drives_location")
+		(pe.ConstraintName == "storage_copies_location" || pe.ConstraintName == "storage_drives_location" ||
+			pe.ConstraintName == "storage_backups_location")
 }
 
 func (s *Store) DeleteLocation(ctx context.Context, id string) (bool, error) {
@@ -238,7 +282,8 @@ func (s *Store) LocationUses(ctx context.Context, id string) ([]cloudstorage.Use
 		out = out[:0]
 		return tx.SelectContext(ctx, &out, `SELECT kind, id, client_id FROM (
 			SELECT 'copy' AS kind, id, client_id FROM storage_copies WHERE tenant_id = $1 AND location_id = $2
-			UNION ALL SELECT 'drive' AS kind, id, client_id FROM storage_drives WHERE tenant_id = $1 AND location_id = $2) u
+			UNION ALL SELECT 'drive' AS kind, id, client_id FROM storage_drives WHERE tenant_id = $1 AND location_id = $2
+			UNION ALL SELECT 'backup' AS kind, id, client_id FROM storage_backups WHERE tenant_id = $1 AND location_id = $2) u
 			ORDER BY client_id COLLATE "C", kind, id COLLATE "C"`, string(tid), id)
 	})
 	if err != nil {
@@ -249,8 +294,10 @@ func (s *Store) LocationUses(ctx context.Context, id string) ([]cloudstorage.Use
 
 // checkRefs locks the clients row of clientID (made for a device that only a device process reported) and the
 // location (lockLocation), and returns cloudstorage.ErrNoDevice or cloudstorage.ErrNoLocation when the tenant has no
-// such device or location; then a *cloudstorage.PrefixOverlapError when p overlaps another item of the location.
-func checkRefs(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, clientID, locationID string, p cloudstorage.Placement) error {
+// such device or location; cloudstorage.ErrAddOnly when the location is add-only and the item may not use it (allowed),
+// cloudstorage.ErrBackupNeedsAddOnly for a backup in another; then a *cloudstorage.PrefixOverlapError when p overlaps
+// another item of the location.
+func checkRefs(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, clientID, locationID string, p cloudstorage.Placement, allowed bool) error {
 	ok, err := postgres.LockClient(ctx, tx, tid, clientID)
 	if err != nil {
 		return err
@@ -270,12 +317,20 @@ func checkRefs(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, clientID, locati
 	if l == nil {
 		return cloudstorage.ErrNoLocation
 	}
+	switch {
+	case l.AddOnly && !allowed:
+		return cloudstorage.ErrAddOnly
+	case !l.AddOnly && p.Kind == cloudstorage.KindBackup:
+		return cloudstorage.ErrBackupNeedsAddOnly
+	}
 	var others []cloudstorage.Placement
 	if err := tx.SelectContext(ctx, &others, `SELECT kind, id, client_id, prefix, writes FROM (
 		SELECT 'copy' AS kind, id, client_id, prefix, direction <> $3 AS writes
 		FROM storage_copies WHERE tenant_id = $1 AND location_id = $2
 		UNION ALL SELECT 'drive' AS kind, id, client_id, prefix, NOT read_only AS writes
-		FROM storage_drives WHERE tenant_id = $1 AND location_id = $2) u
+		FROM storage_drives WHERE tenant_id = $1 AND location_id = $2
+		UNION ALL SELECT 'backup' AS kind, id, client_id, prefix, true AS writes
+		FROM storage_backups WHERE tenant_id = $1 AND location_id = $2) u
 		ORDER BY client_id COLLATE "C", kind, id COLLATE "C"`, string(tid), locationID, storage.Download); err != nil {
 		return err
 	}
@@ -286,7 +341,7 @@ func checkRefs(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, clientID, locati
 func ensureShared(ctx context.Context, tx *sqlx.Tx, tid tenant.ID) error {
 	now := time.Now().UTC()
 	_, err := tx.ExecContext(ctx, `INSERT INTO storage_locations (tenant_id, `+cloudstorage.LocationColumns+`)
-		VALUES ($1, $2, $3, $4, '', '', $5, '', '', $6, '', $6, '') ON CONFLICT (tenant_id, id) DO NOTHING`,
+		VALUES ($1, $2, $3, $4, '', '', $5, '', '', $6, '', $6, '', false, false) ON CONFLICT (tenant_id, id) DO NOTHING`,
 		string(tid), cloudstorage.SharedID, "Shared storage", cloudstorage.KindGCS, storage.AccessKey, now)
 	return err
 }
@@ -389,7 +444,7 @@ func (s *Store) InsertCopy(ctx context.Context, c *cloudstorage.Copy) error {
 		return err
 	}
 	err = postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
-		err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID, cloudstorage.PlacementOfCopy(&in))
+		err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID, cloudstorage.PlacementOfCopy(&in), cloudstorage.AllowedInAddOnly(cloudstorage.KindCopy, &in, nil))
 		if err := profileHas(ctx, tx, tid, "storage_copies", in.ClientID, in.ProfileMark, err); err != nil {
 			return err
 		}
@@ -455,7 +510,7 @@ func (s *Store) updateCopy(ctx context.Context, c *cloudstorage.Copy, was *time.
 	found := false
 	err = postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
 		found = false
-		err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID, cloudstorage.PlacementOfCopy(&in))
+		err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID, cloudstorage.PlacementOfCopy(&in), cloudstorage.AllowedInAddOnly(cloudstorage.KindCopy, &in, nil))
 		if same, err := unchanged(ctx, tx, tid, "storage_copies", in.ID, was, err); err != nil || !same {
 			return err
 		}
@@ -562,7 +617,7 @@ func (s *Store) InsertDrive(ctx context.Context, d *cloudstorage.Drive) error {
 	}
 	in.TenantID = tid
 	err = postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
-		err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID, cloudstorage.PlacementOfDrive(&in))
+		err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID, cloudstorage.PlacementOfDrive(&in), cloudstorage.AllowedInAddOnly(cloudstorage.KindDrive, nil, &in))
 		if err := profileHas(ctx, tx, tid, "storage_drives", in.ClientID, in.ProfileMark, err); err != nil {
 			return err
 		}
@@ -600,7 +655,7 @@ func (s *Store) updateDrive(ctx context.Context, d *cloudstorage.Drive, was *tim
 	found := false
 	err = postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
 		found = false
-		err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID, cloudstorage.PlacementOfDrive(&in))
+		err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID, cloudstorage.PlacementOfDrive(&in), cloudstorage.AllowedInAddOnly(cloudstorage.KindDrive, nil, &in))
 		if same, err := unchanged(ctx, tx, tid, "storage_drives", in.ID, was, err); err != nil || !same {
 			return err
 		}
@@ -632,7 +687,8 @@ func (s *Store) ClientsWithItems(ctx context.Context) ([]string, error) {
 	err := s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
 		out = out[:0]
 		return tx.SelectContext(ctx, &out, `SELECT client_id FROM (SELECT client_id FROM storage_copies WHERE tenant_id = $1
-			UNION SELECT client_id FROM storage_drives WHERE tenant_id = $1) u ORDER BY client_id COLLATE "C"`, string(tid))
+			UNION SELECT client_id FROM storage_drives WHERE tenant_id = $1
+			UNION SELECT client_id FROM storage_backups WHERE tenant_id = $1) u ORDER BY client_id COLLATE "C"`, string(tid))
 	})
 	if err != nil {
 		return nil, wrap(err)
@@ -670,7 +726,8 @@ func itemExists(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, clientID, kind,
 	var q string
 	switch kind {
 	case cloudstorage.KindCopy:
-		q = "SELECT EXISTS (SELECT 1 FROM storage_copies WHERE tenant_id = $1 AND client_id = $2 AND id = $3)"
+		q = `SELECT EXISTS (SELECT 1 FROM storage_copies WHERE tenant_id = $1 AND client_id = $2 AND id = $3)
+			OR EXISTS (SELECT 1 FROM storage_backups WHERE tenant_id = $1 AND client_id = $2 AND id = $3)`
 	case cloudstorage.KindDrive:
 		q = "SELECT EXISTS (SELECT 1 FROM storage_drives WHERE tenant_id = $1 AND client_id = $2 AND id = $3)"
 	case cloudstorage.KindDevice:
@@ -795,4 +852,16 @@ func (s *Store) PendingPushes(ctx context.Context) ([]string, error) {
 		return nil, wrap(err)
 	}
 	return out, nil
+}
+
+// Backups is the cloudstorage.BackupStore on the tables of migration 2680.
+func (s *Store) Backups() *cloudstorage.BackupSQL {
+	return &cloudstorage.BackupSQL{
+		InTx: func(ctx context.Context, _ string, fn func(tx *sqlx.Tx, tid tenant.ID) error) error {
+			return wrap(s.inTenant(ctx, fn))
+		},
+		CheckRefs: func(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, clientID, locationID string, p cloudstorage.Placement) error {
+			return checkRefs(ctx, tx, tid, clientID, locationID, p, true)
+		},
+	}
 }

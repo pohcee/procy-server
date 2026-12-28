@@ -130,6 +130,22 @@ grants: device processes read through them which devices need approval, to refus
 client groups that need approval each device matches when it connects. Until then, the server refuses to turn access
 requests on.
 
+### Upgrading to 0.50
+
+0.50 adds [backups](/docs/devices/backups/), add-only storage locations and locations without a key. `rportd migrate`
+adds the columns `add_only` and `keyless` to `storage_locations`, the tables `storage_backups`, `storage_backup_runs`,
+`storage_backup_sets`, `storage_backup_objects`, `storage_backup_alerts` and `storage_backup_reports`, and a new version
+of `device_storage_report`. Nothing new for the device role.
+
+A 0.49 node beside 0.50 reads none of the new tables. It doesn't know add-only locations, so tokens that it makes for
+them let devices change and delete files, and it makes no tokens for locations without a key. Upgrade every node before
+you turn on **Devices can only add files** or add backups.
+
+### Going back from 0.50 to 0.49
+
+0.49 starts on the database of 0.50 with no SQL: set the old version on one node after the other. Backups stop, and
+add-only locations behave as ordinary ones, as above. The backups copied so far stay in the bucket.
+
 ### Upgrading to 0.49
 
 0.49 adds [copies and cloud drives in device profiles](/docs/devices/device-profiles/#cloud-storage). `rportd migrate` adds

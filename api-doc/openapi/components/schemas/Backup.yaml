@@ -1,0 +1,144 @@
+type: object
+description: >-
+  A backup: the newest set (a folder or file in `source_path` that matches `pattern`) of a device, copied to an
+  add-only storage location when its schedule fires or on Run now. File contents go from the device to Google
+  directly.
+properties:
+  id:
+    type: string
+  client_id:
+    type: string
+    example: c1
+  client_name:
+    type: string
+    example: web-01
+  location_id:
+    type: string
+  location_name:
+    type: string
+    example: Backups
+  name:
+    type: string
+    example: Nightly
+  prefix:
+    type: string
+    example: web-01/Nightly/
+  source_path:
+    type: string
+    example: D:\Backups
+  pattern:
+    type: string
+    example: '*'
+  settle_s:
+    type: integer
+    example: 600
+  rate_kbps:
+    type: integer
+  skip:
+    type: array
+    items:
+      type: string
+  keep_weekly:
+    type: integer
+    example: 4
+  keep_latest:
+    type: integer
+    example: 0
+  alert_after_h:
+    type: integer
+    example: 192
+  paused:
+    type: boolean
+  run_requested_at:
+    type: string
+    format: date-time
+    nullable: true
+    description: When a run was last asked for (`/run` or a schedule); `null` never
+  resumed_at:
+    type: string
+    format: date-time
+    nullable: true
+    description: When it was last resumed (the time without a set counts from it); `null` never
+  created_at:
+    type: string
+    format: date-time
+  created_by:
+    type: string
+  updated_at:
+    type: string
+    format: date-time
+  updated_by:
+    type: string
+  state:
+    type: string
+    enum:
+      - unsupported
+      - paused
+      - running
+      - waiting_device
+      - smaller
+      - error
+      - late
+      - never_ran
+      - ok
+    description: >-
+      The first that applies, in this order. `unsupported`: the device's client is older than 0.50.0 and is never sent
+      the backup. `running`: a run is going and the device is connected. `waiting_device`: a run is going and the
+      device isn't connected (it starts when it connects). `smaller`: the newest set is smaller than half the largest
+      set kept since the last accepted one and wasn't accepted; nothing is deleted. `error`: the last run failed (`message`). `late`: no complete
+      set for `alert_after_h`, counted from the last complete set, else from `resumed_at` or `created_at`.
+  message:
+    type: string
+  supported:
+    type: boolean
+    description: The device's client takes backups
+  connected:
+    type: boolean
+  late_since:
+    type: string
+    format: date-time
+    nullable: true
+    description: When it became late; `null` when not late (or alerts are off, or it's paused)
+  last_run:
+    type: object
+    allOf:
+      - $ref: ./BackupRun.yaml
+    nullable: true
+  last_set:
+    type: object
+    allOf:
+      - $ref: ./BackupSet.yaml
+    nullable: true
+    description: The newest complete set; `null` before the first
+  kept:
+    type: object
+    description: The sets still in the bucket (not deleted)
+    properties:
+      sets:
+        type: integer
+        example: 4
+      bytes:
+        type: integer
+        format: int64
+        example: 21474836480
+  schedules:
+    type: array
+    description: The schedules that run it (directly or through its device profile entry)
+    items:
+      $ref: ./BackupScheduleRef.yaml
+  profile_id:
+    type: string
+    description: The device profile that made the backup, which can only be changed there; absent for one that people keep
+  profile_item_id:
+    type: string
+    description: Which of the profile's it is
+  profile_folder:
+    type: string
+    description: The device's own folder in `prefix` (`{device}` in the profile)
+  profile_name:
+    type: string
+    description: The profile's name
+  status:
+    description: The status of the backup's copy, as the device reports it
+    allOf:
+      - $ref: ./StorageItemStatus.yaml

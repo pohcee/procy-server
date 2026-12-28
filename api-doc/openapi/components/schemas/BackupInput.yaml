@@ -1,0 +1,80 @@
+type: object
+description: >-
+  A backup as it is created or changed. A POST needs `name`, `client_id`, `location_id` and `source_path`; a PUT keeps
+  every field it leaves out.
+properties:
+  name:
+    type: string
+    minLength: 1
+    maxLength: 100
+    example: Nightly
+  client_id:
+    type: string
+    description: A device the user can see; can't change (a PUT with another is 400)
+    example: c1
+  location_id:
+    type: string
+    description: >-
+      An add-only storage location of the organization (400 `add_only`); not shared storage. Changing it leaves the
+      sets made before in the bucket and in the list (no longer counted for what is kept, never deleted by the server).
+  prefix:
+    type: string
+    description: >-
+      The folder in the location, normalized as copies'; may not overlap another item of the location (409
+      `prefix_overlap`: a backup writes). Left out of a POST: `<device name>/<name>/`, with ` 2`, ` 3`… added while
+      that overlaps. Changing it leaves the sets made before, as for `location_id`.
+    example: web-01/Nightly/
+  source_path:
+    type: string
+    description: An absolute folder on the device
+    example: D:\Backups
+  pattern:
+    type: string
+    default: '*'
+    description: >-
+      Which entries of `source_path` are sets (folders or files): a slash glob, each part a Go `path.Match` pattern,
+      1–4 parts, no `.`, `..` or empty parts. `*` is every entry, `*/nightly_*` the entries `nightly_…` one folder
+      down.
+    example: '*'
+  settle_s:
+    type: integer
+    minimum: 60
+    maximum: 86400
+    default: 600
+    description: A set is finished when nothing in it changed for this long
+  rate_kbps:
+    type: integer
+    minimum: 0
+    maximum: 10000000
+    default: 0
+    description: 0 is no limit
+  skip:
+    type: array
+    maxItems: 100
+    description: Glob patterns (Go `path.Match`), each at most 256 bytes, as for copies; `[]` for none
+    items:
+      type: string
+      maxLength: 256
+  keep_weekly:
+    type: integer
+    minimum: 0
+    maximum: 52
+    default: 4
+    description: >-
+      Keep the newest set of each of the most recent this many ISO weeks (UTC) that have a set. Not 0 together with
+      `keep_latest` (400)
+  keep_latest:
+    type: integer
+    minimum: 0
+    maximum: 100
+    default: 0
+    description: Keep the newest this many sets. Not 0 together with `keep_weekly` (400)
+  alert_after_h:
+    type: integer
+    minimum: 0
+    maximum: 8760
+    default: 192
+    description: Email the administrators when no complete set arrived for this long; 0 = off
+  paused:
+    type: boolean
+    default: false

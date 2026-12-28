@@ -2,14 +2,14 @@
 title: "Programaciones: ejecutar tareas periódicas"
 weight: 30
 slug: schedules
-source_hash: b78eadb9bf73cd02a7cfd52c9bb428ee938412c17383d9912b47f06433dbaead
+source_hash: 27ef750128b104c4788642c7266bf2933f6451d0c541fb28d358003bb5d7f3ba
 ---
 {{< toc >}}
 
 Una programación ejecuta un comando, un script o un [elemento de la biblioteca](/docs/automation/scripts/#library-entries) en un conjunto de
-dispositivos a horas fijas, escritas como una expresión cron. Úsala para trabajo periódico, como actualizaciones del
-sistema operativo, actualizaciones del cliente
-o limpiezas. Esta página se aplica a Procy alojado y a los servidores autoalojados.
+dispositivos a horas fijas, escritas como una expresión cron. También puede ejecutar una [copia de
+seguridad](/docs/devices/backups/). Úsala para trabajo periódico, como actualizaciones del sistema operativo,
+actualizaciones del cliente o limpiezas. Esta página se aplica a Procy alojado y a los servidores autoalojados.
 
 Una ejecución programada funciona como una ejecución desde la página Ejecutar: los dispositivos necesitan tener
 activados los comandos remotos (y, para los scripts, los scripts
@@ -32,6 +32,9 @@ Abre **Programaciones** en el menú y haz clic en **Nueva programación**.
      operativos para los que está **Implementado para**.
      Cada ejecución usa la versión activa del elemento en ese momento, y cada dispositivo ejecuta la implementación para su SO;
      el elemento define el intérprete, el directorio de trabajo, el tiempo límite y sudo.
+   * **Copia de seguridad**: elige una copia de seguridad, o la copia de seguridad de un perfil de dispositivos para
+     todos los dispositivos del perfil. La copia de seguridad indica qué se copia y desde qué dispositivo, así que no hay
+     destinos. Solo los administradores crean o cambian estas programaciones.
 5. Opciones:
    * **Un dispositivo a la vez**: ejecuta los dispositivos uno tras otro en lugar de todos a la vez.
    * **Detener si hay un error**: con un dispositivo a la vez, se detiene en el primer dispositivo que falla.
@@ -59,7 +62,22 @@ La expresión tiene cinco campos: minuto, hora, día del mes, mes y día de la s
 | `@daily`, `@hourly`, `@weekly`, `@monthly` | al principio de cada día, hora, semana o mes |
 | `@every 6h` | cada 6 horas |
 
-Las horas están en la zona horaria del servidor. Procy alojado funciona en UTC.
+Las horas están en la zona horaria del servidor, salvo que la expresión indique otra (consulta [zonas
+horarias](#time-zones)). Procy alojado funciona en UTC.
+
+### Zonas horarias {#time-zones}
+
+Cada programación puede ejecutarse en su propia zona horaria. Pon `CRON_TZ=` y el nombre de la zona delante de la
+expresión:
+
+| Expresión | Se ejecuta |
+| --- | --- |
+| `CRON_TZ=America/Chicago 30 4 * * 2,4,6` | los martes, jueves y sábados a las 04:30, hora de Chicago |
+| `CRON_TZ=Europe/Berlin 0 3 * * *` | todos los días a las 03:00, hora de Berlín |
+
+Usa un nombre de la [base de datos de zonas horarias](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones),
+como `America/Chicago`. Las horas siguen el horario de verano de esa zona. `TZ=` también funciona. Una zona desconocida
+se rechaza al guardar. En un clúster, cada ejecución empieza una sola vez.
 
 Una programación no inicia una ejecución nueva mientras la anterior sigue en curso; esa ejecución se omite. Para un elemento
 de la biblioteca, «sigue en curso» se determina según el mayor tiempo límite de entre las implementaciones del elemento.
@@ -107,10 +125,15 @@ Campos:
 : El nombre y la expresión cron.
 
 `type` (obligatorio)
-: `command`, `script` o `library`.
+: `command`, `script`, `library` o `backup`.
 
 `command`, `script`, `library_entry_id`
 : Qué ejecutar, según el tipo. `script` va codificado en base64.
+
+`backup_id`, `profile_backup_id`
+: Para `backup`: una copia de seguridad, o la copia de seguridad de un perfil de dispositivos en todos los dispositivos
+  del perfil. Exactamente uno de los dos. Una programación de copia de seguridad no tiene destinos. Cada ejecución es un
+  multitrabajo con un trabajo por dispositivo.
 
 `client_ids`, `group_ids`, `tags`
 : Los destinos, como en los [comandos para varios dispositivos](/docs/automation/command-execution/#several-devices).

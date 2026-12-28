@@ -85,6 +85,7 @@ func fullDataDir(t *testing.T) (*dataDir, string) {
 	locationKey, err := vault.EncryptValue([]byte(`{"client_email":"copier@example-project.iam.gserviceaccount.com"}`), vault.PassphraseKey(vaultPass))
 	require.NoError(t, err)
 	writeStorage(t, d, locationKey)
+	writeBackups(t, d)
 	d.with("clients.db", clientsmigration.FS, func(db *sqlx.DB) {
 		addSSHKey(t, db, &users.User{Username: "admin"}, "laptop", "")
 		require.NoError(t, sshkeys.NewSQLiteStore(db, testLog).SetLastLogin(ctxDefault, "admin", sshkeys.Target{ClientID: "c1", Host: "127.0.0.1", Port: 22}, "root"))

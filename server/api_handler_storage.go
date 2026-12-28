@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"path"
 	"sort"
 	"strings"
@@ -23,6 +24,7 @@ import (
 	"github.com/pohcee/procy-server/server/procystorage"
 	"github.com/pohcee/procy-server/server/sharedstorage"
 	"github.com/pohcee/procy-server/share/storage"
+	"github.com/pohcee/procy-server/share/storage/gcs"
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
@@ -40,6 +42,10 @@ type CloudStorageAPIOptions struct {
 	// ProcyEnabled says whether the operator turned Procy storage on for an organization (operator-enabled feature
 	// procy_storage); nil: always.
 	ProcyEnabled func(ctx context.Context, tid tenant.ID) (bool, error)
+	// Buckets is the server's own access to buckets (backups, add-only locations, locations without a key); nil:
+	// Google's own (cloudstorage.GCS). CustomerTokens replaces the tokens of [cloud_storage] customer_account (tests).
+	Buckets        cloudstorage.Buckets
+	CustomerTokens gcs.TokenSource
 }
 
 // storageAPI serves /storage and /clients/{id}/storage: cloud storage locations, copies and cloud drives
@@ -48,6 +54,8 @@ type CloudStorageAPIOptions struct {
 type storageAPI struct {
 	store   cloudstorage.Store
 	service *cloudstorage.Service
+	// backups: nil when the store keeps none
+	backups cloudstorage.BackupStore
 }
 
 // initCloudStorage sets al.storage with [cloud_storage] enabled and a store, in a process that serves the API (not a
@@ -83,6 +91,37 @@ func (al *APIListener) initCloudStorage(ctx context.Context, repos *Repositories
 	if c, ok := repos.CloudStorage.(cloudstorage.PushClaimer); ok {
 		so.Claimer = c
 	}
+	if b, ok := repos.CloudStorage.(interface {
+		Backups() *cloudstorage.BackupSQL
+	}); ok {
+		so.Backups = b.Backups()
+		so.BackupHooks = backupHooks{al: al}
+		so.BackupMailer = backupMailer{al: al}
+		so.BackupLink = func(ctx context.Context, id string) string {
+			return backupPage(al.webUIBase(ctx), id)
+		}
+	}
+	so.Buckets = o.Buckets
+	if cfg.CustomerAccount != "" {
+		tokens := o.CustomerTokens
+		if tokens == nil {
+			src, err := procystorage.Credentials(cfg.ProcyCredentials)
+			if err != nil {
+				al.Errorf("cloud storage: locations without a key are off: the server's own credentials: %v", err)
+			} else {
+				tokens = &cloudstorage.ImpersonatedSource{Source: src, Account: cfg.CustomerAccount}
+			}
+		}
+		if tokens != nil {
+			own := []string{}
+			for _, b := range []string{cfg.ProcyBucket, cfg.ProcyUsageLogsBucket, al.config.Recordings.DesktopBucket} {
+				if b != "" {
+					own = append(own, b)
+				}
+			}
+			so.Procy = &cloudstorage.ProcyAccount{Email: cfg.CustomerAccount, Tokens: tokens, Own: own}
+		}
+	}
 	var svc *cloudstorage.Service
 	var shared *sharedstorage.Service
 	sharedGoogle := o.SharedGoogle
@@ -111,7 +150,10 @@ func (al *APIListener) initCloudStorage(ctx context.Context, repos *Repositories
 		al.Errorf("cloud storage is off: %v", err)
 		return
 	}
-	al.storage = &storageAPI{store: repos.CloudStorage, service: svc}
+	al.storage = &storageAPI{store: repos.CloudStorage, service: svc, backups: so.Backups}
+	if so.Backups != nil && al.scheduleManager != nil {
+		al.scheduleManager.SetBackups(backupSchedules{al: al})
+	}
 	if shared != nil {
 		al.shared = &sharedStorageAPI{service: shared}
 	}
@@ -218,6 +260,8 @@ type locationInput struct {
 	Prefix string `json:"prefix"`
 	Access string `json:"access"`
 	Key    string `json:"key"`
+	// AddOnly left out of a PUT: unchanged (off when access becomes "device")
+	AddOnly *bool `json:"add_only"`
 }
 
 // locationUse is a copy or drive that uses a location, as the API shows it.
@@ -240,6 +284,7 @@ type locationAudit struct {
 	Bucket   string `json:"bucket"`
 	Prefix   string `json:"prefix"`
 	Access   string `json:"access"`
+	AddOnly  bool   `json:"add_only,omitempty"`
 	KeyEmail string `json:"key_email,omitempty"`
 	// KeyChanged: a new key was given.
 	KeyChanged bool `json:"key_changed,omitempty"`
@@ -249,8 +294,8 @@ func auditOfLocation(l *cloudstorage.Location, keyChanged bool) *locationAudit {
 	if l == nil {
 		return nil
 	}
-	return &locationAudit{ID: l.ID, Name: l.Name, Bucket: l.Bucket, Prefix: l.Prefix, Access: l.Access, KeyEmail: l.KeyEmail,
-		KeyChanged: keyChanged}
+	return &locationAudit{ID: l.ID, Name: l.Name, Bucket: l.Bucket, Prefix: l.Prefix, Access: l.Access, AddOnly: l.AddOnly,
+		KeyEmail: l.KeyEmail, KeyChanged: keyChanged}
 }
 
 func (al *APIListener) locationView(ctx context.Context, l cloudstorage.Location) (locationView, error) {
@@ -259,6 +304,9 @@ func (al *APIListener) locationView(ctx context.Context, l cloudstorage.Location
 		return locationView{}, err
 	}
 	v := locationView{Location: l, HasKey: l.Secret != "", UsedBy: make([]locationUse, 0, len(uses))}
+	if l.Access == cloudstorage.AccessProcy {
+		v.KeyEmail = al.storage.service.ProcyEmail()
+	}
 	names := al.clientNames(ctx)
 	for _, u := range uses {
 		v.UsedBy = append(v.UsedBy, locationUse{Use: u, ClientName: names(u.ClientID)})
@@ -337,14 +385,28 @@ func (al *APIListener) locationFromInput(req *http.Request, old *cloudstorage.Lo
 	if l.Access == "" {
 		l.Access = storage.AccessKey
 	}
+	switch {
+	case in.AddOnly != nil:
+		l.AddOnly = *in.AddOnly
+	case old != nil && l.Access != storage.AccessDevice:
+		l.AddOnly = old.AddOnly
+	}
+	if l.Access == cloudstorage.AccessProcy && al.storage.service.ProcyEmail() == "" {
+		return nil, false, cloudstorage.ErrProcyUnavailable
+	}
 	if err := l.Validate(); err != nil {
 		return nil, false, err
 	}
 	key := strings.TrimSpace(in.Key)
 	switch l.Access {
-	case storage.AccessDevice:
+	case storage.AccessDevice, cloudstorage.AccessProcy:
 		if key != "" {
 			return nil, false, storageInvalid("key", `only for access "key"`)
+		}
+		if l.Access == cloudstorage.AccessProcy && (old == nil || old.Access != l.Access || old.Bucket != l.Bucket) {
+			if err := al.storage.service.CheckProcyLocation(req.Context(), l); err != nil {
+				return nil, false, procyLocationError(err)
+			}
 		}
 	case storage.AccessKey:
 		if key == "" {
@@ -389,7 +451,7 @@ func (al *APIListener) handlePostLocation(w http.ResponseWriter, req *http.Reque
 	now := time.Now().UTC()
 	l.CreatedAt, l.UpdatedAt, l.CreatedBy, l.UpdatedBy = now, now, user.Username, user.Username
 	if err := al.storage.store.InsertLocation(ctx, l); err != nil {
-		al.jsonError(w, err)
+		al.writeLocationError(w, err)
 		return
 	}
 	al.auditStorage(req, auditlog.ApplicationStorageLocation, auditlog.ActionCreate, l.ID, "",
@@ -421,7 +483,9 @@ func (al *APIListener) handlePutLocation(w http.ResponseWriter, req *http.Reques
 	}
 	l.ID, l.CreatedAt, l.CreatedBy = old.ID, old.CreatedAt, old.CreatedBy
 	l.UpdatedAt, l.UpdatedBy = time.Now().UTC(), user.Username
-	if (l.Bucket != old.Bucket || l.Prefix != old.Prefix || l.Access != old.Access) && al.sharedBlocksLocation(ctx, w, *old) {
+	// shared storage writes and deletes everywhere in its folder: never in an add-only location
+	if (l.Bucket != old.Bucket || l.Prefix != old.Prefix || l.Access != old.Access || l.AddOnly && !old.AddOnly) &&
+		al.sharedBlocksLocation(ctx, w, *old) {
 		return
 	}
 	if al.shared != nil {
@@ -433,13 +497,25 @@ func (al *APIListener) handlePutLocation(w http.ResponseWriter, req *http.Reques
 	// in use, its bucket and folder stay (checked with the update): a copy that mirrors or syncs both ways would find
 	// its whole destination gone and delete on the other side
 	found, err := al.storage.store.UpdateLocation(ctx, l)
+	var addOnly *cloudstorage.AddOnlyInUseError
+	if errors.As(err, &addOnly) {
+		names := al.clientNames(ctx)
+		used := make([]locationUse, 0, len(addOnly.UsedBy))
+		for _, u := range addOnly.UsedBy {
+			used = append(used, locationUse{Use: u, ClientName: names(u.ClientID)})
+		}
+		al.writeJSONResponse(w, http.StatusConflict, usedByPayload{
+			ErrorPayload: api.NewErrAPIPayloadFromMessage("location_in_use", addOnly.Error(),
+				"change or delete the items in the way first"), UsedBy: used})
+		return
+	}
 	if errors.Is(err, cloudstorage.ErrLocationInUse) {
 		al.writeLocationInUse(ctx, w, *old, "the bucket or folder of a storage location in use can't change",
 			"make a new location, or delete the copies and cloud drives that use this one first")
 		return
 	}
 	if err != nil {
-		al.jsonError(w, err)
+		al.writeLocationError(w, err)
 		return
 	}
 	if !found {
@@ -460,6 +536,20 @@ func (al *APIListener) handlePutLocation(w http.ResponseWriter, req *http.Reques
 		return
 	}
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(v))
+}
+
+// writeLocationError answers an error of writing a location: 409 location_overlap with the other location, or as
+// jsonError does.
+func (al *APIListener) writeLocationError(w http.ResponseWriter, err error) {
+	var overlap *cloudstorage.LocationOverlapError
+	if !errors.As(err, &overlap) {
+		al.jsonError(w, err)
+		return
+	}
+	al.writeJSONResponse(w, http.StatusConflict, usedByPayload{
+		ErrorPayload: api.NewErrAPIPayloadFromMessage(cloudstorage.ErrCodeLocationOverlap, overlap.Error(),
+			"choose another bucket or folder for one of the two"),
+		UsedBy: []locationUse{{Use: cloudstorage.Use{Kind: "location", ID: overlap.ID}}}})
 }
 
 // usedByPayload is the answer of a 409 location_in_use or prefix_overlap: the usual error, and the copies and drives
@@ -527,14 +617,30 @@ func (al *APIListener) handleCheckLocation(w http.ResponseWriter, req *http.Requ
 		al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(checkDeviceView{Device: true}))
 		return
 	}
-	key, err := al.vaultManager.Decrypt(ctx, l.Secret)
-	if err != nil {
-		al.jsonError(w, err)
-		return
+	if l.Access == storage.AccessKey && !l.AddOnly {
+		// the vault's own error (locked) as before
+		if _, err := al.vaultManager.Decrypt(ctx, l.Secret); err != nil {
+			al.jsonError(w, err)
+			return
+		}
 	}
-	res := al.storage.service.Google().Check(ctx, key, l.Bucket, l.Prefix)
+	res := al.storage.service.CheckLocation(ctx, l)
 	al.auditStorage(req, auditlog.ApplicationStorageLocation, auditlog.ActionCheck, l.ID, "", res)
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(res))
+}
+
+// procyLocationError is the API's error of the check of a location without a key.
+func procyLocationError(err error) error {
+	var nm *cloudstorage.NotMarkedError
+	if errors.As(err, &nm) {
+		return errors2.APIError{Message: nm.Error(), Err: errors.New(nm.Command()), HTTPStatus: http.StatusForbidden,
+			ErrCode: "bucket_not_marked"}
+	}
+	var apiErr errors2.APIError
+	if errors.As(err, &apiErr) {
+		return err
+	}
+	return storageInvalid("bucket", "%v", err)
 }
 
 // ---- audit
@@ -968,6 +1074,15 @@ func (al *APIListener) locationPlacements(ctx context.Context, locationID string
 			}
 		}
 	}
+	if al.storage.backups != nil {
+		if backups, err := al.storage.backups.ListBackups(ctx, ""); err == nil {
+			for i := range backups {
+				if backups[i].LocationID == locationID {
+					out = append(out, cloudstorage.PlacementOfBackup(&backups[i]))
+				}
+			}
+		}
+	}
 	return out
 }
 
@@ -1391,4 +1506,12 @@ func requestTenant(ctx context.Context) tenant.ID {
 		return tenant.Default
 	}
 	return tid
+}
+
+// backupPage is the website's page of backup id, linked from alerts ("" without a website base).
+func backupPage(base, id string) string {
+	if base == "" {
+		return ""
+	}
+	return strings.TrimSuffix(base, "/") + "/backups/view?id=" + url.QueryEscape(id)
 }

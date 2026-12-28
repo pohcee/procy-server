@@ -1,0 +1,61 @@
+type: object
+description: A run of a backup
+properties:
+  id:
+    type: string
+  requested_at:
+    type: string
+    format: date-time
+  requested_by:
+    type: string
+    description: The user, or `schedule`
+    example: admin
+  schedule_id:
+    type: string
+    description: The schedule that started it; `""` for Run now
+  job_id:
+    type: string
+    description: The multi-job of the schedule's run; `""` for Run now
+  state:
+    type: string
+    enum:
+      - requested
+      - running
+      - verifying
+      - succeeded
+      - nothing_new
+      - failed
+    description: >-
+      `requested`: the device didn't start it yet. `verifying`: the device says it uploaded the set; the server lists
+      it in the bucket. `succeeded`: the set is complete and recorded. `nothing_new`: the newest set was copied by an
+      earlier run. `failed`: `message` says what the device said, or what the server's check found; a run also fails
+      when the device or the server refuses the backup, the device's client is too old, the backup is paused, or its
+      location, folder, source folder or pattern change. A check that fails for a reason that may pass keeps the run
+      `verifying` (`message` "checking the set again soon: …") for up to 24 hours.
+  set:
+    type: string
+    description: The name of the set
+    example: 2026-12-28_nightly
+  made_at:
+    type: string
+    format: date-time
+    nullable: true
+    description: When the device says the set was made, never later than when the server recorded it. Shown only.
+  files:
+    type: integer
+    format: int64
+    example: 1532
+  bytes:
+    type: integer
+    format: int64
+    example: 5368709120
+  started_at:
+    type: string
+    format: date-time
+    nullable: true
+  finished_at:
+    type: string
+    format: date-time
+    nullable: true
+  message:
+    type: string

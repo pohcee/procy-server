@@ -2,7 +2,7 @@
 title: "Referência da API REST"
 weight: 30
 slug: api-reference
-source_hash: c9826b9ec5a4d0f4c9fd7d3bfa0b19b5efe66d6e2b25d1fc220710ad0611bed2
+source_hash: fb07f91e4f08aaca48907d9d4b36ea4b127db108f9731ab6e0870ef61738603e
 ---
 
 Tudo o que a interface web faz passa pela API REST do Procy, então você também pode automatizar. A referência completa de
@@ -51,5 +51,6 @@ curl -s -u 'you@example.com:<api-token>' https://procy.sh/api/v1/clients | jq '.
 | Enviar arquivos | [Enviar arquivos](/docs/automation/file-reception/#send-a-file-through-the-api) |
 | Itens do cofre | [Cofre](/docs/automation/vault/#use-the-vault-through-the-api) |
 | Cópias para o armazenamento em nuvem e unidades na nuvem | [Armazenamento em nuvem](/docs/remote-access/cloud-storage/#through-the-api) |
+| Backups de dispositivos | [Backups](/docs/devices/backups/#through-the-api) |
 | Armazenamento compartilhado e solicitação de recursos ativados pelo operador | [Armazenamento compartilhado](/docs/remote-access/shared-storage/#through-the-api) |
 | A partir do shell | [procy-cli](/docs/api-and-cli/cli/) |

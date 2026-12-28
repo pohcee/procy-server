@@ -1,0 +1,8 @@
+type: object
+description: A schedule that runs a backup
+properties:
+  id:
+    type: string
+  name:
+    type: string
+    example: Nightly backups

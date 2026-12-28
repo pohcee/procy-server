@@ -56,13 +56,14 @@ func LoadSecretsKey(dataDir string) (*clientstorage.SecretsKey, error) {
 	return k, nil
 }
 
-// storageVersion is what the client says at connect: storage.VersionFull (it understands Location.Full) and the secrets key with storage on, else 0
-// and "".
+// storageVersion is what the client says at connect: storage.VersionBackup (it understands Location.Full and
+// Copy.Backup) and the secrets key with storage on, else 0 and "". Servers compare it with >=, so older ones see a
+// client that knows what they know.
 func (c *Client) storageVersion() (int, string) {
 	if c.storage == nil || c.secretsKey == nil {
 		return 0, ""
 	}
-	return storage.VersionFull, c.secretsKey.Public()
+	return storage.VersionBackup, c.secretsKey.Public()
 }
 
 // nextPutSeq numbers a put_storage in the order it came (0 with storage off: nothing is applied then).

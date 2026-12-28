@@ -2,7 +2,7 @@
 title: "Cloud-Speicher"
 weight: 8
 slug: cloud-storage
-source_hash: 39883d68e0507003f21ad2e8a17ee9246377bd40340560170d04c5190e621513
+source_hash: 0ad080be4dcff6ff6ccb4ccea79c0e57cad1afed6e6aecdcb2bcd390fdc87e44
 ---
 {{< toc >}}
 
@@ -23,6 +23,10 @@ Cloud-Speicher verbindet ein Gerät mit einem Bucket in Ihrem eigenen Google Clo
 
 Beides richten Sie auf der Website ein, auf dem Tab **Cloud-Speicher** des Geräts. Die Arbeit erledigt das Gerät. Um vielen Geräten
 auf einmal dieselben Kopien und Cloud-Laufwerke zu geben, verwenden Sie ein [Geräteprofil](/docs/devices/device-profiles/#cloud-storage).
+
+Um die Backups zu kopieren, die ein Gerät bereits erstellt, und eines pro Woche zu behalten, siehe
+[Backups](/docs/devices/backups/). Eine Kopie hält einen ganzen Ordner mit dem Bucket abgeglichen; ein Backup kopiert nur
+das neueste Backup in einem Ordner, nach Zeitplan, und Geräte können dort nichts löschen.
 
 Für einen Speicherplatz, den alle Standorte und Personen der Organisation teilen und den Personen auch als Laufwerk auf
 ihrem eigenen Computer öffnen, siehe [Gemeinsamer Speicher](/docs/remote-access/shared-storage/). Auch Kopien und
@@ -56,6 +60,7 @@ zu Ihrem Procy-Datenverkehr. Den Bucket stellt Ihnen Google in Rechnung.
 | **Speicherort** | ein Bucket, optional mit einem Ordner darin, und wie Geräte ihn erreichen. Wird einmal für die Organisation eingerichtet |
 | **Kopie** | ein Ordner oder freigegebenes Laufwerk eines Geräts, das nach Zeitplan in einen Ordner eines Speicherorts kopiert wird |
 | **Cloud-Laufwerk** | ein Ordner eines Speicherorts, der auf einem Gerät als Laufwerk oder Ordner erscheint |
+| **Speicherort, an dem Geräte nur hinzufügen können** | ein Speicherort, an dem Geräte Dateien hinzufügen und lesen, aber nie ändern oder löschen können. [Backups](/docs/devices/backups/) brauchen einen |
 
 ## Einen Bucket einrichten {#set-up-a-bucket}
 
@@ -96,11 +101,13 @@ auf dem Gerät gelöscht werden. Sorgen Sie dafür, dass sich ein Fehler rückg�
 
 ### 3. Zugriff gewähren {#3-give-access}
 
-Wählen Sie, wie Geräte den Bucket erreichen. In einem Speicherort können Sie nicht beides mischen, aber Sie können zwei Speicherorte für denselben Bucket haben.
+Wählen Sie, wie Geräte den Bucket erreichen. In einem Speicherort können Sie die Arten nicht mischen, aber Sie können
+mehrere Speicherorte für denselben Bucket haben.
 
 | Zugriff | Procy speichert | Das Gerät erhält |
 | --- | --- | --- |
 | **Dienstkontoschlüssel** (die Voreinstellung) | den Schlüssel, verschlüsselt im [Tresor](/docs/automation/vault/) der Organisation | nur Tokens, die eine Stunde gelten und nur in diesem Bucket und Ordner funktionieren |
+| **Das Google-Konto von Procy** | nichts Geheimes: Sie geben dem Google-Konto von Procy Zugriff auf den Bucket | dieselben kurzen Tokens wie mit Schlüssel |
 | **Eigener Zugriff des Geräts** | nichts Geheimes | nichts von Procy: Es verwendet Google-Zugangsdaten, die bereits darauf vorhanden sind |
 
 **Mit einem Dienstkontoschlüssel** legen Sie ein Dienstkonto an, geben ihm Zugriff auf den Bucket und erstellen einen Schlüssel:
@@ -124,7 +131,24 @@ gcloud iam service-accounts keys create procy-storage.json \
 
 Vergeben Sie die Rolle auf dem Bucket, nicht auf dem Projekt, damit der Schlüssel nur diesen Bucket öffnet. Laden Sie
 `procy-storage.json` im nächsten Schritt hoch und löschen Sie die Datei danach. Wenn Ihre Organisation keine
-Dienstkontoschlüssel erlaubt, verwenden Sie den eigenen Zugriff des Geräts.
+Dienstkontoschlüssel erlaubt, verwenden Sie das Google-Konto von Procy oder den eigenen Zugriff des Geräts.
+
+**Mit dem Google-Konto von Procy** verwahren Sie überhaupt keinen Schlüssel. Die Website zeigt diese Wahl nur, wenn der
+Server sie anbietet. Sie zeigt die E-Mail-Adresse des Kontos und die auszuführenden Befehle, mit Ihrem Bucket und Ihrer
+Organisation schon eingesetzt:
+
+```shell
+gcloud storage buckets add-iam-policy-binding gs://example-archive \
+  --member=serviceAccount:<Procy's account> --role=roles/storage.objectAdmin
+gcloud storage buckets add-iam-policy-binding gs://example-archive \
+  --member=serviceAccount:<Procy's account> --role=roles/storage.legacyBucketReader
+gcloud storage buckets update gs://example-archive --update-labels=procy-organization=<organization id>
+```
+
+Das Konto von Procy ist für jede Organisation dasselbe. Deshalb muss der Bucket das Label
+`procy-organization=<organization id>` tragen, das sagt, dass er Ihrer Organisation gehört: Keine andere Organisation
+kann Ihren Bucket über Procy nutzen. Procy liest das Label, bevor es den Speicherort hinzufügt und bevor es einem Gerät
+neuen Zugriff gibt. Siehe [Zugriff ohne Schlüssel](/docs/devices/backups/#access-without-a-key).
 
 **Mit dem eigenen Zugriff des Geräts** verwendet das Gerät in dieser Reihenfolge:
 
@@ -152,12 +176,15 @@ Geräts Rollen nur auf den Buckets, die es braucht.
 * **Name**, etwa „Archiv“.
 * **Bucket**: seinen Namen, `example-archive`.
 * **Ordner im Bucket** (optional): Geräte sehen nur diesen Ordner, etwa `procy/`. Leer lassen für den ganzen Bucket.
-* **Zugriff**: Laden Sie die Schlüsseldatei hoch oder wählen Sie den eigenen Zugriff des Geräts.
+* **Zugriff**: Laden Sie die Schlüsseldatei hoch, wählen Sie das Google-Konto von Procy oder den eigenen Zugriff des
+  Geräts.
+* **Geräte können nur Dateien hinzufügen** (optional): siehe [Speicherorte, an denen Geräte nur hinzufügen
+  können](#add-only-locations).
 
-Der Schlüssel wird nie wieder angezeigt. Um ihn zu ersetzen, laden Sie einen neuen hoch. Mit einem Schlüssel prüft Procy
-danach den Zugriff: Es listet den Ordner auf, schreibt und löscht darin eine 1-Byte-Datei `.procy-check-…` und liest die
-Einstellung des Buckets für vorläufiges Löschen. Es zeigt, was davon funktioniert hat. **Zugriff prüfen** im Menü des
-Speicherorts tut das erneut.
+Der Schlüssel wird nie wieder angezeigt. Um ihn zu ersetzen, laden Sie einen neuen hoch. Mit einem Schlüssel oder dem
+Google-Konto von Procy prüft Procy danach den Zugriff: Es listet den Ordner auf, schreibt und löscht darin eine
+1-Byte-Datei `.procy-check-…` und liest die Einstellung des Buckets für vorläufiges Löschen. Es zeigt, was davon
+funktioniert hat. **Zugriff prüfen** im Menü des Speicherorts tut das erneut.
 
 Den Bucket oder den Ordner eines Speicherorts zu ändern oder ihn zu löschen, wird abgelehnt, solange Kopien oder
 Cloud-Laufwerke ihn verwenden. Die Meldung führt sie auf.
@@ -166,7 +193,30 @@ Cloud-Laufwerke ihn verwenden. Die Meldung führt sie auf.
 Speicherort kann alles unter dem Ordner des Speicherorts lesen und schreiben, nicht nur den Ordner seiner eigenen Kopie:
 Die Tokens, die Procy erstellt, sind auf den Bucket und den Ordner des Speicherorts beschränkt. Geräte, die dort nur
 herunterladen oder nur schreibgeschützte Laufwerke haben, erhalten Lesezugriff. Um Standorte oder Abteilungen zu
-trennen, geben Sie jedem einen eigenen Speicherort mit eigenem Ordner (oder Bucket), etwa `site-1/` und `site-2/`.
+trennen, geben Sie jedem einen eigenen Speicherort mit eigenem Ordner (oder Bucket), etwa `site-1/` und `site-2/`. An
+einem [Speicherort, an dem Geräte nur hinzufügen können](#add-only-locations), erreicht jeder Eintrag nur seinen eigenen
+Ordner.
+
+### Speicherorte, an denen Geräte nur hinzufügen können {#add-only-locations}
+
+Mit **Geräte können nur Dateien hinzufügen** erhalten Geräte einen Zugriff, mit dem sie Dateien hinzufügen und lesen,
+aber nie ändern oder löschen können. Ein angegriffenes Gerät kann dem, was schon im Bucket liegt, nicht schaden. Das geht
+mit einem Schlüssel und mit dem Google-Konto von Procy, nicht mit dem eigenen Zugriff des Geräts.
+
+[Backups](/docs/devices/backups/) brauchen einen solchen Speicherort. Außer Backups nimmt er nur Kopien mit „Hochladen“
+und **Behalten**, Kopien mit „Herunterladen“ und schreibgeschützte Cloud-Laufwerke. Kopien, die Dateien im Bucket löschen
+oder ändern, und Laufwerke, die schreiben, können ihn nicht nutzen. **Zugriff prüfen** versucht außerdem, seine
+Testdatei mit dem Zugriff eines Geräts zu löschen: **Geräte können keine Dateien löschen, wie es sein soll** ist das
+gute Ergebnis.
+
+An einem solchen Speicherort bekommt jede Kopie, jedes Cloud-Laufwerk und jedes Backup Zugriff nur auf seinen eigenen
+Ordner, nicht auf den ganzen Speicherort. So können Geräte den Speicherort teilen, ohne die Backups der anderen zu
+lesen. Ein Eintrag, dessen Ordner der oberste Ordner des Speicherorts ist, erreicht trotzdem den ganzen Speicherort:
+Geben Sie jedem einen eigenen Ordner.
+
+Ein solcher Speicherort kann seinen Ordner nicht mit einem anderen Speicherort der Organisation im selben Bucket teilen:
+nicht denselben Ordner, keinen darin und keinen darum herum. [Freigegebener
+Speicher](/docs/remote-access/shared-storage/) kann nicht an einem solchen Speicherort liegen.
 
 ## Kopien {#copies}
 
@@ -454,6 +504,8 @@ Ist das Gerät offline, zeigen beide seine letzte Meldung mit deren Zeitpunkt.
 | „Bei NAME ist der Cloud-Speicher in der Konfiguration ausgeschaltet“ | `[storage] enabled = false` in seiner `rport.conf` oder ein Fehler dort |
 | Verweigert: nicht unterstützt | ein Cloud-Laufwerk auf einem Gerät, das keines betreiben kann: weder Linux noch Windows, oder kein brauchbares `procy` neben dem Client |
 | Vom Server abgelehnt | der Speicherort oder das gespeicherte freigegebene Laufwerk ist weg, der Tresor ist gesperrt, oder mit dem Schlüssel lässt sich kein Token erstellen. Die Meldung sagt, was davon |
+| „Der Bucket hat das Label Ihrer Organisation noch nicht“ | mit dem Google-Konto von Procy: den Label-Befehl der Website ausführen, dann neu speichern |
+| Beim Speichern heißt es, der Speicherort sei nur zum Hinzufügen | nur Backups, Kopien mit „Hochladen“ und **Behalten**, Kopien mit „Herunterladen“ und schreibgeschützte Laufwerke dürfen ihn nutzen. Siehe [Speicherorte, an denen Geräte nur hinzufügen können](#add-only-locations) |
 | 403 oder „permission denied“ von Google | dem Konto fehlt die Rolle auf dem Bucket. **Zugriff prüfen** zeigt, was funktioniert |
 | Kann keine Dateien schreiben | nur Kopien mit „Herunterladen“ und schreibgeschützte Laufwerke funktionieren. Vergeben Sie `roles/storage.objectUser`, nicht `objectViewer` |
 | Festgehalten: Der Ordner fehlt oder ist leer | verbinden Sie die Festplatte oder Freigabe wieder. **Weiter** nur, wenn er jetzt wirklich leer ist |
@@ -485,6 +537,10 @@ Kopien in beide Richtungen ein längeres **Prüfintervall**.
 * **Der Dienstkontoschlüssel** wird verschlüsselt im Tresor der Organisation gespeichert und nie wieder angezeigt. Er
   geht nie an ein Gerät. Der Server erstellt damit Tokens, die eine Stunde gelten und die Google auf den Bucket und den
   Ordner des Speicherorts beschränkt: schreibgeschützt für Kopien mit „Herunterladen“ und schreibgeschützte Laufwerke.
+* **Das Google-Konto von Procy** braucht keinen Schlüssel. Es nutzt nur Buckets, die das Label Ihrer Organisation tragen,
+  und der Server beschränkt seine Tokens auf den Bucket und den Ordner des Speicherorts, wie bei einem Schlüssel.
+* **Speicherorte, an denen Geräte nur hinzufügen können,** geben Geräten Tokens, die Dateien hinzufügen und lesen, aber
+  nie ändern oder löschen können, und nur im Ordner ihres eigenen Eintrags.
 * **Der Speicherort ist die Sicherheitsgrenze.** Ein Gerät mit irgendeiner Kopie oder einem Cloud-Laufwerk auf einem
   Speicherort kann alles unter dem Ordner des Speicherorts lesen und schreiben, nicht nur den Ordner seiner eigenen
   Kopie oder seines eigenen Laufwerks (nur lesen, wenn es dort ausschließlich Kopien mit „Herunterladen“ und
@@ -515,6 +571,7 @@ Die API kann alles, was die Website kann. Siehe die [API-Referenz](/docs/api/) (
 | --- | --- |
 | `GET`, `POST /storage/locations`; `GET`, `PUT`, `DELETE /storage/locations/{id}` | Speicherorte |
 | `POST /storage/locations/{id}/check` | den Zugriff eines Speicherorts prüfen |
+| `/backups` | [Backups](/docs/devices/backups/#through-the-api) |
 | `GET /storage` | jede Kopie und jedes Cloud-Laufwerk, das Sie sehen können, mit Status |
 | `GET /clients/{id}/storage` | die Kopien und Cloud-Laufwerke eines Geräts und ob es sie unterstützt |
 | `GET`, `POST /clients/{id}/storage/copies`; `GET`, `PUT`, `DELETE …/copies/{copy_id}` | Kopien |

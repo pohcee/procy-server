@@ -2,7 +2,7 @@
 title: "Modelo de permissões e controle de acesso"
 weight: 40
 slug: "permissions-model"
-source_hash: ef7a061fdf56a47dbc89ed0b00883ad32c2b8d7ad7ab22a83299fdff8422b575
+source_hash: 66d0b21225c17db40d2f198245c31d6cb0cbe020b5def7f8cc0248a9b7606a3f
 ---
 {{< toc >}}
 
@@ -27,7 +27,7 @@ Um usuário que não é administrador não pode fazer nada até que um dos grupo
 | --- | --- |
 | `commands` | executar comandos e scripts nos dispositivos e usar a biblioteca de scripts |
 | `tunnels` | abrir e fechar túneis, e abrir um [terminal](/docs/remote-access/terminal/), entrando com as próprias chaves SSH ou com as credenciais salvas do dispositivo sem vê-las, incluindo o [painel de arquivos](/docs/remote-access/terminal/#files) dele, ou uma [área de trabalho remota](/docs/remote-access/remote-desktop/), ou [mapear uma unidade](/docs/remote-access/drives/), com as credenciais salvas |
-| `scheduler` | criar e alterar agendamentos |
+| `scheduler` | criar e alterar agendamentos, exceto agendamentos de backups, que são para administradores |
 | `uploads` | enviar arquivos aos dispositivos |
 | `vault` | ler e usar o cofre, e ver e gerenciar as credenciais salvas dos dispositivos |
 | `monitoring` | ver os dados de monitoramento |
@@ -42,7 +42,8 @@ o que um primeiro concede.
 
 ## Armazenamento em nuvem {#cloud-storage}
 
-O [armazenamento em nuvem](/docs/remote-access/cloud-storage/) não tem permissão própria:
+O [armazenamento em nuvem](/docs/remote-access/cloud-storage/) e os [backups](/docs/devices/backups/) não têm permissão
+própria:
 
 | O quê | Quem |
 | --- | --- |
@@ -50,6 +51,9 @@ O [armazenamento em nuvem](/docs/remote-access/cloud-storage/) não tem permiss�
 | Adicionar, alterar, executar, pausar, continuar e excluir cópias e unidades na nuvem | administradores |
 | Ver os locais de armazenamento | administradores |
 | Adicionar, alterar, verificar e excluir locais de armazenamento | administradores com a permissão `vault`, porque a chave fica no cofre |
+| Ver os backups de um dispositivo, as execuções deles e os backups copiados | todos que podem acessar o dispositivo |
+| Adicionar, alterar, executar, pausar, aceitar e excluir backups | administradores |
+| Criar e alterar agendamentos do tipo **Backup** | administradores |
 
 Toda alteração fica no log de auditoria.
 

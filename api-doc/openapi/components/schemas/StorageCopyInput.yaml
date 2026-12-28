@@ -13,6 +13,7 @@ properties:
     description: >-
       A storage location of the organization, or `shared`: the organization's shared storage (400
       `invalid_storage` while it is off). Copies and cloud drives into shared storage follow it when it moves.
+      An add-only location takes only upload copies with `deletions` `keep` and download copies (400 `add_only`).
   source_kind:
     type: string
     enum:

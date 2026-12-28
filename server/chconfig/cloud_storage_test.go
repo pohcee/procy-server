@@ -99,3 +99,13 @@ func TestParseSize(t *testing.T) {
 		assert.Error(t, err, in)
 	}
 }
+
+func TestCustomerAccountConfig(t *testing.T) {
+	c := loadCloudStorage(t, "[cloud_storage]\ncustomer_account = ' procy-customers@example-project.iam.gserviceaccount.com '\n")
+	require.NoError(t, c.validate())
+	assert.Equal(t, "procy-customers@example-project.iam.gserviceaccount.com", c.CustomerAccount)
+	for _, a := range []string{"customers", "a@b.com", "@x.iam.gserviceaccount.com", "a b@x.iam.gserviceaccount.com"} {
+		bad := loadCloudStorage(t, "[cloud_storage]\ncustomer_account = '"+a+"'\n")
+		assert.Error(t, bad.validate(), a)
+	}
+}

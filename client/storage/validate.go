@@ -27,6 +27,13 @@ const (
 	MaxInterval = 24 * time.Hour
 )
 
+// MinSettle and MaxSettle bound a backup's settle_s; MaxPatternParts its pattern.
+const (
+	MinSettle       = time.Minute
+	MaxSettle       = 24 * time.Hour
+	MaxPatternParts = 4
+)
+
 // invalid is an item the client can't use as sent.
 type invalid struct{ error }
 
@@ -113,7 +120,12 @@ func checkCopy(c storage.Copy, locs map[string]storage.Location, r rules) error 
 		return fmt.Errorf("%w: this device doesn't take files ([file-reception] enabled = false), so a copy from the "+
 			"bucket to it (download or both ways) can't be used", errNotAllowed)
 	}
-	if iv := time.Duration(c.IntervalS) * time.Second; iv < MinInterval || iv > MaxInterval {
+	if c.Backup != nil {
+		// a backup runs only when asked: its interval and window aren't used
+		if err := checkBackup(c); err != nil {
+			return err
+		}
+	} else if iv := time.Duration(c.IntervalS) * time.Second; iv < MinInterval || iv > MaxInterval {
 		return invalidf("interval_s %d: from %d to %d", c.IntervalS, int(MinInterval.Seconds()), int(MaxInterval.Seconds()))
 	}
 	if (c.WindowFrom == "") != (c.WindowTo == "") {
@@ -139,6 +151,28 @@ func checkCopy(c storage.Copy, locs map[string]storage.Location, r rules) error 
 		}
 	}
 	return checkSource(c, r)
+}
+
+// checkBackup checks what a backup adds to a copy: it uploads from a folder and keeps what it uploaded.
+func checkBackup(c storage.Copy) error {
+	b := c.Backup
+	if c.SourceKind != storage.SourceFolder || c.Direction != storage.Upload ||
+		c.Deletions != "" && c.Deletions != storage.DeletionsKeep {
+		return invalidf("a backup uploads from a folder on the device and keeps what it uploaded")
+	}
+	if s := time.Duration(b.SettleS) * time.Second; s < MinSettle || s > MaxSettle {
+		return invalidf("settle_s %d: from %d to %d", b.SettleS, int(MinSettle.Seconds()), int(MaxSettle.Seconds()))
+	}
+	parts := strings.Split(b.Pattern, "/")
+	if len(parts) > MaxPatternParts {
+		return invalidf("pattern %q has more than %d parts", b.Pattern, MaxPatternParts)
+	}
+	for _, p := range parts {
+		if _, err := path.Match(p, ""); err != nil || p == "" || p == "." || p == ".." {
+			return invalidf("pattern %q can't be used", b.Pattern)
+		}
+	}
+	return nil
 }
 
 // checkSource checks a copy's folder or shared drive.

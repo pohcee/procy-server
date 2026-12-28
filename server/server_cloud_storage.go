@@ -6,7 +6,10 @@ import (
 
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/cloudstorage"
+	"github.com/pohcee/procy-server/server/notifications"
+	"github.com/pohcee/procy-server/share/i18n"
 	"github.com/pohcee/procy-server/share/storage"
+	"github.com/pohcee/procy-server/share/tenant"
 )
 
 // CloudStorageOpts are the parts of cloud storage that a node of a cluster brings.
@@ -107,7 +110,23 @@ func (s *Server) runCloudStorage(ctx context.Context) {
 		return
 	}
 	go s.cloudStorage.Run(ctx)
+	go s.cloudStorage.RunBackups(ctx)
 	s.Infof("cloud storage is on: devices get their settings again every %s", s.config.CloudStorage.PushInterval)
+}
+
+// backupMailer mails the alerts of backups to an organization's administrators through the server's notifications
+// ([smtp]); without them nothing is sent (the alert waits).
+type backupMailer struct{ al *APIListener }
+
+func (m backupMailer) MailAdmins(ctx context.Context, tid tenant.ID, mail func(l i18n.Lang) (string, string)) (int, error) {
+	if m.al.notificationsStorage == nil {
+		return 0, cloudstorage.ErrNoEmail
+	}
+	pm := procyStorageMailer{users: m.al.userService.GetAll, d: notifications.NewDispatcher(m.al.notificationsStorage)}
+	if m.al.languages != nil {
+		pm.lang = m.al.languages.User
+	}
+	return pm.mailAdmins(ctx, tid, mail)
 }
 
 // storageDevices reads devices for the cloud storage service.

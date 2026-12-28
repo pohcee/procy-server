@@ -10,6 +10,7 @@ properties:
     description: >-
       A storage location of the organization, or `shared`: the organization's shared storage (400
       `invalid_storage` while it is off). Copies and cloud drives into shared storage follow it when it moves.
+      An add-only location takes only read-only cloud drives (400 `add_only`).
   prefix:
     type: string
     description: >-

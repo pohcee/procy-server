@@ -5,7 +5,10 @@ post:
   description: |-
     What the location's key may do in its bucket and folder: with the key's own token, lists one object under the
     prefix, writes and deletes a 1-byte `<prefix>.procy-check-<random>`, and reads the bucket's soft delete policy.
-    A `device` location answers `{"device": true}`: each device checks its own access. No body. Administrators with
+    A `procy` location is checked the same way with the server's account for customers, after reading the bucket's
+    label (`marked`). An add-only location is checked with its own access, and in between the server tries to delete
+    the check object with a device's add-only token (`device_delete: false` is the good result). A `device` location
+    answers `{"device": true}`: each device checks its own access. No body. Administrators with
     the `vault` permission. Written to the audit log.
   operationId: StorageLocationCheck
   parameters:

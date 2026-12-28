@@ -2,7 +2,7 @@
 title: "Archiviazione cloud"
 weight: 8
 slug: cloud-storage
-source_hash: 39883d68e0507003f21ad2e8a17ee9246377bd40340560170d04c5190e621513
+source_hash: 0ad080be4dcff6ff6ccb4ccea79c0e57cad1afed6e6aecdcb2bcd390fdc87e44
 ---
 {{< toc >}}
 
@@ -23,6 +23,10 @@ L’archiviazione cloud collega un dispositivo a un bucket del tuo Google Cloud 
 
 Entrambe si configurano sul sito, nella scheda **Archiviazione cloud** del dispositivo. Il lavoro lo fa il dispositivo. Per
 dare le stesse copie e unità cloud a molti dispositivi in una volta, usa un [profilo dei dispositivi](/docs/devices/device-profiles/#cloud-storage).
+
+Per copiare i backup che un dispositivo crea già, e conservarne uno a settimana, vedi i [backup](/docs/devices/backups/).
+Una copia tiene un’intera cartella allineata con il bucket; un backup copia solo il backup più recente di una cartella,
+secondo una pianificazione, e lì i dispositivi non possono eliminare nulla.
 
 Per un unico spazio di archiviazione condiviso da tutte le sedi e le persone dell’organizzazione, che le persone aprono
 anche come unità sul proprio computer, vedi l’[archiviazione condivisa](/docs/remote-access/shared-storage/). Anche copie
@@ -56,6 +60,7 @@ conta nel tuo trasferimento Procy. Il bucket te lo fattura Google.
 | **Posizione di archiviazione** | un bucket, con una cartella facoltativa al suo interno, e il modo in cui i dispositivi vi accedono. Si configura una volta per l’organizzazione |
 | **Copia** | una cartella o un’unità condivisa di un dispositivo, copiata in una cartella di una posizione di archiviazione secondo una pianificazione |
 | **Unità cloud** | una cartella di una posizione di archiviazione che appare come unità o cartella su un dispositivo |
+| **Posizione di sola aggiunta** | una posizione di archiviazione in cui i dispositivi possono aggiungere e leggere file, ma mai modificarli o eliminarli. I [backup](/docs/devices/backups/) ne hanno bisogno |
 
 ## Configurare un bucket {#set-up-a-bucket}
 
@@ -96,12 +101,13 @@ vengono eliminati sul dispositivo. Assicurati che un errore si possa annullare:
 
 ### 3. Concedere l’accesso {#3-give-access}
 
-Scegli come i dispositivi raggiungono il bucket. Non puoi combinare i due modi in una posizione di archiviazione, ma
-puoi avere due posizioni per lo stesso bucket.
+Scegli come i dispositivi raggiungono il bucket. Non puoi combinare questi modi in una posizione di archiviazione, ma
+puoi avere più posizioni per lo stesso bucket.
 
 | Accesso | Procy conserva | Il dispositivo riceve |
 | --- | --- | --- |
 | **Chiave dell’account di servizio** (predefinito) | la chiave, cifrata nella [cassaforte](/docs/automation/vault/) dell’organizzazione | solo token che durano un’ora e funzionano solo in questo bucket e in questa cartella |
+| **L’account Google di Procy** | nulla di segreto: dai all’account Google di Procy l’accesso al bucket | gli stessi token brevi che con una chiave |
 | **L’accesso del dispositivo stesso** | nulla di segreto | nulla da Procy: usa credenziali Google già presenti su di esso |
 
 **Con una chiave dell’account di servizio**, crea un account di servizio, concedigli l’accesso al bucket e crea una
@@ -126,7 +132,23 @@ gcloud iam service-accounts keys create procy-storage.json \
 
 Concedi il ruolo sul bucket, non sul progetto, così la chiave apre solo questo bucket. Carica `procy-storage.json` nel
 passaggio successivo, poi elimina il file. Se la tua organizzazione non consente le chiavi degli account di servizio,
-usa l’accesso del dispositivo stesso.
+usa l’account Google di Procy o l’accesso del dispositivo stesso.
+
+**Con l’account Google di Procy**, non conservi nessuna chiave. Il sito mostra questa scelta solo se il server la offre.
+Mostra l’email dell’account e i comandi da eseguire, con il tuo bucket e la tua organizzazione già inseriti:
+
+```shell
+gcloud storage buckets add-iam-policy-binding gs://example-archive \
+  --member=serviceAccount:<Procy's account> --role=roles/storage.objectAdmin
+gcloud storage buckets add-iam-policy-binding gs://example-archive \
+  --member=serviceAccount:<Procy's account> --role=roles/storage.legacyBucketReader
+gcloud storage buckets update gs://example-archive --update-labels=procy-organization=<organization id>
+```
+
+L’account di Procy è lo stesso per ogni organizzazione. Per questo il bucket deve avere l’etichetta
+`procy-organization=<organization id>`, che dice che appartiene alla tua organizzazione: nessun’altra organizzazione può
+usare il tuo bucket tramite Procy. Procy legge l’etichetta prima di aggiungere la posizione, e prima di dare a un
+dispositivo un nuovo accesso. Vedi [accesso senza chiave](/docs/devices/backups/#access-without-a-key).
 
 **Con l’accesso del dispositivo stesso**, il dispositivo usa, in quest’ordine:
 
@@ -156,12 +178,14 @@ dispositivo ruoli solo sui bucket di cui ha bisogno.
 * **Bucket**: il suo nome, `example-archive`.
 * **Cartella nel bucket** (facoltativa): i dispositivi vedono solo questa cartella, ad esempio `procy/`. Lascia vuoto
   per l’intero bucket.
-* **Accesso**: carica il file della chiave, oppure scegli l’accesso del dispositivo stesso.
+* **Accesso**: carica il file della chiave, scegli l’account Google di Procy, oppure scegli l’accesso del dispositivo
+  stesso.
+* **I dispositivi possono solo aggiungere file** (facoltativo): vedi [posizioni di sola aggiunta](#add-only-locations).
 
-La chiave non viene mai più mostrata. Per sostituirla, caricane una nuova. Con una chiave, Procy verifica poi
-l’accesso: elenca la cartella, vi scrive ed elimina un file di 1 byte `.procy-check-…` e legge l’impostazione di
-eliminazione temporanea del bucket. Mostra quali di queste operazioni sono riuscite. **Verifica accesso** nel menu della
-posizione lo rifà.
+La chiave non viene mai più mostrata. Per sostituirla, caricane una nuova. Con una chiave o con l’account Google di
+Procy, Procy verifica poi l’accesso: elenca la cartella, vi scrive ed elimina un file di 1 byte `.procy-check-…` e legge
+l’impostazione di eliminazione temporanea del bucket. Mostra quali di queste operazioni sono riuscite. **Verifica
+accesso** nel menu della posizione lo rifà.
 
 Modificare il bucket o la cartella di una posizione, ed eliminarla, viene rifiutato finché copie o unità cloud la
 usano. Il messaggio le elenca.
@@ -171,7 +195,26 @@ posizione può leggere e scrivere tutto ciò che si trova sotto la cartella dell
 propria copia: i token creati da Procy sono limitati al bucket e alla cartella della posizione. I dispositivi che vi
 hanno solo copie in download o solo unità di sola lettura ricevono un accesso in sola lettura. Per tenere separate sedi
 o reparti, dai a ciascuno la propria posizione, con la propria cartella (o il proprio bucket), ad esempio `site-1/` e
-`site-2/`.
+`site-2/`. In una [posizione di sola aggiunta](#add-only-locations), ogni elemento raggiunge solo la propria cartella.
+
+### Posizioni di sola aggiunta {#add-only-locations}
+
+Con **I dispositivi possono solo aggiungere file**, i dispositivi ricevono un accesso che può aggiungere file e
+leggerli, ma mai modificarli o eliminarli. Un dispositivo compromesso non può danneggiare ciò che è già nel bucket.
+Funziona con una chiave e con l’account Google di Procy, non con l’accesso del dispositivo stesso.
+
+I [backup](/docs/devices/backups/) hanno bisogno di una posizione così. Oltre ai backup, accetta solo copie in
+caricamento con **Mantieni**, copie in download e unità cloud di sola lettura. Le copie che eliminano o modificano file
+nel bucket, e le unità che scrivono, non possono usarla. **Verifica accesso** prova anche a eliminare il suo file di test
+con l’accesso di un dispositivo: **I dispositivi non possono eliminare file, come deve essere** è il risultato buono.
+
+In una posizione di sola aggiunta, ogni copia, unità cloud o backup ha accesso solo alla propria cartella, non a tutta
+la posizione. Così i dispositivi possono condividere la posizione senza leggere i backup degli altri. Un elemento la cui
+cartella è la radice della posizione raggiunge comunque tutta la posizione: dai a ciascuno una cartella propria.
+
+Una posizione di sola aggiunta non può condividere la propria cartella con un’altra posizione di archiviazione
+dell’organizzazione nello stesso bucket: né la stessa cartella, né una al suo interno, né una che la contiene.
+L’[archiviazione condivisa](/docs/remote-access/shared-storage/) non può stare in una posizione di sola aggiunta.
 
 ## Copie {#copies}
 
@@ -459,6 +502,8 @@ Quando il dispositivo è offline, entrambe mostrano il suo ultimo rapporto, con 
 | "NAME ha l’archiviazione cloud disattivata nella sua configurazione" | `[storage] enabled = false` nel suo `rport.conf`, oppure un errore in quella sezione |
 | Rifiutato: non supportato | un’unità cloud su un dispositivo che non può gestirne una: non Linux o Windows, oppure nessun `procy` utilizzabile accanto al client |
 | Rifiutato dal server | la posizione o l’unità condivisa salvata non c’è più, la cassaforte è bloccata o la chiave non riesce a creare un token. Il messaggio dice quale |
+| "Il bucket non ha ancora l’etichetta della tua organizzazione" | con l’account Google di Procy: esegui il comando dell’etichetta del sito, poi salva |
+| Il salvataggio dice che la posizione di archiviazione è di sola aggiunta | possono usarla solo backup, copie in caricamento con **Mantieni**, copie in download e unità di sola lettura. Vedi [posizioni di sola aggiunta](#add-only-locations) |
 | 403 o "permission denied" da Google | l’account non ha il ruolo sul bucket. **Verifica accesso** mostra cosa funziona |
 | Non può scrivere i file | funzionano solo le copie in download e le unità di sola lettura. Concedi `roles/storage.objectUser`, non `objectViewer` |
 | Trattenuto: la cartella manca o è vuota | ricollega il disco o la condivisione. Usa **Continua** solo se ora è davvero vuota |
@@ -489,6 +534,10 @@ più lungo per le grandi copie in entrambe le direzioni.
 * **La chiave dell’account di servizio** è conservata cifrata nella cassaforte dell’organizzazione e non viene mai più
   mostrata. Non va mai a un dispositivo. Il server la usa per creare token che durano un’ora e che Google limita al
   bucket e alla cartella della posizione: in sola lettura per le copie in download e le unità di sola lettura.
+* **L’account Google di Procy** non ha bisogno di una chiave. Usa solo i bucket che hanno l’etichetta della tua
+  organizzazione, e il server limita i suoi token al bucket e alla cartella della posizione, come con una chiave.
+* **Le posizioni di sola aggiunta** danno ai dispositivi token che possono aggiungere e leggere file, mai modificarli o
+  eliminarli, e solo nella cartella del proprio elemento.
 * **La posizione di archiviazione è il confine di sicurezza.** Un dispositivo con una qualsiasi copia o unità cloud su
   una posizione può leggere e scrivere tutto ciò che si trova sotto la cartella della posizione, non solo la cartella
   della propria copia o unità (in sola lettura, se lì ha soltanto copie in download e unità di sola lettura). Usa una
@@ -519,6 +568,7 @@ L’API offre tutto ciò che offre il sito. Vedi il [riferimento dell’API](/do
 | --- | --- |
 | `GET`, `POST /storage/locations`; `GET`, `PUT`, `DELETE /storage/locations/{id}` | posizioni di archiviazione |
 | `POST /storage/locations/{id}/check` | verifica l’accesso di una posizione |
+| `/backups` | [backup](/docs/devices/backups/#through-the-api) |
 | `GET /storage` | ogni copia e unità cloud che puoi vedere, con il suo stato |
 | `GET /clients/{id}/storage` | le copie e le unità cloud di un dispositivo, e se le supporta |
 | `GET`, `POST /clients/{id}/storage/copies`; `GET`, `PUT`, `DELETE …/copies/{copy_id}` | copie |

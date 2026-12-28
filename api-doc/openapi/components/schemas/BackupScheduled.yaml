@@ -1,0 +1,13 @@
+type: object
+description: >-
+  The answer (409) to the deletion of a backup that a schedule runs. `errors` has code `backup_scheduled`; `schedules`
+  lists the schedules.
+properties:
+  errors:
+    type: array
+    items:
+      $ref: ./ErrorPayloadItem.yaml
+  schedules:
+    type: array
+    items:
+      $ref: ./BackupScheduleRef.yaml

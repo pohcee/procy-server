@@ -6,12 +6,14 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/pohcee/procy-server/server/cloudstorage"
+	"github.com/pohcee/procy-server/server/cloudstorage/storetest"
 	"github.com/pohcee/procy-server/server/repotest"
 	"github.com/pohcee/procy-server/server/storage/postgres"
 	"github.com/pohcee/procy-server/server/storage/postgres/pgtest"
@@ -194,4 +196,51 @@ func TestDeviceStoreNotGranted(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNotGranted)
 	assert.ErrorIs(t, dev.RequestPush(ctxA, "c1", "connected"), ErrNotGranted)
 	require.NoError(t, postgres.CheckDeviceRole(context.Background(), d.Device), "the role of the previous release still passes")
+}
+
+// A backup reports as a copy: its status is kept, and storage_backup_reports is marked when its run changed only.
+func TestDeviceReportOfBackup(t *testing.T) {
+	d, s := newDB(t)
+	l := storetest.NewAddOnly("Backups", "example-backups")
+	require.NoError(t, s.InsertLocation(ctxA, l))
+	b := storetest.NewBackup("c1", l.ID, "c1/", 6)
+	require.NoError(t, s.Backups().InsertBackup(ctxA, b))
+	other := storetest.NewBackup("c2", l.ID, "c2/", 6)
+	require.NoError(t, s.Backups().InsertBackup(ctxA, other))
+	info := func(state string) json.RawMessage {
+		v, _ := json.Marshal(storage.CopyStatus{ID: b.ID, State: storage.StateWaiting,
+			Backup: &storage.BackupRun{Requested: time.Date(2026, 12, 29, 9, 30, 0, 0, time.UTC), State: state}})
+		return v
+	}
+	marked := func() []string {
+		var ids []string
+		require.NoError(t, d.Owner.Select(&ids, "SELECT backup_id FROM storage_backup_reports WHERE tenant_id = $1 ORDER BY backup_id",
+			string(repotest.TenantA)))
+		return ids
+	}
+	reportedAt := func() (at string) {
+		require.NoError(t, d.Owner.Get(&at, "SELECT reported_at::text FROM storage_backup_reports WHERE backup_id = $1", b.ID))
+		return at
+	}
+	dev := NewDeviceStore(d.Device)
+	_, err := dev.SaveReport(ctxA, "c1", []cloudstorage.Status{
+		{Kind: cloudstorage.KindCopy, ID: b.ID, Info: info(storage.BackupRunning)},
+		{Kind: cloudstorage.KindCopy, ID: other.ID, Info: info(storage.BackupRunning)}, // of another device
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{b.ID}, marked())
+	list, err := s.ListStatus(ctxA, "c1")
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	assert.Equal(t, []string{cloudstorage.KindCopy, b.ID}, []string{list[0].Kind, list[0].ID})
+
+	first := reportedAt()
+	_, err = d.Owner.Exec("SELECT pg_sleep(0.01)")
+	require.NoError(t, err)
+	_, err = dev.SaveReport(ctxA, "c1", []cloudstorage.Status{{Kind: cloudstorage.KindCopy, ID: b.ID, Info: info(storage.BackupRunning)}})
+	require.NoError(t, err)
+	assert.Equal(t, first, reportedAt(), "the same run: not marked again")
+	_, err = dev.SaveReport(ctxA, "c1", []cloudstorage.Status{{Kind: cloudstorage.KindCopy, ID: b.ID, Info: info(storage.BackupUploaded)}})
+	require.NoError(t, err)
+	assert.NotEqual(t, first, reportedAt(), "the run changed")
 }
