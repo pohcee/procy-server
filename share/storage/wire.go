@@ -143,7 +143,7 @@ type BackupRun struct {
 	Requested time.Time `json:"requested"`
 	State     string    `json:"state"`
 	Set       string    `json:"set,omitempty"`     // slash path of the set in the source folder, "" until found
-	MadeAt    time.Time `json:"made_at,omitzero"`  // the newest modified time in the set
+	MadeAt    time.Time `json:"made_at,omitzero"`  // the newest trusted modified time in the set, never after the clock
 	Files     int64     `json:"files,omitempty"`   // of the set, without skipped ones
 	Bytes     int64     `json:"bytes,omitempty"`   // of the set
 	Finished  time.Time `json:"finished,omitzero"` // when State stopped being BackupRunning
