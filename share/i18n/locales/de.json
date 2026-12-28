@@ -239,5 +239,12 @@
 	"Procy's operators declined the request of %s for %s.\n": "Die Betreiber von Procy haben die Anfrage von %s für %s abgelehnt.\n",
 	"Their answer:\n%s": "Die Antwort der Betreiber:\n%s",
 	"An administrator can ask again on the website, where the feature is offered.": "Ein Administrator kann auf der Website, dort wo die Funktion angeboten wird, erneut anfragen.",
-	"Remote desktops that are recorded now stay recorded until an administrator turns their recording off, but their recording can't be turned on or made stricter, and recorded desktops can't be chosen for new approvals.": "Remotedesktops, die jetzt aufgezeichnet werden, werden weiter aufgezeichnet, bis ein Administrator die Aufzeichnung ausschaltet. Die Aufzeichnung kann aber nicht eingeschaltet oder verschärft werden, und aufgezeichnete Desktops können für neue Genehmigungen nicht gewählt werden."
+	"Remote desktops that are recorded now stay recorded until an administrator turns their recording off, but their recording can't be turned on or made stricter, and recorded desktops can't be chosen for new approvals.": "Remotedesktops, die jetzt aufgezeichnet werden, werden weiter aufgezeichnet, bis ein Administrator die Aufzeichnung ausschaltet. Die Aufzeichnung kann aber nicht eingeschaltet oder verschärft werden, und aufgezeichnete Desktops können für neue Genehmigungen nicht gewählt werden.",
+	"Backup %[1]s on %[2]s is late": "Sicherung %[1]s auf %[2]s ist überfällig",
+	"Backup %[1]s of device %[2]s has had no complete set for %[3]d hours. Check that the device is connected, that the backups it copies are made, and the backup's last runs.": "Die Sicherung %[1]s des Geräts %[2]s hat seit %[3]d Stunden keinen vollständigen Satz. Prüfen Sie, ob das Gerät verbunden ist, ob die Sicherungen, die es kopiert, erstellt werden, und die letzten Läufe der Sicherung.",
+	"Backup %[1]s on %[2]s: a set is smaller than usual": "Sicherung %[1]s auf %[2]s: ein Satz ist kleiner als üblich",
+	"Set %[1]s of backup %[2]s of device %[3]s has less than half the bytes of the set before it. It is kept, and no set is deleted until it is accepted on the backup's page or a usual set follows.": "Der Satz %[1]s der Sicherung %[2]s des Geräts %[3]s hat weniger als die Hälfte der Bytes des Satzes davor. Er wird behalten, und kein Satz wird gelöscht, bis er auf der Seite der Sicherung akzeptiert wird oder ein üblicher Satz folgt.",
+	"Backup %[1]s on %[2]s works again": "Sicherung %[1]s auf %[2]s funktioniert wieder",
+	"Backup %[1]s of device %[2]s has a complete set again: %[3]s.": "Die Sicherung %[1]s des Geräts %[2]s hat wieder einen vollständigen Satz: %[3]s.",
+	"Backup: %s": "Sicherung: %s"
 }

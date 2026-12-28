@@ -79,8 +79,12 @@ type Options struct {
 	Buckets Buckets
 	// Procy is the server's account for customers ([cloud_storage] customer_account); nil: access "procy" is off.
 	Procy *ProcyAccount
-	// Backups keeps backups (nil: none are sent to devices).
-	Backups BackupStore
+	// Backups keeps backups (nil: none are sent to devices); BackupHooks, BackupMailer (alerts) and BackupLink (the
+	// link to a backup's page in alerts) may be nil.
+	Backups      BackupStore
+	BackupHooks  BackupHooks
+	BackupMailer BackupMailer
+	BackupLink   func(ctx context.Context, backupID string) string
 	// Shared resolves the location SharedID (the organization's shared storage); nil: copies and drives into it are
 	// refused.
 	Shared SharedStorage
@@ -702,6 +706,7 @@ func (s *Service) Report(ctx context.Context, clientID string, r storage.Report)
 	if s.o.Shared != nil && len(inc) > 0 {
 		s.sharedWrote(ctx, clientID, inc)
 	}
+	s.backupReports(ctx, clientID, r)
 }
 
 // hideProcy returns r with the messages of the device's items in shared storage (in Procy storage) hidden
@@ -963,8 +968,9 @@ const EntityPushes = "storage_pushes"
 
 var _ cluster.Watcher = (*Service)(nil)
 
-// OnChanges takes the push requests that device processes wrote.
+// OnChanges takes the push requests that device processes wrote, and processes the backups they stored reports of.
 func (s *Service) OnChanges(_ context.Context, changes []cluster.Change) {
+	s.onBackupChanges(changes)
 	if s.o.Claimer == nil {
 		return
 	}
