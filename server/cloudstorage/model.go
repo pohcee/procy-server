@@ -71,7 +71,9 @@ func (l Location) Stored() Location {
 }
 
 // ServerAccess reports whether the server itself can reach l's bucket (a key, or its account for customers).
-func (l Location) ServerAccess() bool { return l.Access == storage.AccessKey || l.Access == AccessProcy }
+func (l Location) ServerAccess() bool {
+	return l.Access == storage.AccessKey || l.Access == AccessProcy
+}
 
 // Copy replicates a folder of a device, or a shared drive it reaches, with a folder of a location.
 type Copy struct {
