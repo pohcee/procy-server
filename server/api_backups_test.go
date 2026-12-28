@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -107,6 +108,9 @@ func TestBackupsAPI(t *testing.T) {
 	b = a.backup(http.StatusOK, "root", http.MethodPost, "/backups/"+b.ID+"/pause", nil)
 	assert.True(t, b.Paused)
 	assert.Equal(t, "paused", b.State)
+	require.NotNil(t, b.LastRun)
+	assert.Equal(t, cloudstorage.RunFailed, b.LastRun.State, "pausing ends the run")
+	assert.Contains(t, a.code(http.StatusConflict, "root", http.MethodPost, "/backups/"+b.ID+"/run", nil), "backup_paused")
 	a.backup(http.StatusOK, "root", http.MethodPost, "/backups/"+priv.ID+"/pause", nil)
 	b = a.backup(http.StatusOK, "root", http.MethodPost, "/backups/"+priv.ID+"/resume", nil)
 	assert.NotNil(t, b.ResumedAt)
@@ -160,10 +164,17 @@ func TestBackupsAPI(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 1, skipped)
+	// a run open longer than alert_after_h makes the skipped job fail
+	st, summary := skippedRun(storageTestCtx(), a.al.storage.backups, &priv.Backup, run[0].RequestedAt.Add(time.Duration(priv.AlertAfterH)*time.Hour+time.Minute))
+	assert.Equal(t, models.JobStatusFailed, st)
+	assert.Contains(t, summary, "is still going after more than")
+	st, _ = skippedRun(storageTestCtx(), a.al.storage.backups, &priv.Backup, run[0].RequestedAt.Add(time.Hour))
+	assert.Equal(t, models.JobStatusSuccessful, st)
 	// the run ends: its job says how
 	r := run[0]
 	r.State, r.Message = cloudstorage.RunFailed, "no set found"
-	backupHooks{al: a.al}.RunEnded(storageTestCtx(), &priv.Backup, &r)
+	require.NoError(t, backupHooks{al: a.al}.RunEnded(storageTestCtx(), &priv.Backup, &r))
+	require.NoError(t, backupHooks{al: a.al}.RunEnded(storageTestCtx(), &priv.Backup, &r), "told once")
 	j, err := a.repos.Jobs.GetByJID(storageTestCtx(), "private", r.JobJID)
 	require.NoError(t, err)
 	assert.Equal(t, models.JobStatusFailed, j.Status)

@@ -3,6 +3,7 @@ package cloudstorage_test
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -165,15 +166,51 @@ func TestRetainOrder(t *testing.T) {
 func TestIsSmaller(t *testing.T) {
 	before := sets("2026-12-01", "2026-12-08")
 	before[0].Bytes, before[1].Bytes = 1000, 101
-	assert.True(t, cloudstorage.IsSmaller(50, day("2026-12-09"), before))
-	assert.False(t, cloudstorage.IsSmaller(51, day("2026-12-09"), before), "half rounded up is usual")
-	assert.False(t, cloudstorage.IsSmaller(1, day("2026-11-01"), before), "nothing before it")
-	assert.False(t, cloudstorage.IsSmaller(0, day("2026-12-09"), nil))
-	// a smaller set nobody accepted isn't the measure: the usual one before it is
-	before[1].Smaller = true
-	assert.True(t, cloudstorage.IsSmaller(450, day("2026-12-09"), before))
-	before[1].Accepted = true
-	assert.False(t, cloudstorage.IsSmaller(450, day("2026-12-09"), before))
+	assert.True(t, cloudstorage.IsSmaller(450, before), "the largest kept set is the measure")
+	assert.False(t, cloudstorage.IsSmaller(500, before), "half rounded up is usual")
+	assert.False(t, cloudstorage.IsSmaller(0, nil), "nothing before it")
+	// a smaller set nobody accepted isn't the measure
+	before[0].Smaller = true
+	assert.False(t, cloudstorage.IsSmaller(51, before))
+	assert.True(t, cloudstorage.IsSmaller(50, before))
+	// one accepted: only it and the sets after it count
+	before[0].Smaller = false
+	before[1].Smaller, before[1].Accepted = true, true
+	assert.False(t, cloudstorage.IsSmaller(51, before))
+}
+
+// Sets that shrink a little each time are caught once they are less than half of the largest since the last accepted.
+func TestIsSmallerSlowShrink(t *testing.T) {
+	var kept []cloudstorage.RetainSet
+	size, caught := int64(1000), -1
+	for i, d := range every("2026-11-02", 1, 10) {
+		if cloudstorage.IsSmaller(size, kept) {
+			caught = i
+			break
+		}
+		s := sets(d)[0]
+		s.Bytes = size
+		kept = append(kept, s)
+		size = size * 8 / 10
+	}
+	assert.Equal(t, 4, caught, "1000, 800, 640, 512, then 409")
+}
+
+// The device's times don't decide anything: a set said to be made in 2099 is ordered by when the server found it
+// complete, and four runs dated in later weeks don't push the real weeks out.
+func TestRetainIgnoresDeviceTimes(t *testing.T) {
+	all := sets(monWedFri("2026-11-30", 6)...)
+	all[0].MadeAt = day("2099-01-01")
+	for i := 1; i < 5; i++ {
+		all[i].MadeAt = day("2027-06-01").AddDate(0, 0, 7*i)
+	}
+	r := cloudstorage.Retain(all, 0, 3)
+	assert.Equal(t, []string{all[3].ID, all[4].ID, all[5].ID}, kept(r))
+	r = cloudstorage.Retain(all, 2, 0)
+	assert.Equal(t, []string{all[2].ID, all[5].ID}, kept(r), "the newest of each of the last two weeks, by completion")
+	// the set just recorded stays, whatever its time
+	r = cloudstorage.Retain(all, 0, 1, all[0].ID)
+	assert.Equal(t, []string{all[0].ID, all[5].ID}, kept(r))
 }
 
 func TestSetMatches(t *testing.T) {
@@ -191,6 +228,9 @@ func TestSetMatches(t *testing.T) {
 		{"*/nightly_*", "2026//nightly_1", false},
 		{"*/*", "../x", false},
 		{"nightly_*", "nightly_\x00", false},
+		{"nightly_*", "nightly_\xff", false},
+		{"*", strings.Repeat("a", 1025), false},
+		{"*", "A/full", false},
 	} {
 		assert.Equal(t, c.ok, cloudstorage.SetMatches(c.pattern, c.set), "%q %q", c.pattern, c.set)
 	}

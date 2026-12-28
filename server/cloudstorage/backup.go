@@ -242,8 +242,11 @@ type BackupRun struct {
 	StartedAt  *time.Time `json:"started_at" db:"started_at"`
 	FinishedAt *time.Time `json:"finished_at" db:"finished_at"`
 	Message    string     `json:"message" db:"message"`
-	// ClaimUntil: a process checks the set until then (state RunVerifying).
+	// ClaimUntil: a process checks the set until then (state RunVerifying); after a check that failed for a passing
+	// reason, the check is tried again from then.
 	ClaimUntil *time.Time `json:"-" db:"claim_until"`
+	// JobDone: the schedule's job was told how the run ended (BackupHooks.RunEnded).
+	JobDone bool `json:"-" db:"job_done"`
 }
 
 // States of a BackupSet.
@@ -262,14 +265,16 @@ const (
 
 // BackupSet is a set the server found complete in the bucket and recorded (with its objects, BackupObject).
 type BackupSet struct {
-	TenantID    tenant.ID `json:"-" db:"tenant_id"`
-	ID          string    `json:"id" db:"id"`
-	BackupID    string    `json:"-" db:"backup_id"`
-	RunID       string    `json:"-" db:"run_id"`
-	Name        string    `json:"name" db:"name"`
-	LocationID  string    `json:"-" db:"location_id"`
-	Bucket      string    `json:"bucket" db:"bucket"`
-	Prefix      string    `json:"prefix" db:"prefix"` // the location's prefix and the backup's, when it was made
+	TenantID   tenant.ID `json:"-" db:"tenant_id"`
+	ID         string    `json:"id" db:"id"`
+	BackupID   string    `json:"-" db:"backup_id"`
+	RunID      string    `json:"-" db:"run_id"`
+	Name       string    `json:"name" db:"name"`
+	LocationID string    `json:"-" db:"location_id"`
+	Bucket     string    `json:"bucket" db:"bucket"`
+	Prefix     string    `json:"prefix" db:"prefix"` // the location's prefix and the backup's, when it was made
+	// MadeAt is what the device said (never later than CompletedAt), for display only; CompletedAt is when the server
+	// found the set complete: it orders sets for retention.
 	MadeAt      time.Time `json:"made_at" db:"made_at"`
 	CompletedAt time.Time `json:"completed_at" db:"completed_at"`
 	Files       int64     `json:"files" db:"files"`
@@ -277,7 +282,8 @@ type BackupSet struct {
 	State       string    `json:"state" db:"state"`
 	KeptAs      string    `json:"kept_as" db:"kept_as"`
 	Accepted    bool      `json:"accepted" db:"accepted"`
-	// Smaller: it had less than half the bytes of the usual set before it (state SetSmaller, or later deleting).
+	// Smaller: it had less than half the bytes of the largest usual set kept since the last accepted one (state
+	// SetSmaller, or later deleting).
 	Smaller   bool       `json:"-" db:"smaller"`
 	DeletedAt *time.Time `json:"deleted_at" db:"deleted_at"`
 	Message   string     `json:"message" db:"message"`
@@ -313,6 +319,8 @@ type BackupAlert struct {
 	Set       string     `db:"set_name"`
 	CreatedAt time.Time  `db:"created_at"`
 	SentAt    *time.Time `db:"sent_at"`
+	// ClaimUntil: a process mails it until then.
+	ClaimUntil *time.Time `db:"claim_until"`
 }
 
 // Errors of backups.
@@ -329,6 +337,9 @@ var (
 	// ErrBackupRunning: a run of the backup is going (409 backup_running).
 	ErrBackupRunning = errors2.APIError{Message: "a run of the backup is going", HTTPStatus: http.StatusConflict,
 		ErrCode: "backup_running"}
+	// ErrBackupPaused: a paused backup isn't run (409 backup_paused).
+	ErrBackupPaused = errors2.APIError{Message: "the backup is paused: resume it first", HTTPStatus: http.StatusConflict,
+		ErrCode: "backup_paused"}
 	// ErrNothingToAccept: no smaller set waits (409 nothing_to_accept).
 	ErrNothingToAccept = errors2.APIError{Message: "no smaller set waits to be accepted", HTTPStatus: http.StatusConflict,
 		ErrCode: "nothing_to_accept"}

@@ -2,6 +2,7 @@ package chserver
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	"github.com/pohcee/procy-server/server/clients"
@@ -115,18 +116,18 @@ func (s *Server) runCloudStorage(ctx context.Context) {
 }
 
 // backupMailer mails the alerts of backups to an organization's administrators through the server's notifications
-// ([smtp]); without them nothing is sent (the alert is dropped).
+// ([smtp]); without them nothing is sent (the alert waits).
 type backupMailer struct{ al *APIListener }
 
-func (m backupMailer) MailAdmins(ctx context.Context, tid tenant.ID, mail func(l i18n.Lang) (string, string)) error {
+func (m backupMailer) MailAdmins(ctx context.Context, tid tenant.ID, mail func(l i18n.Lang) (string, string)) (int, error) {
 	if m.al.notificationsStorage == nil {
-		return nil
+		return 0, errors.New("this server sends no email ([smtp])")
 	}
 	pm := procyStorageMailer{users: m.al.userService.GetAll, d: notifications.NewDispatcher(m.al.notificationsStorage)}
 	if m.al.languages != nil {
 		pm.lang = m.al.languages.User
 	}
-	return pm.MailAdmins(ctx, tid, mail)
+	return pm.mailAdmins(ctx, tid, mail)
 }
 
 // storageDevices reads devices for the cloud storage service.

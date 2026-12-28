@@ -243,7 +243,7 @@
 	"Backup %[1]s on %[2]s is late": "Il backup %[1]s su %[2]s è in ritardo",
 	"Backup %[1]s of device %[2]s has had no complete set for %[3]d hours. Check that the device is connected, that the backups it copies are made, and the backup's last runs.": "Il backup %[1]s del dispositivo %[2]s non ha un set completo da %[3]d ore. Verifica che il dispositivo sia connesso, che i backup che copia vengano creati e le ultime esecuzioni del backup.",
 	"Backup %[1]s on %[2]s: a set is smaller than usual": "Backup %[1]s su %[2]s: un set è più piccolo del solito",
-	"Set %[1]s of backup %[2]s of device %[3]s has less than half the bytes of the set before it. It is kept, and no set is deleted until it is accepted on the backup's page or a usual set follows.": "Il set %[1]s del backup %[2]s del dispositivo %[3]s ha meno della metà dei byte del set precedente. Viene conservato, e nessun set viene eliminato finché non viene accettato nella pagina del backup o non segue un set normale.",
+	"Set %[1]s of backup %[2]s of device %[3]s has less than half the bytes of the largest set kept since the last accepted one. It is kept, and no set is deleted until it is accepted on the backup's page or a usual set follows.": "Il set %[1]s del backup %[2]s del dispositivo %[3]s ha meno della metà dei byte del set più grande conservato dall'ultimo accettato. Viene conservato, e nessun set viene eliminato finché non viene accettato nella pagina del backup o non segue un set normale.",
 	"Backup %[1]s on %[2]s works again": "Il backup %[1]s su %[2]s funziona di nuovo",
 	"Backup %[1]s of device %[2]s has a complete set again: %[3]s.": "Il backup %[1]s del dispositivo %[2]s ha di nuovo un set completo: %[3]s.",
 	"Backup: %s": "Backup: %s"

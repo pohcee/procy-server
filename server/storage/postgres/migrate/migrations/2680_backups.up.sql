@@ -64,6 +64,7 @@ CREATE TABLE storage_backup_runs (
     finished_at  timestamptz,
     message      text        NOT NULL DEFAULT '',
     claim_until  timestamptz,
+    job_done     boolean     NOT NULL DEFAULT false,
     PRIMARY KEY (tenant_id, id),
     FOREIGN KEY (tenant_id, backup_id) REFERENCES storage_backups (tenant_id, id) ON DELETE CASCADE
 );
@@ -107,6 +108,7 @@ CREATE TABLE storage_backup_objects (
     PRIMARY KEY (tenant_id, set_id, name, generation),
     FOREIGN KEY (tenant_id, set_id) REFERENCES storage_backup_sets (tenant_id, id) ON DELETE CASCADE
 );
+CREATE INDEX storage_backup_objects_name ON storage_backup_objects (tenant_id, name, generation);
 SELECT rport_enable_rls('storage_backup_objects');
 
 CREATE TABLE storage_backup_alerts (
@@ -115,8 +117,9 @@ CREATE TABLE storage_backup_alerts (
     backup_id  text        NOT NULL,
     kind       text        NOT NULL,
     set_name   text        NOT NULL DEFAULT '',
-    created_at timestamptz NOT NULL,
-    sent_at    timestamptz,
+    created_at  timestamptz NOT NULL,
+    sent_at     timestamptz,
+    claim_until timestamptz,
     PRIMARY KEY (tenant_id, id),
     FOREIGN KEY (tenant_id, backup_id) REFERENCES storage_backups (tenant_id, id) ON DELETE CASCADE
 );

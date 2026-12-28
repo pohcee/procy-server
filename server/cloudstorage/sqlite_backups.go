@@ -25,17 +25,20 @@ type BackupStore interface {
 	// InsertBackup validates b, gives it an ID when it has none and stores it: ErrNoDevice, ErrNoLocation,
 	// ErrBackupNeedsAddOnly, ErrProfileHas, a *PrefixOverlapError.
 	InsertBackup(ctx context.Context, b *Backup) error
-	// UpdateBackup stores b's settings (not its client, runs or alert state) over the backup of its ID; as Insert.
+	// UpdateBackup stores b's settings (not its client, runs or alert state) over the backup of its ID; as Insert. A
+	// change of its location, folder, source folder or pattern ends its open run (RunFailed).
 	UpdateBackup(ctx context.Context, b *Backup) (bool, error)
 	// UpdateBackupFrom is UpdateBackup of a backup whose UpdatedAt is still was.
 	UpdateBackupFrom(ctx context.Context, b *Backup, was time.Time) (bool, error)
-	// SetPaused pauses or resumes a backup; resuming sets ResumedAt (at) and closes a late incident.
+	// SetPaused pauses or resumes a backup; resuming sets ResumedAt (at) and closes a late incident, pausing ends its
+	// open run (RunFailed; its job is closed through EndedJobs).
 	SetPaused(ctx context.Context, id string, paused bool, at time.Time, by string) (*Backup, error)
 	// DeleteBackup deletes a backup with its runs, sets, objects, alerts and status (not anything in the bucket).
 	DeleteBackup(ctx context.Context, id string) (bool, error)
 
 	// RequestRun records r (BackupID, RequestedAt, RequestedBy, ScheduleID, JobID, JobJID) as a new run in state
-	// RunRequested and sets the backup's RunRequestedAt: ErrBackupRunning while another run is open.
+	// RunRequested and sets the backup's RunRequestedAt: ErrBackupRunning while another run is open, ErrBackupPaused
+	// when it is paused.
 	RequestRun(ctx context.Context, r *BackupRun) error
 	GetRun(ctx context.Context, id string) (*BackupRun, error)
 	// ListRuns lists the runs of a backup, newest first, at most limit.
@@ -48,6 +51,12 @@ type BackupStore interface {
 	// ClaimRun makes an open run RunVerifying, claimed until until, if it is in one of from and not claimed by another
 	// process (a claim that ended at now or before is none).
 	ClaimRun(ctx context.Context, id string, from []string, until, now time.Time) (bool, error)
+	// PostponeRun keeps a run claimed until claim in RunVerifying with msg, to be checked again from retry (a check
+	// that failed for a passing reason). False when the claim isn't held any more.
+	PostponeRun(ctx context.Context, id string, claim time.Time, msg string, retry time.Time) (bool, error)
+	// EndedJobs lists the ended runs whose schedule's job wasn't told yet; JobDone marks one told.
+	EndedJobs(ctx context.Context) ([]BackupRun, error)
+	JobDone(ctx context.Context, runID string) error
 
 	// RecordSet records s, with its objects, as a set of its backup and makes its run (claimed until claim)
 	// RunSucceeded, in one transaction. It sets s.State (SetSmaller when s is smaller than usual, IsSmaller) and
@@ -59,17 +68,21 @@ type BackupStore interface {
 	// SetObjects lists what was recorded of a set.
 	SetObjects(ctx context.Context, setID string) ([]BackupObject, error)
 	// ApplyRetention decides what of the backup's sets in its current location and folder is kept (Retain, with its
-	// settings as they are in the same transaction) and marks the rest SetDeleting, due at now. It returns what it
-	// decided.
-	ApplyRetention(ctx context.Context, backupID string, now time.Time) (Retention, error)
+	// settings as they are in the same transaction; set pin, the one just recorded, is kept) and marks the rest
+	// SetDeleting, due at now. It returns what it decided.
+	ApplyRetention(ctx context.Context, backupID, pin string, now time.Time) (Retention, error)
 	// Accept accepts the backup's smaller sets; false when it has none.
 	Accept(ctx context.Context, backupID string) (bool, error)
 	// SetsToDelete lists the deleting sets of the tenant that are due at now and not claimed.
 	SetsToDelete(ctx context.Context, now time.Time) ([]BackupSet, error)
 	// ClaimSetDeletion claims a deleting set until until. It decides again first (ApplyRetention's rule with the
 	// backup's settings and sets now): a set that would be kept now, or whose place isn't the backup's any more, is
-	// made complete again (nil). Nil when another process holds it, or it isn't deleting.
+	// made complete again (nil), unless files of it were deleted already: its deletion is finished then. Nil when
+	// another process holds it, or it isn't deleting.
 	ClaimSetDeletion(ctx context.Context, setID string, until, now time.Time) (*BackupSet, error)
+	// SharedObjects lists the objects of a set that another set not deleted (of any backup, in the same bucket) has
+	// recorded too: they aren't deleted with it.
+	SharedObjects(ctx context.Context, setID string) ([]BackupObject, error)
 	// ObjectDeleted forgets an object of a set (deleted, or not the recorded generation any more).
 	ObjectDeleted(ctx context.Context, setID string, o BackupObject) error
 	// EndSetDeletion ends the deletion of a set claimed until claim: SetDeleted when no object is left, else it is due
@@ -79,8 +92,10 @@ type BackupStore interface {
 	// MarkLate opens a late incident (LateSince) of a backup that has none and isn't paused, and queues its alert;
 	// false when it had one.
 	MarkLate(ctx context.Context, backupID string, since, now time.Time) (bool, error)
-	// PendingAlerts lists the alerts not sent yet, oldest first.
-	PendingAlerts(ctx context.Context) ([]BackupAlert, error)
+	// PendingAlerts lists the alerts not sent yet and not claimed at now, oldest first.
+	PendingAlerts(ctx context.Context, now time.Time) ([]BackupAlert, error)
+	// ClaimAlert claims an alert not sent until until, if no other process holds it at now; false when not.
+	ClaimAlert(ctx context.Context, id string, until, now time.Time) (bool, error)
 	// AlertSent marks an alert sent.
 	AlertSent(ctx context.Context, id string, at time.Time) error
 }
@@ -101,11 +116,11 @@ const (
 		keep_latest, alert_after_h, paused, run_requested_at, resumed_at, late_since, created_at, created_by, updated_at,
 		updated_by, profile_id, profile_item_id, profile_folder`
 	BackupRunColumns = `id, backup_id, client_id, requested_at, requested_by, schedule_id, job_id, job_jid, state, set_name,
-		made_at, files, bytes, started_at, finished_at, message, claim_until`
+		made_at, files, bytes, started_at, finished_at, message, claim_until, job_done`
 	BackupSetColumns = `id, backup_id, run_id, name, location_id, bucket, prefix, made_at, completed_at, files, bytes, state,
 		kept_as, accepted, smaller, deleted_at, message, retry_at, claim_until, attempts`
 	BackupObjectColumns = `name, generation, size`
-	BackupAlertColumns  = `id, backup_id, kind, set_name, created_at, sent_at`
+	BackupAlertColumns  = `id, backup_id, kind, set_name, created_at, sent_at, claim_until`
 )
 
 // Stamp is t as the backup tables keep it: UTC, in microseconds (what Postgres keeps), so that a time read back is
@@ -310,6 +325,12 @@ func (s *BackupSQL) updateBackup(ctx context.Context, b *Backup, was *time.Time)
 		if err := s.CheckRefs(ctx, tx, tid, in.ClientID, in.LocationID, PlacementOfBackup(&in)); err != nil {
 			return err
 		}
+		if old.LocationID != in.LocationID || old.Prefix != in.Prefix || old.SourcePath != in.SourcePath || old.Pattern != in.Pattern {
+			if err := endOpenRuns(ctx, tx, tid, in.ID, "the backup's location, folder, source folder or pattern changed during the run",
+				in.UpdatedAt); err != nil {
+				return err
+			}
+		}
 		in.TenantID = tid
 		r, err := toBackupRow(&in)
 		if err != nil {
@@ -350,10 +371,23 @@ func (s *BackupSQL) SetPaused(ctx context.Context, id string, paused bool, at ti
 		if _, err := tx.ExecContext(ctx, tx.Rebind(q), args...); err != nil {
 			return err
 		}
+		if paused {
+			if err := endOpenRuns(ctx, tx, tid, id, "the backup was paused", at); err != nil {
+				return err
+			}
+		}
 		out, err = s.getBackup(ctx, tx, tid, id)
 		return err
 	})
 	return out, err
+}
+
+// endOpenRuns ends the open run of backup id as failed with msg (at).
+func endOpenRuns(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, id, msg string, at time.Time) error {
+	cond, args := openStates()
+	_, err := tx.ExecContext(ctx, tx.Rebind(`UPDATE storage_backup_runs SET state = ?, message = ?, finished_at = ?, claim_until = NULL
+		WHERE tenant_id = ? AND backup_id = ? AND `+cond), append([]any{RunFailed, msg, Stamp(at), string(tid), id}, args...)...)
+	return err
 }
 
 func (s *BackupSQL) DeleteBackup(ctx context.Context, id string) (bool, error) {
@@ -438,6 +472,9 @@ func (s *BackupSQL) RequestRun(ctx context.Context, r *BackupRun) error {
 		if b == nil {
 			return ErrNoBackup
 		}
+		if b.Paused {
+			return ErrBackupPaused
+		}
 		cond, args := openStates()
 		var open int
 		if err := tx.GetContext(ctx, &open, tx.Rebind("SELECT count(*) FROM storage_backup_runs WHERE tenant_id = ? AND backup_id = ? AND "+cond),
@@ -454,7 +491,7 @@ func (s *BackupSQL) RequestRun(ctx context.Context, r *BackupRun) error {
 		in.TenantID, in.ClientID = tid, b.ClientID
 		if _, err := tx.NamedExecContext(ctx, `INSERT INTO storage_backup_runs (tenant_id, `+BackupRunColumns+`) VALUES (:tenant_id,
 			:id, :backup_id, :client_id, :requested_at, :requested_by, :schedule_id, :job_id, :job_jid, :state, :set_name,
-			:made_at, :files, :bytes, :started_at, :finished_at, :message, :claim_until)`, in); err != nil {
+			:made_at, :files, :bytes, :started_at, :finished_at, :message, :claim_until, :job_done)`, in); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, tx.Rebind("UPDATE storage_backups SET run_requested_at = ? WHERE tenant_id = ? AND id = ?"),
@@ -559,6 +596,41 @@ func (s *BackupSQL) ClaimRun(ctx context.Context, id string, from []string, unti
 	return done && err == nil, err
 }
 
+func (s *BackupSQL) PostponeRun(ctx context.Context, id string, claim time.Time, msg string, retry time.Time) (bool, error) {
+	done := false
+	err := s.InTx(ctx, "postpone backup run", func(tx *sqlx.Tx, tid tenant.ID) error {
+		done = false
+		cur, err := s.lockedRun(ctx, tx, tid, id)
+		if err != nil || cur == nil || cur.State != RunVerifying || cur.ClaimUntil == nil || !cur.ClaimUntil.Equal(Stamp(claim)) {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, tx.Rebind("UPDATE storage_backup_runs SET message = ?, claim_until = ? WHERE tenant_id = ? AND id = ?"),
+			truncate(msg, maxMessage), Stamp(retry), string(tid), id); err != nil {
+			return err
+		}
+		done = true
+		return nil
+	})
+	return done && err == nil, err
+}
+
+func (s *BackupSQL) EndedJobs(ctx context.Context) ([]BackupRun, error) {
+	var out []BackupRun
+	err := s.InTx(ctx, "backup runs with open jobs", func(tx *sqlx.Tx, tid tenant.ID) (err error) {
+		out, err = selectRuns(ctx, tx, "tenant_id = ? AND job_jid <> '' AND job_done = ? AND state NOT IN (?, ?, ?) ORDER BY requested_at, id",
+			string(tid), false, RunRequested, RunRunning, RunVerifying)
+		return err
+	})
+	return out, err
+}
+
+func (s *BackupSQL) JobDone(ctx context.Context, runID string) error {
+	return s.InTx(ctx, "backup run job done", func(tx *sqlx.Tx, tid tenant.ID) error {
+		_, err := tx.ExecContext(ctx, tx.Rebind("UPDATE storage_backup_runs SET job_done = ? WHERE tenant_id = ? AND id = ?"), true, string(tid), runID)
+		return err
+	})
+}
+
 // ---- sets
 
 func selectSets(ctx context.Context, tx *sqlx.Tx, where string, args ...any) ([]BackupSet, error) {
@@ -575,7 +647,7 @@ func selectSets(ctx context.Context, tx *sqlx.Tx, where string, args ...any) ([]
 func (s *BackupSQL) ListSets(ctx context.Context, backupID string) ([]BackupSet, error) {
 	var out []BackupSet
 	err := s.InTx(ctx, "list backup sets", func(tx *sqlx.Tx, tid tenant.ID) (err error) {
-		out, err = selectSets(ctx, tx, "tenant_id = ? AND backup_id = ? ORDER BY made_at DESC, completed_at DESC, name DESC", string(tid), backupID)
+		out, err = selectSets(ctx, tx, "tenant_id = ? AND backup_id = ? ORDER BY completed_at DESC, name DESC", string(tid), backupID)
 		return err
 	})
 	if out == nil {
@@ -601,6 +673,9 @@ func retainSet(s BackupSet) RetainSet {
 func (s *BackupSQL) RecordSet(ctx context.Context, runID string, claim time.Time, set *BackupSet, objects []BackupObject) (bool, bool, error) {
 	in := *set
 	in.MadeAt, in.CompletedAt = Stamp(in.MadeAt), Stamp(in.CompletedAt)
+	if in.MadeAt.After(in.CompletedAt) {
+		in.MadeAt = in.CompletedAt // the device's clock is ahead: never a time to come
+	}
 	var ok, dup bool
 	err := s.InTx(ctx, "record backup set", func(tx *sqlx.Tx, tid tenant.ID) error {
 		ok, dup = false, false
@@ -619,11 +694,12 @@ func (s *BackupSQL) RecordSet(ctx context.Context, runID string, claim time.Time
 		var before []RetainSet
 		var existing *BackupSet
 		for i := range others {
-			if others[i].Name == in.Name {
+			switch {
+			case others[i].Name == in.Name:
 				existing = &others[i]
-				continue
+			case others[i].State == SetComplete || others[i].State == SetSmaller:
+				before = append(before, retainSet(others[i]))
 			}
-			before = append(before, retainSet(others[i]))
 		}
 		finish := func(msg string) error {
 			_, err := tx.ExecContext(ctx, tx.Rebind(`UPDATE storage_backup_runs SET state = ?, set_name = ?, made_at = ?, files = ?, bytes = ?,
@@ -637,7 +713,7 @@ func (s *BackupSQL) RecordSet(ctx context.Context, runID string, claim time.Time
 			return finish("this set was copied by an earlier run")
 		}
 		in.TenantID, in.BackupID, in.RunID, in.LocationID = tid, b.ID, runID, b.LocationID
-		in.Smaller = IsSmaller(in.Bytes, in.MadeAt, before)
+		in.Smaller = IsSmaller(in.Bytes, before)
 		in.State, in.Accepted, in.KeptAs, in.Message, in.DeletedAt, in.RetryAt, in.ClaimUntil, in.Attempts = SetComplete, false, "", "", nil, nil, nil, 0
 		if in.Smaller {
 			in.State = SetSmaller
@@ -689,14 +765,14 @@ func (s *BackupSQL) RecordSet(ctx context.Context, runID string, claim time.Time
 }
 
 func addAlert(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, backupID, kind, set string, at time.Time) error {
-	_, err := tx.ExecContext(ctx, tx.Rebind("INSERT INTO storage_backup_alerts (tenant_id, "+BackupAlertColumns+") VALUES (?, ?, ?, ?, ?, ?, NULL)"),
+	_, err := tx.ExecContext(ctx, tx.Rebind("INSERT INTO storage_backup_alerts (tenant_id, "+BackupAlertColumns+") VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)"),
 		string(tid), uuid.NewString(), backupID, kind, set, Stamp(at))
 	return err
 }
 
 // retention decides for backup b in location l (nil: gone) over its sets, as ApplyRetention: of the sets of its current
 // place that are complete, smaller or (deleting) still undecided.
-func retention(b *Backup, l *Location, sets []BackupSet, deleting bool) (Retention, map[string]bool) {
+func retention(b *Backup, l *Location, sets []BackupSet, deleting bool, pin string) (Retention, map[string]bool) {
 	place := map[string]bool{}
 	var cands []RetainSet
 	if l == nil {
@@ -713,7 +789,7 @@ func retention(b *Backup, l *Location, sets []BackupSet, deleting bool) (Retenti
 			cands = append(cands, retainSet(s))
 		}
 	}
-	return Retain(cands, b.KeepWeekly, b.KeepLatest), place
+	return Retain(cands, b.KeepWeekly, b.KeepLatest, pin), place
 }
 
 // locationOf reads a location in tx; nil when there is none.
@@ -730,7 +806,7 @@ func locationOf(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, id string) (*Lo
 	return &l, nil
 }
 
-func (s *BackupSQL) ApplyRetention(ctx context.Context, backupID string, now time.Time) (Retention, error) {
+func (s *BackupSQL) ApplyRetention(ctx context.Context, backupID, pin string, now time.Time) (Retention, error) {
 	var out Retention
 	err := s.InTx(ctx, "apply backup retention", func(tx *sqlx.Tx, tid tenant.ID) error {
 		out = Retention{Keep: map[string]string{}}
@@ -746,7 +822,7 @@ func (s *BackupSQL) ApplyRetention(ctx context.Context, backupID string, now tim
 		if err != nil {
 			return err
 		}
-		r, _ := retention(b, l, sets, false)
+		r, _ := retention(b, l, sets, false, pin)
 		del := map[string]bool{}
 		for _, id := range r.Delete {
 			del[id] = true
@@ -797,7 +873,7 @@ func (s *BackupSQL) Accept(ctx context.Context, backupID string) (bool, error) {
 func (s *BackupSQL) SetsToDelete(ctx context.Context, now time.Time) ([]BackupSet, error) {
 	var list []BackupSet
 	err := s.InTx(ctx, "backup sets to delete", func(tx *sqlx.Tx, tid tenant.ID) (err error) {
-		list, err = selectSets(ctx, tx, "tenant_id = ? AND state = ? ORDER BY made_at, id", string(tid), SetDeleting)
+		list, err = selectSets(ctx, tx, "tenant_id = ? AND state = ? ORDER BY completed_at, id", string(tid), SetDeleting)
 		return err
 	})
 	if err != nil {
@@ -853,9 +929,17 @@ func (s *BackupSQL) ClaimSetDeletion(ctx context.Context, setID string, until, n
 		if err != nil {
 			return err
 		}
-		r, place := retention(b, l, sets, true)
+		r, place := retention(b, l, sets, true, "")
 		keep, kept := r.Keep[set.ID]
-		if !place[set.ID] || kept || r.Blocked {
+		var left int64
+		if err := tx.GetContext(ctx, &left, tx.Rebind("SELECT count(*) FROM storage_backup_objects WHERE tenant_id = ? AND set_id = ?"),
+			string(tid), set.ID); err != nil {
+			return err
+		}
+		// a set of which files are gone is never complete again: its deletion is finished (folder objects, which
+		// aren't files, don't tell)
+		partial := left < set.Files
+		if !partial && (!place[set.ID] || kept || r.Blocked) {
 			// decided otherwise now (its settings, sets or place changed): it stays
 			state, msg := SetComplete, ""
 			if set.Smaller && !set.Accepted {
@@ -876,6 +960,20 @@ func (s *BackupSQL) ClaimSetDeletion(ctx context.Context, setID string, until, n
 		set.Attempts++
 		out = set
 		return nil
+	})
+	return out, err
+}
+
+func (s *BackupSQL) SharedObjects(ctx context.Context, setID string) ([]BackupObject, error) {
+	var out []BackupObject
+	err := s.InTx(ctx, "shared backup objects", func(tx *sqlx.Tx, tid tenant.ID) error {
+		return tx.SelectContext(ctx, &out, tx.Rebind(`SELECT DISTINCT o.name, o.generation, o.size FROM storage_backup_objects o
+			JOIN storage_backup_sets me ON me.tenant_id = o.tenant_id AND me.id = o.set_id
+			JOIN storage_backup_objects p ON p.tenant_id = o.tenant_id AND p.name = o.name AND p.generation = o.generation
+				AND p.set_id <> o.set_id
+			JOIN storage_backup_sets other ON other.tenant_id = p.tenant_id AND other.id = p.set_id AND other.bucket = me.bucket
+				AND other.state <> ?
+			WHERE o.tenant_id = ? AND o.set_id = ? ORDER BY o.name, o.generation`), SetDeleted, string(tid), setID)
 	})
 	return out, err
 }
@@ -936,21 +1034,37 @@ func (s *BackupSQL) MarkLate(ctx context.Context, backupID string, since, now ti
 	return done && err == nil, err
 }
 
-func (s *BackupSQL) PendingAlerts(ctx context.Context) ([]BackupAlert, error) {
+func (s *BackupSQL) PendingAlerts(ctx context.Context, now time.Time) ([]BackupAlert, error) {
 	var out []BackupAlert
 	err := s.InTx(ctx, "pending backup alerts", func(tx *sqlx.Tx, tid tenant.ID) error {
 		return tx.SelectContext(ctx, &out, tx.Rebind("SELECT tenant_id, "+BackupAlertColumns+
-			" FROM storage_backup_alerts WHERE tenant_id = ? AND sent_at IS NULL ORDER BY created_at, id"), string(tid))
+			" FROM storage_backup_alerts WHERE tenant_id = ? AND sent_at IS NULL AND (claim_until IS NULL OR claim_until <= ?) ORDER BY created_at, id"),
+			string(tid), Stamp(now))
 	})
 	for i := range out {
-		out[i].CreatedAt = out[i].CreatedAt.UTC()
+		out[i].CreatedAt, out[i].ClaimUntil = out[i].CreatedAt.UTC(), utcPtr(out[i].ClaimUntil)
 	}
 	return out, err
 }
 
+func (s *BackupSQL) ClaimAlert(ctx context.Context, id string, until, now time.Time) (bool, error) {
+	done := false
+	err := s.InTx(ctx, "claim backup alert", func(tx *sqlx.Tx, tid tenant.ID) error {
+		res, err := tx.ExecContext(ctx, tx.Rebind(`UPDATE storage_backup_alerts SET claim_until = ? WHERE tenant_id = ? AND id = ?
+			AND sent_at IS NULL AND (claim_until IS NULL OR claim_until <= ?)`), Stamp(until), string(tid), id, Stamp(now))
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		done = n == 1
+		return err
+	})
+	return done && err == nil, err
+}
+
 func (s *BackupSQL) AlertSent(ctx context.Context, id string, at time.Time) error {
 	return s.InTx(ctx, "backup alert sent", func(tx *sqlx.Tx, tid tenant.ID) error {
-		_, err := tx.ExecContext(ctx, tx.Rebind("UPDATE storage_backup_alerts SET sent_at = ? WHERE tenant_id = ? AND id = ?"),
+		_, err := tx.ExecContext(ctx, tx.Rebind("UPDATE storage_backup_alerts SET sent_at = ?, claim_until = NULL WHERE tenant_id = ? AND id = ?"),
 			Stamp(at), string(tid), id)
 		return err
 	})

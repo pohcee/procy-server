@@ -355,7 +355,7 @@ func Backups(t *testing.T, newRepos func(t *testing.T) Repos) {
 			sets = append(sets, record(t, bs, l, bk, fmt.Sprintf("s%d", i), t0.Add(time.Duration(i)*48*time.Hour), 100))
 		}
 		now := t0.Add(7 * 24 * time.Hour)
-		ret, err := bs.ApplyRetention(a, bk.ID, now)
+		ret, err := bs.ApplyRetention(a, bk.ID, "", now)
 		require.NoError(t, err)
 		assert.Equal(t, []string{sets[0].ID}, ret.Delete)
 		assert.Equal(t, map[string]string{"s0": "deleting/", "s1": "complete/latest", "s2": "complete/latest"}, states(t, bs, bk.ID))
@@ -412,6 +412,162 @@ func Backups(t *testing.T, newRepos func(t *testing.T) Repos) {
 		assert.Equal(t, "deleted/", states(t, bs, bk.ID)["s0"])
 	})
 
+	t.Run("runs end and their jobs are closed", func(t *testing.T) {
+		r, l := setup(t)
+		bs := r.Backups
+		bk := NewBackup("c1", l.ID, "b/", 3)
+		require.NoError(t, bs.InsertBackup(a, bk))
+		run := &cloudstorage.BackupRun{BackupID: bk.ID, RequestedAt: t0, JobID: "multi", JobJID: "jid-1"}
+		require.NoError(t, bs.RequestRun(a, run))
+
+		// a check put off keeps the run verifying, claimed until the retry
+		claim := t0.Add(10 * time.Minute)
+		ok, err := bs.ClaimRun(a, run.ID, []string{cloudstorage.RunRequested}, claim, t0)
+		require.NoError(t, err)
+		require.True(t, ok)
+		ok, err = bs.PostponeRun(a, run.ID, t0.Add(time.Minute), "later", t0.Add(time.Hour))
+		require.NoError(t, err)
+		assert.False(t, ok, "not the claim")
+		ok, err = bs.PostponeRun(a, run.ID, claim, "checking the set again soon", t0.Add(time.Hour))
+		require.NoError(t, err)
+		require.True(t, ok)
+		got, err := bs.GetRun(a, run.ID)
+		require.NoError(t, err)
+		assert.Equal(t, cloudstorage.RunVerifying, got.State)
+		assert.Equal(t, "checking the set again soon", got.Message)
+		require.NotNil(t, got.ClaimUntil)
+		assert.True(t, got.ClaimUntil.Equal(t0.Add(time.Hour)))
+		ok, err = bs.ClaimRun(a, run.ID, []string{cloudstorage.RunVerifying}, t0.Add(2*time.Hour), t0.Add(30*time.Minute))
+		require.NoError(t, err)
+		assert.False(t, ok, "not before the retry")
+		jobs, err := bs.EndedJobs(a)
+		require.NoError(t, err)
+		assert.Empty(t, jobs, "still open")
+
+		// pausing ends it; a paused backup isn't run
+		_, err = bs.SetPaused(a, bk.ID, true, t0.Add(2*time.Hour), "admin")
+		require.NoError(t, err)
+		got, err = bs.GetRun(a, run.ID)
+		require.NoError(t, err)
+		assert.Equal(t, cloudstorage.RunFailed, got.State)
+		assert.Equal(t, "the backup was paused", got.Message)
+		assert.ErrorIs(t, bs.RequestRun(a, &cloudstorage.BackupRun{BackupID: bk.ID, RequestedAt: t0.Add(3 * time.Hour)}), cloudstorage.ErrBackupPaused)
+		jobs, err = bs.EndedJobs(a)
+		require.NoError(t, err)
+		require.Len(t, jobs, 1)
+		assert.Equal(t, "jid-1", jobs[0].JobJID)
+		none, err := bs.EndedJobs(b)
+		require.NoError(t, err)
+		assert.Empty(t, none)
+		require.NoError(t, bs.JobDone(a, run.ID))
+		jobs, err = bs.EndedJobs(a)
+		require.NoError(t, err)
+		assert.Empty(t, jobs)
+
+		// changing what a backup copies ends its open run
+		p, err := bs.SetPaused(a, bk.ID, false, t0.Add(4*time.Hour), "admin")
+		require.NoError(t, err)
+		run2 := &cloudstorage.BackupRun{BackupID: bk.ID, RequestedAt: t0.Add(5 * time.Hour)}
+		require.NoError(t, bs.RequestRun(a, run2))
+		renamed := *p
+		renamed.Name, renamed.UpdatedAt = "Other", t0.Add(6*time.Hour)
+		ok, err = bs.UpdateBackup(a, &renamed)
+		require.NoError(t, err)
+		require.True(t, ok)
+		got, err = bs.GetRun(a, run2.ID)
+		require.NoError(t, err)
+		assert.Equal(t, cloudstorage.RunRequested, got.State, "a name doesn't change the run")
+		changed := renamed
+		changed.Pattern, changed.UpdatedAt = "*.bak", t0.Add(7*time.Hour)
+		ok, err = bs.UpdateBackup(a, &changed)
+		require.NoError(t, err)
+		require.True(t, ok)
+		got, err = bs.GetRun(a, run2.ID)
+		require.NoError(t, err)
+		assert.Equal(t, cloudstorage.RunFailed, got.State)
+		assert.Contains(t, got.Message, "pattern changed")
+		jobs, err = bs.EndedJobs(a)
+		require.NoError(t, err)
+		assert.Empty(t, jobs, "Run now has no job")
+	})
+
+	t.Run("sets that share objects and partial deletions", func(t *testing.T) {
+		r, l := setup(t)
+		bs := r.Backups
+		bk := NewBackup("c1", l.ID, "b/", 3)
+		require.NoError(t, bs.InsertBackup(a, bk))
+		// sets A and A/full of one backup list the same object
+		recordObjs := func(name string, made time.Time, objs []cloudstorage.BackupObject) *cloudstorage.BackupSet {
+			t.Helper()
+			run := &cloudstorage.BackupRun{BackupID: bk.ID, RequestedAt: made}
+			require.NoError(t, bs.RequestRun(a, run))
+			claim := made.Add(time.Hour)
+			ok, err := bs.ClaimRun(a, run.ID, []string{cloudstorage.RunRequested}, claim, made)
+			require.NoError(t, err)
+			require.True(t, ok)
+			set := &cloudstorage.BackupSet{Name: name, Bucket: l.Bucket, Prefix: l.Prefix + bk.Prefix, MadeAt: made,
+				CompletedAt: made.Add(time.Minute), Files: int64(len(objs)), Bytes: 100}
+			ok, _, err = bs.RecordSet(a, run.ID, claim, set, objs)
+			require.NoError(t, err)
+			require.True(t, ok)
+			return set
+		}
+		p := l.Prefix + bk.Prefix
+		shared := cloudstorage.BackupObject{Name: p + "A/full/x", Generation: 7, Size: 50}
+		own := cloudstorage.BackupObject{Name: p + "A/y", Generation: 8, Size: 50}
+		setA := recordObjs("A", t0, []cloudstorage.BackupObject{shared, own})
+		setFull := recordObjs("A/full", t0.Add(time.Hour), []cloudstorage.BackupObject{shared, {Name: p + "A/full/z", Generation: 9, Size: 50}})
+		got, err := bs.SharedObjects(a, setA.ID)
+		require.NoError(t, err)
+		assert.Equal(t, []cloudstorage.BackupObject{shared}, got)
+		got, err = bs.SharedObjects(a, setFull.ID)
+		require.NoError(t, err)
+		assert.Equal(t, []cloudstorage.BackupObject{shared}, got)
+		none, err := bs.SharedObjects(b, setA.ID)
+		require.NoError(t, err)
+		assert.Empty(t, none)
+
+		// sets are newest by when the server recorded them
+		sets, err := bs.ListSets(a, bk.ID)
+		require.NoError(t, err)
+		require.Len(t, sets, 2)
+		assert.Equal(t, "A/full", sets[0].Name)
+
+		// a set of which an object was deleted is deleted to the end, even when kept again
+		bk.KeepLatest = 1
+		bk.UpdatedAt = t0.Add(2 * time.Hour)
+		ok, err := bs.UpdateBackup(a, bk)
+		require.NoError(t, err)
+		require.True(t, ok)
+		now := t0.Add(3 * time.Hour)
+		ret, err := bs.ApplyRetention(a, bk.ID, "", now)
+		require.NoError(t, err)
+		require.Equal(t, []string{setA.ID}, ret.Delete)
+		s, err := bs.ClaimSetDeletion(a, setA.ID, now.Add(time.Minute), now)
+		require.NoError(t, err)
+		require.NotNil(t, s)
+		require.NoError(t, bs.ObjectDeleted(a, setA.ID, own))
+		_, err = bs.EndSetDeletion(a, setA.ID, now.Add(time.Minute), "gcs: 403", now.Add(time.Minute), now)
+		require.NoError(t, err)
+		bk.KeepLatest = 3
+		bk.UpdatedAt = t0.Add(4 * time.Hour)
+		ok, err = bs.UpdateBackup(a, bk)
+		require.NoError(t, err)
+		require.True(t, ok)
+		s, err = bs.ClaimSetDeletion(a, setA.ID, now.Add(time.Hour), now.Add(30*time.Minute))
+		require.NoError(t, err)
+		require.NotNil(t, s, "not complete again")
+		assert.Equal(t, cloudstorage.SetDeleting, states(t, bs, bk.ID)["A"][:len(cloudstorage.SetDeleting)])
+		// the shared object is only forgotten; then A/full has it alone
+		require.NoError(t, bs.ObjectDeleted(a, setA.ID, shared))
+		deleted, err := bs.EndSetDeletion(a, setA.ID, now.Add(time.Hour), "", now, now.Add(30*time.Minute))
+		require.NoError(t, err)
+		assert.True(t, deleted)
+		got, err = bs.SharedObjects(a, setFull.ID)
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+
 	t.Run("a setting changed after the decision keeps the set", func(t *testing.T) {
 		r, l := setup(t)
 		bs := r.Backups
@@ -420,7 +576,7 @@ func Backups(t *testing.T, newRepos func(t *testing.T) Repos) {
 		record(t, bs, l, bk, "s0", t0, 100)
 		s1 := record(t, bs, l, bk, "s1", t0.Add(24*time.Hour), 100)
 		now := t0.Add(48 * time.Hour)
-		ret, err := bs.ApplyRetention(a, bk.ID, now)
+		ret, err := bs.ApplyRetention(a, bk.ID, "", now)
 		require.NoError(t, err)
 		require.Len(t, ret.Delete, 1)
 		got, err := bs.GetBackup(a, bk.ID)
@@ -443,7 +599,7 @@ func Backups(t *testing.T, newRepos func(t *testing.T) Repos) {
 		record(t, bs, l, bk, "s0", t0, 100)
 		record(t, bs, l, bk, "s1", t0.Add(24*time.Hour), 100)
 		now := t0.Add(48 * time.Hour)
-		ret, err := bs.ApplyRetention(a, bk.ID, now)
+		ret, err := bs.ApplyRetention(a, bk.ID, "", now)
 		require.NoError(t, err)
 		require.Len(t, ret.Delete, 1)
 		other := NewAddOnly("Other", "example-other")
@@ -461,7 +617,7 @@ func Backups(t *testing.T, newRepos func(t *testing.T) Repos) {
 		for _, s := range sets {
 			assert.NotEqual(t, cloudstorage.SetDeleting, s.State, s.Name)
 		}
-		ret, err = bs.ApplyRetention(a, bk.ID, now)
+		ret, err = bs.ApplyRetention(a, bk.ID, "", now)
 		require.NoError(t, err)
 		assert.Empty(t, ret.Delete, "sets of another place are never decided on")
 	})
@@ -483,21 +639,47 @@ func Backups(t *testing.T, newRepos func(t *testing.T) Repos) {
 		got, err := bs.GetBackup(a, bk.ID)
 		require.NoError(t, err)
 		assert.Nil(t, got.LateSince, "sets arrive again")
-		alerts, err := bs.PendingAlerts(a)
+		now := t0.Add(49 * time.Hour)
+		alerts, err := bs.PendingAlerts(a, now)
 		require.NoError(t, err)
 		var kinds []string
 		for _, al := range alerts {
 			kinds = append(kinds, al.Kind)
 		}
 		assert.ElementsMatch(t, []string{cloudstorage.AlertLate, cloudstorage.AlertSmaller, cloudstorage.AlertAgain}, kinds)
+		// claimed by one process at a time: claimed ones aren't pending until the claim ends
+		var wins atomic.Int32
+		var wg sync.WaitGroup
+		for range 6 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				won, err := bs.ClaimAlert(a, alerts[0].ID, now.Add(10*time.Minute), now)
+				assert.NoError(t, err)
+				if won {
+					wins.Add(1)
+				}
+			}()
+		}
+		wg.Wait()
+		assert.Equal(t, int32(1), wins.Load())
+		pending, err := bs.PendingAlerts(a, now)
+		require.NoError(t, err)
+		assert.Len(t, pending, 2)
+		pending, err = bs.PendingAlerts(a, now.Add(10*time.Minute))
+		require.NoError(t, err)
+		assert.Len(t, pending, 3, "a claim that ended: pending again (the mail failed)")
 		for _, al := range alerts {
 			require.NoError(t, bs.AlertSent(a, al.ID, t0.Add(50*time.Hour)))
 		}
-		alerts, err = bs.PendingAlerts(a)
+		won, err := bs.ClaimAlert(a, alerts[0].ID, now.Add(time.Hour), now.Add(time.Hour))
+		require.NoError(t, err)
+		assert.False(t, won, "sent")
+		alerts, err = bs.PendingAlerts(a, now)
 		require.NoError(t, err)
 		assert.Empty(t, alerts)
 
-		ret, err := bs.ApplyRetention(a, bk.ID, t0.Add(50*time.Hour))
+		ret, err := bs.ApplyRetention(a, bk.ID, "", t0.Add(50*time.Hour))
 		require.NoError(t, err)
 		assert.True(t, ret.Blocked)
 		assert.Empty(t, ret.Delete)
@@ -507,7 +689,7 @@ func Backups(t *testing.T, newRepos func(t *testing.T) Repos) {
 		ok, err = bs.Accept(a, bk.ID)
 		require.NoError(t, err)
 		assert.False(t, ok)
-		ret, err = bs.ApplyRetention(a, bk.ID, t0.Add(50*time.Hour))
+		ret, err = bs.ApplyRetention(a, bk.ID, "", t0.Add(50*time.Hour))
 		require.NoError(t, err)
 		assert.Len(t, ret.Delete, 1)
 

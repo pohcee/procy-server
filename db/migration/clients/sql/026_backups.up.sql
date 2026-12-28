@@ -57,6 +57,7 @@ CREATE TABLE storage_backup_runs (
     finished_at DATETIME,
     message TEXT NOT NULL DEFAULT '',
     claim_until DATETIME,
+    job_done BOOLEAN NOT NULL DEFAULT 0,
     PRIMARY KEY (tenant_id, id),
     FOREIGN KEY (tenant_id, backup_id) REFERENCES storage_backups (tenant_id, id) ON DELETE CASCADE
 );
@@ -99,6 +100,7 @@ CREATE TABLE storage_backup_objects (
     PRIMARY KEY (tenant_id, set_id, name, generation),
     FOREIGN KEY (tenant_id, set_id) REFERENCES storage_backup_sets (tenant_id, id) ON DELETE CASCADE
 );
+CREATE INDEX storage_backup_objects_name ON storage_backup_objects (tenant_id, name, generation);
 
 CREATE TABLE storage_backup_alerts (
     tenant_id TEXT NOT NULL DEFAULT 'default',
@@ -108,6 +110,7 @@ CREATE TABLE storage_backup_alerts (
     set_name TEXT NOT NULL DEFAULT '',
     created_at DATETIME NOT NULL,
     sent_at DATETIME,
+    claim_until DATETIME,
     PRIMARY KEY (tenant_id, id),
     FOREIGN KEY (tenant_id, backup_id) REFERENCES storage_backups (tenant_id, id) ON DELETE CASCADE
 );

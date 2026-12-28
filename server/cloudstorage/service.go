@@ -105,6 +105,11 @@ type Service struct {
 	o    Options
 	life context.Context //nolint:containedctx // the server's: pushes run after the call that caused them returned
 
+	// backupBusy holds the runs a check goes on for (tenant/run id); noMailLogged: that alerts can't be mailed was said
+	backupBusy   sync.Map
+	backupGoing  sync.WaitGroup
+	noMailLogged atomic.Bool
+
 	mu      sync.Mutex
 	pending map[clientKey]*pendingPush
 	locks   map[clientKey]*sync.Mutex

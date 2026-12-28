@@ -603,7 +603,7 @@ func (al *APIListener) handleBackupAction(action string) http.HandlerFunc {
 				al.jsonError(w, cloudstorage.ErrNothingToAccept)
 				return
 			}
-			if _, err := store.ApplyRetention(ctx, b.ID, cloudstorage.Stamp(now)); err != nil {
+			if _, err := store.ApplyRetention(ctx, b.ID, "", cloudstorage.Stamp(now)); err != nil {
 				al.jsonError(w, err)
 				return
 			}
@@ -630,21 +630,19 @@ type backupHooks struct{ al *APIListener }
 
 var _ cloudstorage.BackupHooks = backupHooks{}
 
-func (h backupHooks) RunEnded(ctx context.Context, _ *cloudstorage.Backup, r *cloudstorage.BackupRun) {
+func (h backupHooks) RunEnded(ctx context.Context, _ *cloudstorage.Backup, r *cloudstorage.BackupRun) error {
 	if r.JobJID == "" || h.al.jobProvider == nil {
-		return
+		return nil
 	}
 	job, err := h.al.jobProvider.GetByJID(ctx, r.ClientID, r.JobJID)
 	if err != nil || job == nil {
-		if err != nil {
-			h.al.Errorf("backup run %s: its job %s: %v", r.ID, r.JobJID, err)
-		}
-		return
+		return err // a job that is gone needs nothing
+	}
+	if job.Status != models.JobStatusRunning {
+		return nil // told already
 	}
 	endBackupJob(job, r)
-	if err := h.al.jobProvider.SaveJob(ctx, job); err != nil {
-		h.al.Errorf("backup run %s: saving its job %s: %v", r.ID, r.JobJID, err)
-	}
+	return h.al.jobProvider.SaveJob(ctx, job)
 }
 
 // endBackupJob makes job say how run r ended.
@@ -675,6 +673,22 @@ func (h backupHooks) SetDeleted(ctx context.Context, b *cloudstorage.Backup, s *
 }
 
 // ---- schedules of type backup
+
+// skippedRun is how a schedule's job of backup b ends when a run of it still goes at now: successful ("skipped"),
+// unless that run was asked for more than alert_after_h hours before (24 when alerts are off): failed then, as the
+// backup is stuck.
+func skippedRun(ctx context.Context, store cloudstorage.BackupStore, b *cloudstorage.Backup, now time.Time) (string, string) {
+	limit := time.Duration(b.AlertAfterH) * time.Hour
+	if limit <= 0 {
+		limit = 24 * time.Hour
+	}
+	runs, err := store.ListRuns(ctx, b.ID, 1)
+	if err == nil && len(runs) > 0 && cloudstorage.RunOpen(runs[0].State) && now.Sub(runs[0].RequestedAt) > limit {
+		return models.JobStatusFailed, fmt.Sprintf("skipped: the run asked for at %s is still going after more than %d hours",
+			runs[0].RequestedAt.UTC().Format(time.RFC3339), int(limit.Hours()))
+	}
+	return models.JobStatusSuccessful, "skipped: a run of the backup is still going"
+}
 
 // backupSchedules runs the schedules of type backup (schedule.Backups).
 type backupSchedules struct{ al *APIListener }
@@ -812,7 +826,7 @@ func (bs backupSchedules) start(ctx context.Context, s *schedule.Schedule, mjid 
 	err = al.storage.backups.RequestRun(ctx, r)
 	switch {
 	case errors.Is(err, cloudstorage.ErrBackupRunning):
-		end(models.JobStatusSuccessful, "skipped: a run of the backup is still going")
+		end(skippedRun(ctx, al.storage.backups, b, now))
 	case err != nil:
 		end(models.JobStatusFailed, "the run couldn't be asked for: "+err.Error())
 	default:
