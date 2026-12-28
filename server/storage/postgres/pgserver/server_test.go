@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -46,13 +47,25 @@ type nodeFixture struct {
 	dispatcher dispatch.Dispatcher
 }
 
+// nextPort is where freeAddr looks next.
+var nextPort atomic.Int32
+
+// freeAddr is an address to listen on that nothing else of this process gets: outside the ports that the system gives to
+// listeners on port 0 and to connections, and each only once. A test's listener may stop and come back, and must not
+// find someone else there (or a test that expects silence, an answer).
 func freeAddr(t *testing.T) string {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := l.Addr().String()
-	require.NoError(t, l.Close())
-	return addr
+	nextPort.CompareAndSwap(0, 10000+int32(os.Getpid()%200)*100)
+	for range 1000 {
+		l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", nextPort.Add(1)))
+		if err != nil {
+			continue
+		}
+		defer l.Close()
+		return l.Addr().String()
+	}
+	t.Fatal("no free port")
+	return ""
 }
 
 // loadConfig decodes an rportd.conf the way rportd does: rportd's defaults, the TOML file, then validation.
