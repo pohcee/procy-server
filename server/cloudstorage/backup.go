@@ -324,6 +324,8 @@ var (
 	ErrAddOnly = errors2.APIError{Message: "location_id: the storage location is add-only: only upload copies that keep " +
 		"deleted files, download copies, read-only cloud drives and backups may use it", HTTPStatus: http.StatusBadRequest,
 		ErrCode: ErrCodeAddOnly}
+	// ErrNoBackup: no such backup (404).
+	ErrNoBackup = errors2.APIError{Message: "no such backup", HTTPStatus: http.StatusNotFound}
 	// ErrBackupRunning: a run of the backup is going (409 backup_running).
 	ErrBackupRunning = errors2.APIError{Message: "a run of the backup is going", HTTPStatus: http.StatusConflict,
 		ErrCode: "backup_running"}
@@ -362,20 +364,20 @@ func AllowedInAddOnly(kind string, c *Copy, d *Drive) bool {
 	return false
 }
 
-// usage is an item of a location with what decides whether an add-only location allows it.
-type usage struct {
+// Usage is an item of a location with what decides whether an add-only location allows it.
+type Usage struct {
 	Use
 	Direction string `db:"direction"`
 	Deletions string `db:"deletions"`
 	ReadOnly  bool   `db:"read_only"`
 }
 
-func (u usage) allowedInAddOnly() bool {
+func (u Usage) allowedInAddOnly() bool {
 	return AllowedInAddOnly(u.Kind, &Copy{Direction: u.Direction, Deletions: u.Deletions}, &Drive{ReadOnly: u.ReadOnly})
 }
 
-// checkAddOnlyChange returns an *AddOnlyInUseError when location old can't become l with the items that use it.
-func checkAddOnlyChange(old, l *Location, uses []usage) error {
+// CheckAddOnlyChange returns an *AddOnlyInUseError when location old can't become l with the items that use it.
+func CheckAddOnlyChange(old, l *Location, uses []Usage) error {
 	var block []Use
 	var why error
 	switch {

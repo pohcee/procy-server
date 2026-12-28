@@ -23,6 +23,8 @@ import (
 type Repos struct {
 	Clients clients.ClientStore
 	Storage cloudstorage.Store
+	// Backups is the BackupStore on the same storage.
+	Backups cloudstorage.BackupStore
 	// DeleteClients deletes the devices ids of the tenant of ctx in one statement, as the purge of devices offline
 	// too long does.
 	DeleteClients func(ctx context.Context, ids []string) error

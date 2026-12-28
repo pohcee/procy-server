@@ -30,12 +30,14 @@ func TestStore(t *testing.T) {
 	storetest.Contract(t, repos)
 	storetest.Overlaps(t, repos)
 	storetest.Shared(t, repos)
+	storetest.Backups(t, repos)
 }
 
 func repos(t *testing.T) storetest.Repos {
 	t.Helper()
 	d := pgtest.New(t, repotest.TenantA, repotest.TenantB)
-	return storetest.Repos{Clients: pgclients.New(d.App, nil), Storage: NewStore(d.App),
+	st := NewStore(d.App)
+	return storetest.Repos{Clients: pgclients.New(d.App, nil), Storage: st, Backups: st.Backups(),
 		// as DeleteObsolete: one statement of the application role, in the tenant's transaction
 		DeleteClients: func(ctx context.Context, ids []string) error {
 			tid, err := postgres.TenantOf(ctx)
