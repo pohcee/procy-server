@@ -179,6 +179,7 @@ func (al *APIListener) initRouter() {
 	}
 	al.addDoorRoutes(secureAPI)
 	al.addStorageRoutes(secureAPI, clientDetails)
+	al.addBackupRoutes(secureAPI)
 	al.addSharedStorageRoutes(secureAPI)
 
 	clientMonitoring := clientDetails.NewRoute().Subrouter()

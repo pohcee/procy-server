@@ -349,7 +349,7 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 
 func (m *Manager) validate(s *Schedule) error {
 	if s.Type != TypeCommand && s.Type != TypeScript && s.Type != TypeLibrary && s.Type != TypeBackup {
-		return &errors.APIError{
+		return errors.APIError{
 			Message:    "Invalid type.",
 			Err:        fmt.Errorf("type must be 'command' or 'script'"),
 			HTTPStatus: http.StatusBadRequest,
@@ -359,7 +359,7 @@ func (m *Manager) validate(s *Schedule) error {
 		return m.validateBackup(s)
 	}
 	if s.Details.BackupID != "" || s.Details.ProfileBackupID != "" {
-		return &errors.APIError{
+		return errors.APIError{
 			Message:    "Invalid backup.",
 			Err:        fmt.Errorf("backup_id and profile_backup_id are only allowed for type backup"),
 			HTTPStatus: http.StatusBadRequest,
@@ -368,7 +368,7 @@ func (m *Manager) validate(s *Schedule) error {
 
 	if s.Type == TypeLibrary {
 		if s.Details.LibraryEntryID == "" {
-			return &errors.APIError{
+			return errors.APIError{
 				Message:    "Missing library entry.",
 				Err:        fmt.Errorf("library_entry_id is required for type library"),
 				HTTPStatus: http.StatusBadRequest,
@@ -382,7 +382,7 @@ func (m *Manager) validate(s *Schedule) error {
 		s.Details.IsSudo = false
 		s.Details.TimeoutSec = 0
 	} else if s.Details.LibraryEntryID != "" {
-		return &errors.APIError{
+		return errors.APIError{
 			Message:    "Invalid library entry.",
 			Err:        fmt.Errorf("library_entry_id is only allowed for type library"),
 			HTTPStatus: http.StatusBadRequest,
@@ -391,7 +391,7 @@ func (m *Manager) validate(s *Schedule) error {
 
 	err := m.cron.Validate(s.Schedule)
 	if err != nil {
-		return &errors.APIError{
+		return errors.APIError{
 			Message:    "Invalid schedule.",
 			Err:        err,
 			HTTPStatus: http.StatusBadRequest,
@@ -400,7 +400,7 @@ func (m *Manager) validate(s *Schedule) error {
 
 	err = validation.ValidateInterpreter(s.Details.Interpreter, s.Type == TypeScript)
 	if err != nil {
-		return &errors.APIError{
+		return errors.APIError{
 			Message:    "Invalid interpreter.",
 			Err:        err,
 			HTTPStatus: http.StatusBadRequest,
@@ -410,7 +410,7 @@ func (m *Manager) validate(s *Schedule) error {
 	switch s.Type {
 	case TypeCommand:
 		if s.Details.Command == "" {
-			return &errors.APIError{
+			return errors.APIError{
 				Message:    "Empty command.",
 				Err:        fmt.Errorf("command cannot be empty"),
 				HTTPStatus: http.StatusBadRequest,
@@ -418,7 +418,7 @@ func (m *Manager) validate(s *Schedule) error {
 		}
 	case TypeScript:
 		if s.Details.Script == "" {
-			return &errors.APIError{
+			return errors.APIError{
 				Message:    "Empty script.",
 				Err:        fmt.Errorf("script cannot be empty"),
 				HTTPStatus: http.StatusBadRequest,
@@ -426,7 +426,7 @@ func (m *Manager) validate(s *Schedule) error {
 		}
 		_, err := base64.StdEncoding.DecodeString(s.Details.Script)
 		if err != nil {
-			return &errors.APIError{
+			return errors.APIError{
 				Message:    "Invalid script.",
 				Err:        err,
 				HTTPStatus: http.StatusBadRequest,
@@ -441,14 +441,14 @@ func (m *Manager) validate(s *Schedule) error {
 // types is kept.
 func (m *Manager) validateBackup(s *Schedule) error {
 	if (s.Details.BackupID == "") == (s.Details.ProfileBackupID == "") {
-		return &errors.APIError{
+		return errors.APIError{
 			Message:    "Missing backup.",
 			Err:        fmt.Errorf("exactly one of backup_id and profile_backup_id is required for type backup"),
 			HTTPStatus: http.StatusBadRequest,
 		}
 	}
 	if err := m.cron.Validate(s.Schedule); err != nil {
-		return &errors.APIError{Message: "Invalid schedule.", Err: err, HTTPStatus: http.StatusBadRequest}
+		return errors.APIError{Message: "Invalid schedule.", Err: err, HTTPStatus: http.StatusBadRequest}
 	}
 	backupID, profileBackupID := s.Details.BackupID, s.Details.ProfileBackupID
 	s.Details = Details{BackupID: backupID, ProfileBackupID: profileBackupID}
@@ -459,7 +459,7 @@ func (m *Manager) validateBackup(s *Schedule) error {
 func (m *Manager) validateEntry(ctx context.Context, s *Schedule) error {
 	if s.Type == TypeBackup {
 		if m.backups == nil {
-			return &errors.APIError{Message: "Backups are not available.", HTTPStatus: http.StatusBadRequest}
+			return errors.APIError{Message: "Backups are not available.", HTTPStatus: http.StatusBadRequest}
 		}
 		return m.backups.Check(ctx, s)
 	}
@@ -470,7 +470,7 @@ func (m *Manager) validateEntry(ctx context.Context, s *Schedule) error {
 		return fmt.Errorf("library entries are not available")
 	}
 	if _, err := m.entries.ActiveForRun(ctx, s.Details.LibraryEntryID); err != nil {
-		return &errors.APIError{
+		return errors.APIError{
 			Message:    "Library entry not found.",
 			Err:        err,
 			HTTPStatus: http.StatusBadRequest,
