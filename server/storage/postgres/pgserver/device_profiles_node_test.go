@@ -149,9 +149,9 @@ func TestProfileTunnelsInCluster(t *testing.T) {
 	tunnel["id"] = p["tunnels"].([]any)[0].(map[string]any)["id"]
 
 	doors := func() []any {
-		code, out := s.api.do(t, http.MethodGet, "/doors", s.token, nil)
-		require.Equal(t, http.StatusOK, code, out["_raw"])
-		list, _ := out["data"].([]any)
+		status, answer := s.api.do(t, http.MethodGet, "/doors", s.token, nil)
+		require.Equal(t, http.StatusOK, status, answer["_raw"])
+		list, _ := answer["data"].([]any)
 		return list
 	}
 	s.eventually("the tunnel is there", 20*time.Second, func() bool { return len(doors()) == 1 })

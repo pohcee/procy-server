@@ -130,6 +130,20 @@ grants: device processes read through them which devices need approval, to refus
 client groups that need approval each device matches when it connects. Until then, the server refuses to turn access
 requests on.
 
+### Upgrading to 0.48
+
+0.48 adds [tunnels in device profiles](/docs/devices/device-profiles/#tunnels). `rportd migrate` adds the column `tunnels` to
+`device_profiles`, and `profile_id`, `profile_tunnel_id` and `profile_client_id` to `doors`. Nothing new for the device
+role.
+
+Nodes of 0.47 beside 0.48 are harmless: they relay the tunnels like any other, and leave a profile's tunnels alone when
+they change it.
+
+### Going back from 0.48 to 0.47
+
+0.47 starts on the database of 0.48 with no SQL: set the old version on one node after the other. The tunnels that profiles
+made stay and work, but no longer follow their profile until you're back on 0.48.
+
 ### Upgrading to 0.47
 
 0.47 adds [device profiles](/docs/devices/device-profiles/). `rportd migrate` adds their tables (`device_profiles`, `device_profile_groups`,

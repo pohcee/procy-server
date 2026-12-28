@@ -10,6 +10,14 @@ working with every change listed here: where a feature needs a newer client, it 
 
 ## December 2026
 
+### Device profiles: a tunnel for each device
+
+A [device profile](/docs/devices/device-profiles/#tunnels) can now give each of its devices a tunnel between devices: from
+each device to one service elsewhere, or from one place to a service on or behind each device. Procy creates the tunnels,
+gives each its address and port, follows changes, and does the same for devices that join a group later. It needs server
+0.48.0 if you host it yourself, and the Procy client 0.46.0 on the devices (0.47.0 to listen on each device's own network
+address).
+
 ### Device profiles: settings for many devices at once
 
 How devices are monitored can now be set in Procy instead of in each device's `rport.conf`. A **device profile** holds

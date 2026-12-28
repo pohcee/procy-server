@@ -136,6 +136,9 @@ In the API and in `rport.conf`, the address and the port are one value, with IPv
 
 The devices take the tunnel within seconds. You can also create it [through the API](#api).
 
+If many devices need the same tunnel, set it up once in a [device profile](/docs/devices/device-profiles/#tunnels): Procy
+then creates one for each of its devices, also for those that join later.
+
 ### 3. Let the entry device listen
 
 {{< anchor "5-let-the-entry-device-listen" >}}
@@ -382,7 +385,8 @@ Changes in Procy take effect within seconds, without a restart:
   or target, and for a new allowed source if the lines have `sources`. Remove a deleted tunnel's lines.
 * **On Windows**, change the entry device's firewall rule for another port or a new allowed source.
 * **Moving a device to another organization** isn't possible while a tunnel between devices uses it.
-  Delete those tunnels first.
+  Delete those tunnels first, or take the device out of the [device profile](/docs/devices/device-profiles/#tunnels) they
+  come from.
 
 Changes are in the audit log as `client.door`, with the old and new values. Deleting a device from Procy deletes the
 tunnels between devices of which it is the only entry device or the only exit device. From a tunnel that has others of
@@ -394,6 +398,9 @@ offline longer than `keep_disconnected_clients`: it stays in the device list unt
 that long, it doesn't count against an organization's device limit on a Postgres cluster, and when it connects again
 it is admitted as a new device: an organization at its device limit refuses it. Mind this for a standby exit device
 that is off for long: leave room under the limit for it, or delete devices you no longer use.
+
+A tunnel that comes from a [device profile](/docs/devices/device-profiles/#tunnels) says so on its page. Change or remove it
+in the profile.
 
 ## Failover: several entry or exit devices
 
