@@ -40,6 +40,12 @@ type Door struct {
 	// and Exits, which also answer for a door read without them.
 	EntryClientIDs []string `json:"entry_client_ids" db:"-"`
 	ExitClientIDs  []string `json:"exit_client_ids" db:"-"`
+
+	// ProfileID is the device profile that made the door (server/deviceprofiles) and changes it, of its tunnel
+	// ProfileTunnelID for the device ProfileClientID; "" for one that people keep. Set once, by Insert.
+	ProfileID       string `json:"profile_id,omitempty" db:"profile_id"`
+	ProfileTunnelID string `json:"profile_tunnel_id,omitempty" db:"profile_tunnel_id"`
+	ProfileClientID string `json:"profile_client_id,omitempty" db:"profile_client_id"`
 }
 
 // MaxNameLength is the most characters of a door's name.
@@ -237,8 +243,10 @@ func NormalizeSources(in []string) ([]string, error) {
 
 // Errors of the stores and the openers.
 var (
-	ErrListenTaken = errors.New("the entry device already has a tunnel on this address")          // 409 listen_taken
-	ErrTooMany     = errors.New("the entry device has the most tunnels to other devices allowed") // 422 too_many
+	ErrListenTaken = errors.New("the entry device already has a tunnel on this address") // 409 listen_taken
+	// ErrProfileHas: the profile made its tunnel for this device already
+	ErrProfileHas = errors.New("the device profile has this tunnel already")
+	ErrTooMany    = errors.New("the entry device has the most tunnels to other devices allowed") // 422 too_many
 
 	ErrExitOffline = errors.New("the exit device isn't connected")
 	ErrExitOld     = errors.New("the exit device's client, or its node, can't take tunnels between devices yet") // a client or a node before doors
@@ -254,6 +262,8 @@ type Store interface {
 	Get(ctx context.Context, id string) (*Door, error)                 // nil, nil when unknown
 	Insert(ctx context.Context, d *Door) error                         // ErrListenTaken, ErrTooMany
 	Update(ctx context.Context, d *Door) (found bool, err error)
+	// UpdateFrom is Update of the door as it was at was (its UpdatedAt): not found when it changed since.
+	UpdateFrom(ctx context.Context, d *Door, was time.Time) (found bool, err error)
 	Delete(ctx context.Context, id string) (found bool, err error)
 }
 

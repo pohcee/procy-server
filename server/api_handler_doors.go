@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -171,6 +172,8 @@ type doorView struct {
 	Today            doorToday `json:"today"`
 	// Devices is the state of each of its devices: the entries, then the exits, in order.
 	Devices []doors.DeviceStatus `json:"devices"`
+	// ProfileName is the name of the device profile that made it (profile_id).
+	ProfileName string `json:"profile_name,omitempty"`
 }
 
 // doorAuditValues are the values of a change in the audit log.
@@ -253,6 +256,7 @@ func (al *APIListener) handleListDoors(w http.ResponseWriter, req *http.Request)
 	for i, s := range al.doorStatuses(ctx, visible) {
 		out = append(out, al.doorViewWith(ctx, visible[i], s))
 	}
+	al.nameProfiles(ctx, out)
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(out))
 }
 
@@ -394,11 +398,15 @@ func (al *APIListener) handlePutDoor(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	d, err := al.doorFromInput(req, old)
+	if err == nil {
+		err = al.managedDoor(old)
+	}
 	if err != nil {
 		al.jsonError(w, err)
 		return
 	}
 	d.ID, d.CreatedAt, d.CreatedBy = old.ID, old.CreatedAt, old.CreatedBy
+	d.ProfileID, d.ProfileTunnelID, d.ProfileClientID = old.ProfileID, old.ProfileTunnelID, old.ProfileClientID
 	d.UpdatedAt, d.UpdatedBy = time.Now().UTC(), user.Username
 	found, err := al.doors.store.Update(ctx, d)
 	if err != nil {
@@ -423,6 +431,10 @@ func (al *APIListener) handleDeleteDoor(w http.ResponseWriter, req *http.Request
 	}
 	old, err := al.visibleDoor(req, user)
 	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	if err := al.managedDoor(old); err != nil {
 		al.jsonError(w, err)
 		return
 	}
@@ -511,7 +523,37 @@ func (al *APIListener) doorStatuses(ctx context.Context, list []doors.Door) []do
 
 // doorView adds d's status, devices and today's counts.
 func (al *APIListener) doorView(ctx context.Context, d doors.Door) doorView {
-	return al.doorViewWith(ctx, d, al.doorStatuses(ctx, []doors.Door{d})[0])
+	v := []doorView{al.doorViewWith(ctx, d, al.doorStatuses(ctx, []doors.Door{d})[0])}
+	al.nameProfiles(ctx, v)
+	return v[0]
+}
+
+// nameProfiles adds the names of the device profiles that made doors of list.
+func (al *APIListener) nameProfiles(ctx context.Context, list []doorView) {
+	if al.deviceProfiles == nil || !slices.ContainsFunc(list, func(v doorView) bool { return v.ProfileID != "" }) {
+		return
+	}
+	profiles, err := al.deviceProfiles.Store().List(ctx)
+	if err != nil {
+		al.Errorf("tunnels between devices: names of their device profiles: %v", err)
+		return
+	}
+	names := map[string]string{}
+	for _, p := range profiles {
+		names[p.ID] = p.Name
+	}
+	for i := range list {
+		list[i].ProfileName = names[list[i].ProfileID]
+	}
+}
+
+// managedDoor refuses a change of a door that a device profile made: the profile would undo it.
+func (al *APIListener) managedDoor(d *doors.Door) error {
+	if d.ProfileID == "" || al.deviceProfiles == nil {
+		return nil
+	}
+	return errors2.APIError{Message: "this tunnel comes from a device profile; change it there", HTTPStatus: http.StatusConflict,
+		ErrCode: "managed_by_profile"}
 }
 
 func (al *APIListener) doorViewWith(ctx context.Context, d doors.Door, s doors.StatusView) doorView {

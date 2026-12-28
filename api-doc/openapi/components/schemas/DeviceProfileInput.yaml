@@ -23,3 +23,10 @@ properties:
       type: string
   settings:
     $ref: DeviceSettings.yaml
+  tunnels:
+    type: array
+    maxItems: 20
+    description: >-
+      The tunnels between devices that each of its devices gets one of. Left out of a PUT, the profile keeps its tunnels
+    items:
+      $ref: DeviceProfileTunnel.yaml

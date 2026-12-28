@@ -2,6 +2,7 @@ package chserver
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"slices"
 	"time"
@@ -50,6 +51,8 @@ type deviceProfileInput struct {
 	ClientGroupIDs []string                `json:"client_group_ids"`
 	ClientIDs      []string                `json:"client_ids"`
 	Settings       deviceprofiles.Settings `json:"settings"`
+	// Tunnels are the tunnels its devices get; left out of a PUT, the profile keeps its tunnels.
+	Tunnels *[]deviceprofiles.Tunnel `json:"tunnels"`
 }
 
 // deviceProfileView is a profile as the API answers it. Devices are listed for one profile, NumDevices always.
@@ -57,6 +60,8 @@ type deviceProfileView struct {
 	deviceprofiles.Profile
 	NumDevices int                             `json:"num_devices"`
 	Devices    *[]deviceprofiles.ProfileDevice `json:"devices,omitempty"`
+	// TunnelDevices is what became of its tunnels on each device; for one profile, like Devices.
+	TunnelDevices *[]deviceprofiles.TunnelDevice `json:"tunnel_devices,omitempty"`
 }
 
 type deviceSettingsAudit struct {
@@ -89,7 +94,17 @@ func (al *APIListener) writeDeviceProfile(ctx context.Context, w http.ResponseWr
 			continue
 		}
 		list := append([]deviceprofiles.ProfileDevice{}, devices[id]...)
-		al.writeJSONResponse(w, status, api.NewSuccessPayload(deviceProfileView{Profile: p, NumDevices: len(list), Devices: &list}))
+		tunnels := []deviceprofiles.TunnelDevice{}
+		if len(p.Tunnels) > 0 {
+			all, err := al.deviceProfiles.TunnelDevices(ctx)
+			if err != nil {
+				al.jsonError(w, err)
+				return
+			}
+			tunnels = append(tunnels, all[id]...)
+		}
+		al.writeJSONResponse(w, status, api.NewSuccessPayload(deviceProfileView{Profile: p, NumDevices: len(list), Devices: &list,
+			TunnelDevices: &tunnels}))
 		return
 	}
 	al.jsonError(w, errProfileNotFound)
@@ -99,8 +114,9 @@ func (al *APIListener) handleGetDeviceProfile(w http.ResponseWriter, req *http.R
 	al.writeDeviceProfile(req.Context(), w, http.StatusOK, mux.Vars(req)[paramProfileID])
 }
 
-// deviceProfileFromInput reads the request's profile; its groups and devices must be of the organization.
-func (al *APIListener) deviceProfileFromInput(req *http.Request) (*deviceprofiles.Profile, error) {
+// deviceProfileFromInput reads the request's profile; its groups and devices must be of the organization. old
+// is the profile a PUT changes; nil for a POST.
+func (al *APIListener) deviceProfileFromInput(req *http.Request, old *deviceprofiles.Profile) (*deviceprofiles.Profile, error) {
 	ctx := req.Context()
 	var in deviceProfileInput
 	if err := parseRequestBody(req.Body, &in); err != nil {
@@ -113,6 +129,27 @@ func (al *APIListener) deviceProfileFromInput(req *http.Request) (*deviceprofile
 	now := time.Now().UTC()
 	p := &deviceprofiles.Profile{Name: in.Name, Description: in.Description, ClientGroupIDs: in.ClientGroupIDs, ClientIDs: in.ClientIDs,
 		Settings: in.Settings, CreatedAt: now, CreatedBy: user.Username, UpdatedAt: now, UpdatedBy: user.Username}
+	switch {
+	case in.Tunnels != nil:
+		p.Tunnels = *in.Tunnels
+	case old != nil:
+		p.Tunnels = old.Tunnels
+	}
+	if in.Tunnels != nil && len(p.Tunnels) > 0 && !al.deviceProfiles.TunnelsOn() {
+		return nil, errors2.APIError{Message: "tunnels: tunnels between devices are turned off on this server",
+			HTTPStatus: http.StatusBadRequest, ErrCode: "tunnels_off"}
+	}
+	was := map[string][]string{} // the other end of the tunnels it has
+	if old != nil {
+		for _, t := range old.Tunnels {
+			was[t.ID] = t.ClientIDs
+		}
+	}
+	for i := range p.Tunnels {
+		if was[p.Tunnels[i].ID] == nil {
+			p.Tunnels[i].ID = "" // a new one, whatever its id
+		}
+	}
 	if err := p.Validate(); err != nil {
 		return nil, err
 	}
@@ -142,6 +179,21 @@ func (al *APIListener) deviceProfileFromInput(req *http.Request) (*deviceprofile
 				ErrCode: "unknown_client"}
 		}
 	}
+	for i, t := range p.Tunnels {
+		for _, id := range t.ClientIDs {
+			if slices.Contains(was[t.ID], id) {
+				continue // also one that was deleted meanwhile: the profile can still be changed
+			}
+			c, err := al.clientService.GetByID(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			if c == nil {
+				return nil, errors2.APIError{Message: fmt.Sprintf("tunnels[%d]: client_ids: no device %s in this organization", i, id),
+					HTTPStatus: http.StatusBadRequest, ErrCode: "unknown_client"}
+			}
+		}
+	}
 	return p, nil
 }
 
@@ -152,7 +204,7 @@ func (al *APIListener) auditDeviceProfile(req *http.Request, action, id string, 
 
 func (al *APIListener) handlePostDeviceProfile(w http.ResponseWriter, req *http.Request) {
 	ctx := req.Context()
-	p, err := al.deviceProfileFromInput(req)
+	p, err := al.deviceProfileFromInput(req, nil)
 	if err == nil {
 		err = al.deviceProfiles.Store().Insert(ctx, p)
 	}
@@ -176,7 +228,7 @@ func (al *APIListener) handlePutDeviceProfile(w http.ResponseWriter, req *http.R
 		al.jsonError(w, errProfileNotFound)
 		return
 	}
-	p, err := al.deviceProfileFromInput(req)
+	p, err := al.deviceProfileFromInput(req, old)
 	if err != nil {
 		al.jsonError(w, err)
 		return

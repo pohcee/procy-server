@@ -36,14 +36,16 @@ type Profile struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	// Position is its place among the organization's profiles, from 1: of two that set the same, the first counts.
-	Position       int       `json:"position"`
-	ClientGroupIDs []string  `json:"client_group_ids"`
-	ClientIDs      []string  `json:"client_ids"`
-	Settings       Settings  `json:"settings"`
-	CreatedAt      time.Time `json:"created_at"`
-	CreatedBy      string    `json:"created_by"`
-	UpdatedAt      time.Time `json:"updated_at"`
-	UpdatedBy      string    `json:"updated_by"`
+	Position       int      `json:"position"`
+	ClientGroupIDs []string `json:"client_group_ids"`
+	ClientIDs      []string `json:"client_ids"`
+	Settings       Settings `json:"settings"`
+	// Tunnels are the tunnels between devices that each of its devices gets one of.
+	Tunnels   []Tunnel  `json:"tunnels"`
+	CreatedAt time.Time `json:"created_at"`
+	CreatedBy string    `json:"created_by"`
+	UpdatedAt time.Time `json:"updated_at"`
+	UpdatedBy string    `json:"updated_by"`
 }
 
 // Own are a device's own settings.
@@ -133,6 +135,10 @@ func (p *Profile) Validate() error {
 	p.ClientGroupIDs, p.ClientIDs = sortedSet(p.ClientGroupIDs), sortedSet(p.ClientIDs)
 	if len(p.ClientGroupIDs) > MaxTargets || len(p.ClientIDs) > MaxTargets {
 		return badRequest("too_many_targets", "a device profile can be for at most %d groups and %d devices", MaxTargets, MaxTargets)
+	}
+	var err error
+	if p.Tunnels, err = validateTunnels(p.Tunnels); err != nil {
+		return err
 	}
 	return ValidateSettings(&p.Settings)
 }

@@ -132,6 +132,21 @@ var releases = map[string]map[string]uint{
 		"tunnel_activity": 5,
 		"recordings":      3,
 	},
+	// 0.47: device profiles (clients 23), before tunnels in them (24)
+	"0.47": {
+		"clients":         23,
+		"jobs":            4,
+		"client_groups":   3,
+		"monitoring":      5,
+		"notifications":   2,
+		"library":         6,
+		"api_token":       4,
+		"api_sessions":    7,
+		"vaults":          2,
+		"auditlog":        2,
+		"tunnel_activity": 5,
+		"recordings":      3,
+	},
 }
 
 // Releases returns the releases Release knows, in order.

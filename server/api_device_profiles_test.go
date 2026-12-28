@@ -141,3 +141,77 @@ func TestDeviceSettingsAPI(t *testing.T) {
 	assert.Equal(t, 2, n["client.settings update"])
 	assert.True(t, a.al.statusCapabilities().DeviceProfiles)
 }
+
+func TestDeviceProfileTunnelsAPI(t *testing.T) {
+	a := newDoorsAPI(t)
+	p := &profilesTestAPI{a.credentialsAPI}
+	tunnel := map[string]any{"id": "mine", "name": "ERP", "direction": "from_device", "client_ids": []string{"c3"}, "listen_host": "127.0.0.1", "port": 8080,
+		"sources": []string{"127.0.0.1"}, "target": "127.0.0.1:80"}
+	in := map[string]any{"name": "Sites", "client_ids": []string{"c1", "c2"}, "tunnels": []any{tunnel}}
+	v := p.create(in)
+	require.Len(t, v.Tunnels, 1)
+	assert.NotEqual(t, "mine", v.Tunnels[0].ID)
+	require.Len(t, *v.TunnelDevices, 2)
+	require.NoError(t, a.al.deviceProfiles.SyncTunnels(storageTestCtx()))
+	assert.Len(t, a.service.calls(), 2)
+
+	var list []doorView
+	p.get("root", "/doors", &list)
+	require.Len(t, list, 2)
+	assert.Equal(t, "ERP (name of c1)", list[0].Name)
+	assert.Equal(t, v.ID, list[0].ProfileID)
+	assert.Equal(t, "Sites", list[0].ProfileName)
+	for _, m := range []string{http.MethodPut, http.MethodDelete} {
+		code, body := a.do("root", m, "/doors/"+list[0].ID, newDoorInput("x", "c1", "c2"))
+		assert.Equal(t, http.StatusConflict, code)
+		assert.Contains(t, body, "managed_by_profile")
+	}
+
+	// a client of the API before tunnels keeps them; the same id keeps the tunnel
+	a.ok(http.StatusOK, "root", http.MethodPut, "/device-profiles/"+v.ID, map[string]any{"name": "Sites 2", "client_ids": []string{"c1"}})
+	tunnel["id"], tunnel["port"] = v.Tunnels[0].ID, 8081
+	in["client_ids"] = []string{"c1"}
+	a.ok(http.StatusOK, "root", http.MethodPut, "/device-profiles/"+v.ID, in)
+	require.NoError(t, a.al.deviceProfiles.SyncTunnels(storageTestCtx()))
+	first := list[0].ID
+	list = nil
+	p.get("root", "/doors", &list)
+	require.Len(t, list, 1)
+	assert.Equal(t, []string{first, "127.0.0.1:8081"}, []string{list[0].ID, list[0].Listen})
+	var got deviceProfileView
+	p.get("root", "/device-profiles/"+v.ID, &got)
+	assert.Equal(t, []deviceprofiles.TunnelDevice{{TunnelID: v.Tunnels[0].ID, ClientID: "c1", DoorID: first, Listen: "127.0.0.1:8081"}}, *got.TunnelDevices)
+
+	tunnel["client_ids"] = []string{"gone"}
+	code, body := a.do("root", http.MethodPut, "/device-profiles/"+v.ID, in)
+	assert.Equal(t, http.StatusBadRequest, code)
+	assert.Contains(t, body, "unknown_client")
+	tunnel["client_ids"], tunnel["target"] = []string{"c3"}, "x"
+	code, body = a.do("root", http.MethodPut, "/device-profiles/"+v.ID, in)
+	assert.Equal(t, http.StatusBadRequest, code)
+	assert.Contains(t, body, "invalid_tunnel")
+
+	// the device at the other end is deleted: the profile can still be changed
+	c3, err := a.al.clientService.GetByID(storageTestCtx(), "c3")
+	require.NoError(t, err)
+	c3.SetDisconnectedNow()
+	a.ok(http.StatusNoContent, "root", http.MethodDelete, "/clients/c3", nil)
+	tunnel["target"] = "127.0.0.1:81"
+	a.ok(http.StatusOK, "root", http.MethodPut, "/device-profiles/"+v.ID, in)
+
+	entries, err := a.repos.AuditLog.List(storageTestCtx(), &query.ListOptions{Pagination: &query.Pagination{Limit: "100", Offset: "0"}})
+	require.NoError(t, err)
+	n := map[string]int{}
+	for _, e := range entries {
+		n[e.Application+" "+e.Action]++
+	}
+	assert.Equal(t, 2, n["client.door create"])
+	assert.Equal(t, 1, n["client.door update"])
+	assert.True(t, a.al.statusCapabilities().ProfileTunnels)
+
+	off := newProfilesAPI(t)
+	assert.False(t, off.al.statusCapabilities().ProfileTunnels)
+	code, body = off.do("root", http.MethodPost, "/device-profiles", in)
+	assert.Equal(t, http.StatusBadRequest, code)
+	assert.Contains(t, body, "tunnels_off")
+}

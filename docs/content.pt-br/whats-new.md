@@ -2,7 +2,7 @@
 title: "Novidades do Procy"
 weight: 5
 slug: whats-new
-source_hash: 2ba904aefe5996afdc5f5df7858c70b0d38d31ed74cca1fdc268fb72c9e31909
+source_hash: 7396c59b5045e9614167496b46e0d3a4af18bc0d1a68ef9791675ac678a8c492
 ---
 {{< toc >}}
 
@@ -10,6 +10,14 @@ As maiores mudanças do Procy, das mais recentes para as mais antigas. Cada uma 
 funcionando com todas as mudanças listadas aqui: quando um recurso precisa de um cliente mais novo, isso é informado.
 
 ## Dezembro de 2026 {#december-2026}
+
+### Perfis de dispositivos: um túnel para cada dispositivo {#device-profiles-a-tunnel-for-each-device}
+
+Um [perfil de dispositivos](/docs/devices/device-profiles/#tunnels) agora pode dar a cada um dos seus dispositivos um túnel
+entre dispositivos: de cada dispositivo até um serviço em outro lugar, ou de um lugar até um serviço em cada dispositivo ou
+por trás dele. O Procy cria os túneis, dá a cada um o endereço e a porta dele, acompanha as alterações, e faz o mesmo para os
+dispositivos que entram depois em um grupo. Isso requer o servidor 0.48.0, se você mesmo o hospeda, e o cliente Procy 0.46.0
+nos dispositivos (0.47.0 para escutar no endereço de rede próprio de cada dispositivo).
 
 ### Perfis de dispositivos: configurações para muitos dispositivos de uma vez {#device-profiles-settings-for-many-devices-at-once}
 

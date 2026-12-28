@@ -137,6 +137,40 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		assert.Empty(t, list)
 	})
 
+	t.Run("of a device profile", func(t *testing.T) {
+		s := setup(t).Doors
+		d := NewDoor("Site (c1)", "c1", "c2", 104)
+		d.ProfileID, d.ProfileTunnelID, d.ProfileClientID = "p", "t", "c1"
+		require.NoError(t, s.Insert(a, d))
+		again := *d
+		again.ID, again.Listen = "", "192.0.2.20:105"
+		assert.Equal(t, doors.ErrProfileHas, s.Insert(a, &again))
+		again.Listen = d.Listen
+		assert.Equal(t, doors.ErrProfileHas, s.Insert(a, &again), "not that its address is taken")
+		again.ProfileClientID, again.Listen = "c3", "192.0.2.20:105"
+		require.NoError(t, s.Insert(a, &again))
+		d.Name, d.ProfileID = "Office (c1)", ""
+		stored, err := s.Get(a, d.ID)
+		require.NoError(t, err)
+		d.UpdatedAt = t0.Add(time.Hour + 1234*time.Microsecond)
+		found, err := s.UpdateFrom(a, d, stored.UpdatedAt.Add(-time.Second))
+		require.NoError(t, err)
+		assert.False(t, found, "changed since")
+		found, err = s.UpdateFrom(a, d, stored.UpdatedAt)
+		require.NoError(t, err)
+		assert.True(t, found)
+		stored, err = s.Get(a, d.ID)
+		require.NoError(t, err)
+		found, err = s.UpdateFrom(a, d, stored.UpdatedAt)
+		require.NoError(t, err)
+		assert.True(t, found, "as it was read")
+		got, err := s.Get(a, d.ID)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"Office (c1)", "p", "t", "c1"}, []string{got.Name, got.ProfileID, got.ProfileTunnelID, got.ProfileClientID})
+		require.NoError(t, s.Insert(a, NewDoor("one", "c4", "c2", 104)))
+		require.NoError(t, s.Insert(a, NewDoor("two", "c4", "c2", 105)), "without a profile there can be many")
+	})
+
 	t.Run("insert validates", func(t *testing.T) {
 		s := setup(t).Doors
 		d := NewDoor("same", "c1", "c1", 104)

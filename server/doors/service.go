@@ -1229,18 +1229,11 @@ func (s *Service) recheck(ctx context.Context, doorID string) (map[string]struct
 			}
 		}
 	}
+	// s.entries stays as it is until those clients were told (Sync): a Recheck beside the change must not make it
+	// forget them, or they would go on listening until the next sync of every entry
 	if d == nil {
-		delete(s.entries, dk)
 		delete(s.limits, dk)
 		return entries, nil
-	}
-	for prev := range s.entries[dk] {
-		if !d.IsEntry(prev) {
-			delete(s.entries[dk], prev) // set again by the new entries' syncs, if they are here
-		}
-	}
-	if len(s.entries[dk]) == 0 {
-		delete(s.entries, dk)
 	}
 	for _, id := range d.Entries() {
 		entries[id] = struct{}{}

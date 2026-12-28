@@ -225,6 +225,11 @@ get:
                         description: >-
                           Settings of devices are kept on the server (`/device-profiles`,
                           `/clients/{client_id}/settings`). Present only when true.
+                      profile_tunnels:
+                        type: boolean
+                        description: >-
+                          Device profiles have tunnels between devices (`tunnels` in `/device-profiles`). Present only
+                          when true.
                       device_access:
                         type: boolean
                         description: >-

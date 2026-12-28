@@ -4,6 +4,7 @@ package doors
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,6 +38,9 @@ func NewStore(db *sqlx.DB, maxPerClient int) doors.Store {
 // columns are what both the table and the device functions return.
 const columns = `id, name, entry_client_id, listen, sources, exit_client_id, target, enabled, created_at, created_by,
 	updated_at, updated_by`
+
+// tableColumns are those of the table.
+const tableColumns = columns + ", profile_id, profile_tunnel_id, profile_client_id"
 
 // row is a Door as stored: Sources as JSON.
 type row struct {
@@ -87,7 +91,7 @@ func (s *store) list(ctx context.Context, where string, args ...any) (out []door
 		return nil, err
 	}
 	err = postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
-		out, err = selectDoors(ctx, tx, tid, "SELECT "+columns+" FROM doors WHERE tenant_id = $1"+where+` ORDER BY name COLLATE "C", id`,
+		out, err = selectDoors(ctx, tx, tid, "SELECT "+tableColumns+" FROM doors WHERE tenant_id = $1"+where+` ORDER BY name COLLATE "C", id`,
 			append([]any{string(tid)}, args...)...)
 		if err != nil || len(out) == 0 {
 			return err
@@ -201,6 +205,9 @@ func writeError(err error) error {
 	if errors.As(err, &pe) && pe.Code == "23505" && pe.ConstraintName == "doors_listen" {
 		return doors.ErrListenTaken
 	}
+	if errors.As(err, &pe) && pe.Code == "23505" && pe.ConstraintName == "doors_profile" {
+		return doors.ErrProfileHas
+	}
 	if err != nil {
 		return fmt.Errorf("doors: %w", err)
 	}
@@ -229,12 +236,22 @@ func (s *store) Insert(ctx context.Context, d *doors.Door) error {
 		if err := lockDevices(ctx, tx, tid, &in); err != nil {
 			return err
 		}
+		if in.ProfileID != "" { // before its own address counts as taken
+			var has bool
+			if err := tx.GetContext(ctx, &has, `SELECT EXISTS (SELECT 1 FROM doors WHERE tenant_id = $1 AND profile_id = $2
+				AND profile_tunnel_id = $3 AND profile_client_id = $4)`, string(tid), in.ProfileID, in.ProfileTunnelID, in.ProfileClientID); err != nil {
+				return fmt.Errorf("doors: %w", err)
+			}
+			if has {
+				return doors.ErrProfileHas
+			}
+		}
 		if err := s.checkEntry(ctx, tx, tid, &in); err != nil {
 			return err
 		}
-		_, err := tx.NamedExecContext(ctx, `INSERT INTO doors (tenant_id, `+columns+`) VALUES (:tenant_id, :id, :name,
+		_, err := tx.NamedExecContext(ctx, `INSERT INTO doors (tenant_id, `+tableColumns+`) VALUES (:tenant_id, :id, :name,
 			:entry_client_id, :listen, :sources, :exit_client_id, :target, :enabled, :created_at, :created_by,
-			:updated_at, :updated_by)`, r)
+			:updated_at, :updated_by, :profile_id, :profile_tunnel_id, :profile_client_id)`, r)
 		if err != nil {
 			return writeError(err)
 		}
@@ -248,7 +265,15 @@ func (s *store) Insert(ctx context.Context, d *doors.Door) error {
 }
 
 // Update validates d and stores it over the door of its ID; CreatedAt and CreatedBy stay.
-func (s *store) Update(ctx context.Context, d *doors.Door) (found bool, err error) {
+func (s *store) Update(ctx context.Context, d *doors.Door) (bool, error) {
+	return s.update(ctx, d, nil)
+}
+
+func (s *store) UpdateFrom(ctx context.Context, d *doors.Door, was time.Time) (bool, error) {
+	return s.update(ctx, d, &was)
+}
+
+func (s *store) update(ctx context.Context, d *doors.Door, was *time.Time) (found bool, err error) {
 	tid, err := postgres.TenantOf(ctx)
 	if err != nil {
 		return false, err
@@ -272,6 +297,17 @@ func (s *store) Update(ctx context.Context, d *doors.Door) (found bool, err erro
 		}
 		if err := lockDevices(ctx, tx, tid, &in); err != nil {
 			return err
+		}
+		if was != nil {
+			var same bool
+			err := tx.GetContext(ctx, &same, "SELECT updated_at = $3 FROM doors WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
+				string(tid), in.ID, *was)
+			if errors.Is(err, sql.ErrNoRows) || err == nil && !same {
+				return nil
+			}
+			if err != nil {
+				return fmt.Errorf("doors: %w", err)
+			}
 		}
 		if err := s.checkEntry(ctx, tx, tid, &in); err != nil {
 			return err

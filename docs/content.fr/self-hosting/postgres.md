@@ -2,7 +2,7 @@
 title: "Postgres et clusters (aperçu)"
 weight: 60
 slug: postgres
-source_hash: 676f1fea01e5f318a41ffca7677f771cb81ccb500dab7836e86767c3bcd7962e
+source_hash: decc73235a49b396dd9021f9105ff1c1a00660b6411744c778b6322b5fadbd5f
 ---
 {{< toc >}}
 
@@ -139,6 +139,20 @@ et que le rôle des appareils ait des droits sur `device_access_policies(text)` 
 y lisent quels appareils nécessitent une approbation, afin de leur refuser les ports publics, et enregistrent, à la
 connexion de chaque appareil, les groupes d’appareils soumis à approbation auxquels il correspond. D’ici là, le serveur
 refuse d’activer les demandes d’accès.
+
+### Mise à niveau vers la 0.48 {#upgrading-to-048}
+
+La 0.48 ajoute les [tunnels dans les profils d’appareils](/docs/devices/device-profiles/#tunnels). `rportd migrate` ajoute la colonne
+`tunnels` à `device_profiles`, et `profile_id`, `profile_tunnel_id` et `profile_client_id` à `doors`. Rien de nouveau pour le
+rôle des appareils.
+
+Des nœuds en 0.47 à côté de nœuds en 0.48 ne posent aucun problème : ils relaient ces tunnels comme les autres, et laissent
+intacts les tunnels d’un profil quand ils modifient celui-ci.
+
+### Revenir de la 0.48 à la 0.47 {#going-back-from-048-to-047}
+
+La 0.47 démarre sur la base de données de la 0.48 sans SQL : remettez l’ancienne version sur un nœud après l’autre. Les tunnels
+créés par les profils restent en place et fonctionnent, mais ne suivent plus leur profil tant que vous n’êtes pas revenu à la 0.48.
 
 ### Mise à niveau vers la 0.47 {#upgrading-to-047}
 

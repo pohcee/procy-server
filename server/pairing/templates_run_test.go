@@ -207,12 +207,25 @@ var (
 )
 
 // releasedInstallerConf undoes what the released installer did wrong and this commit's doesn't: it also wrote the
-// server's URL into the comment "#accept_from_server = true".
+// server's URL into the comments of the example that name a setting ending in "server", such as
+// "#accept_from_server = true".
 func (e *env) releasedInstallerConf(conf string) string {
 	e.t.Helper()
-	wrong := "  #accept_from_server = \"" + e.dl.URL() + "\"\n"
-	require.Equal(e.t, 1, strings.Count(conf, wrong))
-	return strings.Replace(conf, wrong, "  #accept_from_server = true\n", 1)
+	example, err := os.ReadFile(filepath.Join("..", "..", "rport.example.conf"))
+	require.NoError(e.t, err)
+	setting := regexp.MustCompile("server = .*")
+	n := 0
+	for _, line := range strings.Split(string(example), "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(line), "#") || !strings.Contains(line, "from_server = ") {
+			continue
+		}
+		wrong := "\n" + setting.ReplaceAllString(line, `server = "`+e.dl.URL()+`"`) + "\n"
+		require.Equal(e.t, 1, strings.Count(conf, wrong), line)
+		conf = strings.Replace(conf, wrong, "\n"+line+"\n", 1)
+		n++
+	}
+	require.NotZero(e.t, n)
+	return conf
 }
 
 // withFileReception sets the one line in which the Linux installer is known to differ from the fixtures: it

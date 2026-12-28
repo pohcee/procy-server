@@ -21,6 +21,11 @@ properties:
       type: string
   settings:
     $ref: DeviceSettings.yaml
+  tunnels:
+    type: array
+    description: The tunnels between devices that each of its devices gets one of (servers with the `profile_tunnels` capability)
+    items:
+      $ref: DeviceProfileTunnel.yaml
   created_at:
     type: string
     format: date-time
@@ -46,3 +51,27 @@ properties:
           type: string
         state:
           $ref: DeviceSettingsState.yaml
+  tunnel_devices:
+    type: array
+    description: What became of each of `tunnels` on each device; not in the list of profiles
+    items:
+      type: object
+      properties:
+        tunnel_id:
+          type: string
+          description: The `id` in `tunnels`
+        client_id:
+          type: string
+        door_id:
+          type: string
+          description: The tunnel (`/doors/{door_id}`, which has its status); "" when there is none
+        listen:
+          type: string
+        problem:
+          type: string
+          description: >-
+            Why the device has no tunnel, or not yet the one the profile says; "" when there is nothing. `pending`: it is
+            made or changed in a moment. `no_address`: the device hasn't said its addresses (`lan`). `no_device`: none of
+            the devices at the other end exists any more. `listen_used`: another tunnel of the entry listens there.
+            `no_port`: every port from `port` to `port_to` is used. `too_many`: the entry has the most tunnels allowed.
+          enum: ['', pending, no_address, no_device, listen_used, no_port, too_many]

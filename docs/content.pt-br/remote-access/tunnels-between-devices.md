@@ -2,7 +2,7 @@
 title: "Túneis entre dispositivos"
 weight: 11
 slug: tunnels-between-devices
-source_hash: d4f45ead1ed8a90d1d6d07551469c7dc6d46a6a6328c698ea5ce27337f89d54e
+source_hash: 099dca580fe7928eb28b8512d59315a2141121dfbc7d45aa85a42fcd266dd339
 ---
 {{< toc >}}
 
@@ -108,6 +108,10 @@ Abra **Túneis**, escolha **Novo túnel** e faça-o começar em um endereço de 
 Na API e no `rport.conf`, o endereço e a porta formam um único valor, com os endereços IPv6 entre colchetes: `[2001:db8::20]:11112`.
 
 Os dispositivos recebem o túnel em segundos. Você também pode criá-lo [pela API](#api).
+
+Se muitos dispositivos precisam do mesmo túnel, configure-o uma vez em um [perfil de
+dispositivos](/docs/devices/device-profiles/#tunnels): o Procy cria então um para cada um dos dispositivos dele, também para os
+que entrarem depois.
 
 ### 3. Deixar o dispositivo de entrada escutar {#3-let-the-entry-device-listen}
 
@@ -329,11 +333,15 @@ As alterações no Procy têm efeito em segundos, sem reinício:
 * **Remover uma origem permitida** encerra as conexões dessa origem.
 * **Em um dispositivo com [linhas](#lines-in-rportconf)**, altere também as linhas e reinicie o cliente dele: para outro endereço ou destino, e para uma nova origem permitida se as linhas tiverem `sources`. Remova as linhas de um túnel excluído.
 * **No Windows**, altere a regra de firewall do dispositivo de entrada para outra porta ou uma nova origem permitida.
-* **Mover um dispositivo para outra organização** não é possível enquanto um túnel entre dispositivos o usar. Exclua esses túneis primeiro.
+* **Mover um dispositivo para outra organização** não é possível enquanto um túnel entre dispositivos o usar. Exclua esses túneis primeiro,
+  ou tire o dispositivo do [perfil de dispositivos](/docs/devices/device-profiles/#tunnels) de onde eles vêm.
 
 As alterações ficam no log de auditoria como `client.door`, com os valores antigos e novos. Excluir um dispositivo do Procy exclui os túneis entre dispositivos dos quais ele é o único dispositivo de entrada ou o único dispositivo de saída. De um túnel que tem outros dispositivos com o mesmo papel, ele é apenas removido; quando era o primeiro, o seguinte toma o seu lugar. A caixa de diálogo lista as duas coisas antes de você confirmar, e o log de auditoria tem cada alteração.
 
 Com `purge_disconnected_clients` ativado, um dispositivo que é dispositivo de entrada ou de saída de um túnel nunca é removido por ficar offline por mais tempo que `keep_disconnected_clients`: ele fica na lista de dispositivos até você excluí-lo. Enquanto ele ficar offline por esse tempo, não conta para o limite de dispositivos de uma organização em um cluster Postgres e, quando se conectar de novo, é admitido como um dispositivo novo: uma organização no limite de dispositivos o recusa. Tenha isso em mente para um dispositivo de saída de reserva que fica desligado por muito tempo: deixe espaço para ele abaixo do limite, ou exclua os dispositivos que você não usa mais.
+
+Um túnel que vem de um [perfil de dispositivos](/docs/devices/device-profiles/#tunnels) informa isso na página dele. Altere-o
+ou remova-o no perfil.
 
 ## Failover: vários dispositivos de entrada ou de saída {#failover-several-entry-or-exit-devices}
 

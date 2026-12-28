@@ -82,6 +82,12 @@ esac
 `, r.bin, pidFile, pidFile, pidFile, pidFile, pidFile, pidFile), 0755)
 	t.Cleanup(func() { _ = exec.Command(svc, "stop").Run() })
 	require.NoError(t, exec.Command(svc, "start").Run())
+	// The old client's own connection must be in the log before the supervisor notes how long the log is;
+	// a later line would count as the new client's.
+	require.Eventually(t, func() bool {
+		data, _ := os.ReadFile(r.log)
+		return strings.Count(string(data), "Connected to ") == 2
+	}, 10*time.Second, 10*time.Millisecond, "the old client did not connect")
 
 	if prep != nil {
 		extraEnv = append(extraEnv, prep(r)...)

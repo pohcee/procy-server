@@ -123,8 +123,8 @@ func (s *SQLiteStore) Insert(ctx context.Context, p *Profile) error {
 		}
 		in.Position = has.Last + 1
 		r := ToRow(&in)
-		if _, err := tx.ExecContext(ctx, "INSERT INTO device_profiles (tenant_id, "+ProfileColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-			tid, r.ID, r.Name, r.Description, r.Position, r.Settings, r.CreatedAt, r.CreatedBy, r.UpdatedAt, r.UpdatedBy); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO device_profiles (tenant_id, "+ProfileColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			tid, r.ID, r.Name, r.Description, r.Position, r.Settings, r.Tunnels, r.CreatedAt, r.CreatedBy, r.UpdatedAt, r.UpdatedBy); err != nil {
 			return nameTaken(err)
 		}
 		return writeTargets(ctx, tx, tid, &in)
@@ -144,8 +144,8 @@ func (s *SQLiteStore) Update(ctx context.Context, p *Profile) (bool, error) {
 	found := false
 	err := s.write(ctx, "update device profile", func(tx *sqlx.Tx, tid tenant.ID) error {
 		r := ToRow(&in)
-		res, err := tx.ExecContext(ctx, `UPDATE device_profiles SET name = ?, description = ?, settings = ?, updated_at = ?,
-			updated_by = ? WHERE tenant_id = ? AND id = ?`, r.Name, r.Description, r.Settings, r.UpdatedAt, r.UpdatedBy, tid, r.ID)
+		res, err := tx.ExecContext(ctx, `UPDATE device_profiles SET name = ?, description = ?, settings = ?, tunnels = ?, updated_at = ?,
+			updated_by = ? WHERE tenant_id = ? AND id = ?`, r.Name, r.Description, r.Settings, r.Tunnels, r.UpdatedAt, r.UpdatedBy, tid, r.ID)
 		if err != nil {
 			return nameTaken(err)
 		}

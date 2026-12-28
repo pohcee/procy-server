@@ -2,7 +2,7 @@
 title: "Postgres und Cluster (Vorschau)"
 weight: 60
 slug: postgres
-source_hash: 676f1fea01e5f318a41ffca7677f771cb81ccb500dab7836e86767c3bcd7962e
+source_hash: decc73235a49b396dd9021f9105ff1c1a00660b6411744c778b6322b5fadbd5f
 ---
 {{< toc >}}
 
@@ -130,6 +130,21 @@ Geräterolle auf `device_access_policies(text)` und `device_access_gating(text, 
 `rportd migrate` erteilt: Geräteprozesse lesen darüber, welche Geräte eine Genehmigung brauchen, um ihnen öffentliche Ports zu
 verweigern, und halten fest, welchen genehmigungspflichtigen Client-Gruppen jedes Gerät beim Verbinden entspricht. Bis dahin
 verweigert der Server das Einschalten von Zugriffsanfragen.
+
+### Upgrade auf 0.48 {#upgrading-to-048}
+
+0.48 fügt [Tunnel in Geräteprofilen](/docs/devices/device-profiles/#tunnels) hinzu. `rportd migrate` fügt die Spalte `tunnels` zu
+`device_profiles` hinzu und `profile_id`, `profile_tunnel_id` und `profile_client_id` zu `doors`. Nichts Neues für die
+Geräterolle.
+
+Knoten mit 0.47 neben 0.48 sind harmlos: Sie leiten die Tunnel weiter wie jeden anderen und lassen die Tunnel eines Profils
+unverändert, wenn sie es ändern.
+
+### Zurück von 0.48 auf 0.47 {#going-back-from-048-to-047}
+
+0.47 startet ohne SQL auf der Datenbank von 0.48: Stellen Sie einen Knoten nach dem anderen auf die alte Version. Die Tunnel,
+die Profile angelegt haben, bleiben bestehen und funktionieren, folgen ihrem Profil aber erst wieder, wenn Sie zurück auf 0.48
+sind.
 
 ### Upgrade auf 0.47 {#upgrading-to-047}
 

@@ -53,6 +53,17 @@ properties:
     format: date-time
   updated_by:
     type: string
+  profile_id:
+    type: string
+    description: The device profile that made the tunnel and changes it; absent for a tunnel made here. Such a tunnel is changed in its profile
+  profile_name:
+    type: string
+  profile_tunnel_id:
+    type: string
+    description: Which of the profile's `tunnels`
+  profile_client_id:
+    type: string
+    description: The device of the profile that it is for
   status:
     type: string
     description: >-

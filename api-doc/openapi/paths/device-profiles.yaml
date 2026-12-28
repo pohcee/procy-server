@@ -56,8 +56,8 @@ post:
                 $ref: ../components/schemas/DeviceProfile.yaml
     '400':
       description: >-
-        Invalid. The code is `invalid_name`, `invalid_description`, `invalid_setting`, `too_many_targets`,
-        `unknown_group` or `unknown_client`
+        Invalid. The code is `invalid_name`, `invalid_description`, `invalid_setting`, `invalid_tunnel`,
+        `tunnels_off`, `too_many_targets`, `unknown_group` or `unknown_client`
       content:
         application/json:
           schema:
