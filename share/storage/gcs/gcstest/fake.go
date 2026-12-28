@@ -141,6 +141,7 @@ type Fake struct {
 	gen       int64
 	now       func() time.Time
 	softDel   int64
+	labels    map[string]string
 	fails     map[string][]int
 	cut       int64
 	cutRead   int64
@@ -247,6 +248,13 @@ func (f *Fake) LastQuery(op string) url.Values {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.queries[op]
+}
+
+// SetLabels sets the bucket's labels.
+func (f *Fake) SetLabels(labels map[string]string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.labels = maps(labels)
 }
 
 // SetSoftDeleteDays sets the bucket's soft-delete retention (0 = off).
@@ -681,9 +689,9 @@ func (f *Fake) serveOp(w http.ResponseWriter, r *http.Request, op string, names 
 		f.serveRestore(w, r, names[0])
 	case OpBucket:
 		f.mu.Lock()
-		s := f.softDel
+		s, labels := f.softDel, maps(f.labels)
 		f.mu.Unlock()
-		writeJSON(w, http.StatusOK, map[string]any{"kind": "storage#bucket", "name": f.Bucket,
+		writeJSON(w, http.StatusOK, map[string]any{"kind": "storage#bucket", "name": f.Bucket, "labels": labels,
 			"softDeletePolicy": map[string]string{"retentionDurationSeconds": strconv.FormatInt(s, 10)}})
 	}
 }
