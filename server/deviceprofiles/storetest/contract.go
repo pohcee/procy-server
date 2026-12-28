@@ -151,6 +151,31 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		assert.ErrorContains(t, err, "tunnels[0]: target")
 	})
 
+	t.Run("storage", func(t *testing.T) {
+		_, s := setup(t)
+		p := NewProfile("Sites", nil, []string{"c1"})
+		p.Storage = deviceprofiles.Storage{Copies: []deviceprofiles.StorageCopy{{LocationID: "l", SourcePath: `D:\Exports`, Prefix: "/{device}/exports"}},
+			Drives: []deviceprofiles.StorageDrive{{LocationID: "l", Prefix: "forms", ReadOnly: true}}}
+		require.NoError(t, s.Insert(a, p))
+		c, d := p.Storage.Copies[0], p.Storage.Drives[0]
+		require.NotEmpty(t, c.ID)
+		assert.Equal(t, []any{"{device}/exports/", "upload", "keep", 300, 25}, []any{c.Prefix, c.Direction, c.Deletions, c.IntervalS, *c.MaxDeletePct})
+		assert.Equal(t, []any{"", "forms/", 10240, true}, []any{d.Mount, d.Prefix, d.CacheMaxMB, *d.AllUsers})
+		got, err := s.Get(a, p.ID)
+		require.NoError(t, err)
+		assert.Equal(t, p, got)
+		p.Storage.Copies[0].IntervalS, p.Storage.Drives = 600, nil
+		_, err = s.Update(a, p)
+		require.NoError(t, err)
+		list, err := s.List(a)
+		require.NoError(t, err)
+		assert.Equal(t, 600, list[0].Storage.Copies[0].IntervalS)
+		assert.Equal(t, []deviceprofiles.StorageDrive{}, list[0].Storage.Drives)
+		p.Storage.Copies[0].Prefix = "all"
+		_, err = s.Update(a, p)
+		assert.ErrorContains(t, err, "storage.copies[0]: prefix")
+	})
+
 	t.Run("limit", func(t *testing.T) {
 		_, s := setup(t)
 		for i := range deviceprofiles.MaxProfiles {

@@ -2,6 +2,7 @@ package chserver
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/pohcee/procy-server/server/cloudstorage"
 	"github.com/pohcee/procy-server/server/deviceprofiles"
 	"github.com/pohcee/procy-server/share/query"
 )
@@ -214,4 +216,77 @@ func TestDeviceProfileTunnelsAPI(t *testing.T) {
 	code, body = off.do("root", http.MethodPost, "/device-profiles", in)
 	assert.Equal(t, http.StatusBadRequest, code)
 	assert.Contains(t, body, "tunnels_off")
+}
+
+func TestDeviceProfileStorageAPI(t *testing.T) {
+	a := newStorageAPI(t)
+	p := &profilesTestAPI{a.credentialsAPI}
+	l := a.location(map[string]any{"name": "Archive", "bucket": "example-archive", "access": "device"})
+	cp := map[string]any{"id": "mine", "location_id": l.ID, "source_path": "/srv/exports", "prefix": "{device}/exports"}
+	in := map[string]any{"name": "Offices", "client_ids": []string{"c1", "c2"}, "storage": map[string]any{"copies": []any{cp},
+		"drives": []any{map[string]any{"location_id": l.ID, "prefix": "forms", "mount": "/mnt/forms", "read_only": true}}}}
+	v := p.create(in)
+	require.Len(t, v.Storage.Copies, 1)
+	assert.NotEqual(t, "mine", v.Storage.Copies[0].ID)
+	require.Len(t, *v.StorageDevices, 4)
+	require.NoError(t, a.al.deviceProfiles.SyncStorage(storageTestCtx()))
+
+	var device clientStorageView
+	p.get("root", "/clients/c1/storage", &device)
+	require.Len(t, device.Copies, 1)
+	require.Len(t, device.Drives, 1)
+	c := device.Copies[0]
+	assert.Equal(t, []string{"name of c1/exports/", v.ID, "Offices"}, []string{c.Prefix, c.ProfileID, c.ProfileName})
+	assert.Equal(t, "Offices", device.Drives[0].ProfileName)
+	copyPath, drivePath := "/clients/c1/storage/copies/"+c.ID, "/clients/c1/storage/drives/"+device.Drives[0].ID
+	for _, path := range []string{copyPath, drivePath} {
+		for _, m := range []string{http.MethodPut, http.MethodDelete} {
+			assert.Contains(t, a.code(http.StatusConflict, "root", m, path, map[string]any{}), "managed_by_profile", m+" "+path)
+		}
+	}
+	a.ok(http.StatusOK, "root", http.MethodPost, copyPath+"/pause", nil)
+	require.NoError(t, a.al.deviceProfiles.SyncStorage(storageTestCtx()))
+
+	// a client of the API before them keeps them; the same id keeps the copy
+	a.ok(http.StatusOK, "root", http.MethodPut, "/device-profiles/"+v.ID, map[string]any{"name": "Offices 2", "client_ids": []string{"c1"}})
+	cp["id"], cp["interval_s"] = v.Storage.Copies[0].ID, 600
+	in["client_ids"], in["storage"] = []string{"c1"}, map[string]any{"copies": []any{cp}}
+	a.ok(http.StatusOK, "root", http.MethodPut, "/device-profiles/"+v.ID, in)
+	require.NoError(t, a.al.deviceProfiles.SyncStorage(storageTestCtx()))
+	var got deviceProfileView
+	p.get("root", "/device-profiles/"+v.ID, &got)
+	require.Len(t, *got.StorageDevices, 1)
+	d := (*got.StorageDevices)[0]
+	assert.Equal(t, []string{"copy", c.ID, "name of c1/exports/", "unsupported"}, []string{d.Kind, d.ID, d.Prefix, d.Problem})
+	require.NotNil(t, d.Status)
+	assert.Equal(t, cloudstorage.StatePending, d.Status.State)
+	stored, err := a.repos.CloudStorage.GetCopy(storageTestCtx(), "c1", c.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []any{true, 600}, []any{stored.Paused, stored.IntervalS})
+
+	for want, change := range map[string]map[string]any{
+		"unknown_location":      {"location_id": "gone"},
+		"shared storage is off": {"location_id": cloudstorage.SharedID},
+		"device_folder":         {"prefix": "all"},
+		"invalid_storage":       {"source_path": "exports"},
+	} {
+		bad := map[string]any{"location_id": l.ID, "source_path": "/srv/exports", "prefix": "{device}/exports"}
+		maps.Copy(bad, change)
+		in["storage"] = map[string]any{"copies": []any{bad}}
+		assert.Contains(t, a.code(http.StatusBadRequest, "root", http.MethodPut, "/device-profiles/"+v.ID, in), want)
+	}
+
+	n := map[string]int{}
+	for _, e := range a.storageAudit() {
+		n[e.Application+" "+e.Action]++
+	}
+	assert.Equal(t, []int{2, 2, 1, 1, 2}, []int{n["client.storage.copy create"], n["client.storage.drive create"], n["client.storage.copy update"],
+		n["client.storage.copy delete"], n["client.storage.drive delete"]}, "%v", n)
+	assert.True(t, a.al.statusCapabilities().ProfileStorage)
+
+	off := newProfilesAPI(t)
+	assert.False(t, off.al.statusCapabilities().ProfileStorage)
+	code, body := off.do("root", http.MethodPost, "/device-profiles", in)
+	assert.Equal(t, http.StatusBadRequest, code)
+	assert.Contains(t, body, "storage_off")
 }

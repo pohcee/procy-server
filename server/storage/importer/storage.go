@@ -15,12 +15,13 @@ var (
 		c("interval_s", kInt), c("window_from", kText), c("window_to", kText), c("rate_kbps", kInt), c("skip", kText),
 		c("max_delete_pct", kInt), c("paused", kBool), c("run_requested_at", kNTime), c("continue_requested_at", kNTime),
 		c("created_at", kTime), c("created_by", kText), c("updated_at", kTime), c("updated_by", kText),
+		c("profile_id", kText), c("profile_item_id", kText), c("profile_folder", kText),
 	}
 	storageDriveCols = []col{
 		c("id", kText), c("client_id", kText), c("location_id", kText), c("prefix", kText), c("mount", kText),
 		c("read_only", kBool), c("cache_max_mb", kInt), c("cache_min_free_mb", kInt), c("cache_age_h", kInt),
 		c("save_after_s", kInt), c("fresh_s", kInt), c("all_users", kBool), c("created_at", kTime), c("created_by", kText),
-		c("updated_at", kTime), c("updated_by", kText),
+		c("updated_at", kTime), c("updated_by", kText), c("profile_id", kText), c("profile_item_id", kText), c("profile_folder", kText),
 	}
 )
 
@@ -90,6 +91,9 @@ func (im *importer) writeStorageItems(w *writer, ent, table string, cols []col) 
 			orphans++
 			return nil
 		}
+		if err := im.dropProfile(w, vals[len(vals)-3:]); err != nil {
+			return err
+		}
 		added, err := w.insertOne(table, names(cols), vals)
 		if err != nil {
 			return err
@@ -119,6 +123,22 @@ func (im *importer) writeStorageItems(w *writer, ent, table string, cols []col) 
 	if taken > 0 {
 		im.rep.warnf("%s: %d whose id another one of the target has (or, of cloud drives, whose drive letter or folder another one of the device has), not imported",
 			ent, taken)
+	}
+	return nil
+}
+
+// dropProfile empties marks (the id of a device profile and what of it made a row) when the target doesn't have the
+// profile: the row is one that people keep then.
+func (im *importer) dropProfile(w *writer, marks []any) error {
+	if marks[0] == "" {
+		return nil
+	}
+	ok, err := w.exists("SELECT 1 FROM device_profiles WHERE tenant_id = $1 AND id = $2", marks[0])
+	if err != nil || ok {
+		return err
+	}
+	for i := range marks {
+		marks[i] = ""
 	}
 	return nil
 }

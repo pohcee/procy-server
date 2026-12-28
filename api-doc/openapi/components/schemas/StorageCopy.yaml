@@ -82,6 +82,18 @@ properties:
     format: date-time
   updated_by:
     type: string
+  profile_id:
+    type: string
+    description: The device profile that made the copy, which can only be changed there; absent for one that people keep
+  profile_item_id:
+    type: string
+    description: Which of the profile's it is
+  profile_folder:
+    type: string
+    description: The device's own folder in `prefix` (`{device}` in the profile)
+  profile_name:
+    type: string
+    description: The profile's name
   client_name:
     type: string
     example: web-01

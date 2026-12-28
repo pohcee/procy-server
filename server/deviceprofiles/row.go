@@ -17,6 +17,7 @@ type ProfileRow struct {
 	Position    int       `db:"position"`
 	Settings    string    `db:"settings"`
 	Tunnels     string    `db:"tunnels"`
+	Storage     string    `db:"storage"`
 	CreatedAt   time.Time `db:"created_at"`
 	CreatedBy   string    `db:"created_by"`
 	UpdatedAt   time.Time `db:"updated_at"`
@@ -24,7 +25,7 @@ type ProfileRow struct {
 }
 
 // ProfileColumns are the columns of ProfileRow.
-const ProfileColumns = "id, name, description, position, settings, tunnels, created_at, created_by, updated_at, updated_by"
+const ProfileColumns = "id, name, description, position, settings, tunnels, storage, created_at, created_by, updated_at, updated_by"
 
 // Target is a client group (Kind TargetGroup) or a device (TargetClient) that a profile is for.
 type Target struct {
@@ -41,7 +42,7 @@ const (
 // ToRow returns p as stored.
 func ToRow(p *Profile) ProfileRow {
 	return ProfileRow{ID: p.ID, Name: p.Name, Description: p.Description, Position: p.Position, Settings: string(mustJSON(p.Settings)),
-		Tunnels:   string(mustJSON(append([]Tunnel{}, p.Tunnels...))),
+		Tunnels: string(mustJSON(append([]Tunnel{}, p.Tunnels...))), Storage: string(mustJSON(p.Storage)),
 		CreatedAt: p.CreatedAt.UTC(), CreatedBy: p.CreatedBy, UpdatedAt: p.UpdatedAt.UTC(), UpdatedBy: p.UpdatedBy}
 }
 
@@ -66,6 +67,10 @@ func FromRows(rows []ProfileRow, targets []Target) ([]Profile, error) {
 		if err := json.Unmarshal([]byte(r.Tunnels), &p.Tunnels); err != nil {
 			return nil, fmt.Errorf("device profile %s: tunnels: %w", r.ID, err)
 		}
+		if err := json.Unmarshal([]byte(r.Storage), &p.Storage); err != nil {
+			return nil, fmt.Errorf("device profile %s: storage: %w", r.ID, err)
+		}
+		p.Storage.lists()
 		out = append(out, p)
 	}
 	return out, nil

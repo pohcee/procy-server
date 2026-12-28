@@ -418,14 +418,14 @@ type Tunnels struct {
 	Audit func(ctx context.Context, before, after *doors.Door)
 }
 
-// tunnelsDelay is how long the tunnels wait for further changes: many devices may connect or change at once.
-const tunnelsDelay = 2 * time.Second
+// itemsDelay is how long the tunnels, copies and drives wait for further changes: many devices may connect or change at once.
+const itemsDelay = 2 * time.Second
 
-// tunnelsGrace is how long after a change of a tunnel, in a cluster, what this process knows of the devices may be older.
-const tunnelsGrace = 10 * time.Second
+// itemsGrace is how long after a change of one, in a cluster, what this process knows of the devices may be older.
+const itemsGrace = 10 * time.Second
 
-// tunnelsRun is a comparison of a tenant's tunnels that is due.
-type tunnelsRun struct {
+// itemsRun is a comparison of a tenant's tunnels, copies and drives that is due.
+type itemsRun struct {
 	at    time.Time
 	timer *time.Timer
 }
@@ -433,43 +433,83 @@ type tunnelsRun struct {
 // TunnelsOn reports whether profiles can have tunnels here.
 func (s *Service) TunnelsOn() bool { return s.o.Tunnels != nil }
 
-// tunnelsSoon has the tunnels of the tenant compared with its profiles soon.
-func (s *Service) tunnelsSoon(tid tenant.ID, delay time.Duration) {
-	if s.o.Tunnels == nil {
+// itemsSoon has the tunnels, copies and drives of the tenant compared with its profiles soon.
+func (s *Service) itemsSoon(tid tenant.ID, delay time.Duration) {
+	if s.o.Tunnels == nil && s.o.Storage == nil {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	at := time.Now().Add(delay)
-	if due := s.tunnelsDue[tid]; due != nil {
+	if due := s.itemsDue[tid]; due != nil {
 		if !at.Before(due.at) || !due.timer.Stop() {
 			return // that one is sooner, or about to run
 		}
 	}
-	s.tunnelsDue[tid] = &tunnelsRun{at: at, timer: time.AfterFunc(delay, func() {
-		lock := s.tunnelsLock(tid)
+	s.itemsDue[tid] = &itemsRun{at: at, timer: time.AfterFunc(delay, func() {
+		lock := s.itemsLock(tid)
 		lock.Lock()
 		defer lock.Unlock()
 		s.mu.Lock()
-		delete(s.tunnelsDue, tid) // what changes from now on is for the next
+		delete(s.itemsDue, tid) // what changes from now on is for the next
 		s.mu.Unlock()
 		if s.life.Err() != nil {
 			return
 		}
-		if err := s.SyncTunnels(tenant.WithID(s.life, tid)); err != nil {
-			s.o.Log.Infof("tunnels of the device profiles of %s: %v; trying again", tid, err)
-			s.tunnelsSoon(tid, 10*tunnelsDelay)
+		ctx := tenant.WithID(s.life, tid)
+		var tunnels, storage error
+		if s.o.Tunnels != nil {
+			tunnels = s.SyncTunnels(ctx)
+		}
+		if s.o.Storage != nil {
+			storage = s.SyncStorage(ctx)
+		}
+		if err := errors.Join(tunnels, storage); err != nil {
+			s.o.Log.Infof("tunnels, copies and cloud drives of the device profiles of %s: %v; trying again", tid, err)
+			s.itemsSoon(tid, 10*itemsDelay)
 		}
 	})}
 }
 
-func (s *Service) tunnelsLock(tid tenant.ID) *sync.Mutex {
+func (s *Service) itemsLock(tid tenant.ID) *sync.Mutex {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.tunnelsLocks[tid] == nil {
-		s.tunnelsLocks[tid] = &sync.Mutex{}
+	if s.itemsLocks[tid] == nil {
+		s.itemsLocks[tid] = &sync.Mutex{}
 	}
-	return s.tunnelsLocks[tid]
+	return s.itemsLocks[tid]
+}
+
+// lookAgain has the tenant compared again: soon when another process was at it (raced), or once what this one knows of
+// the devices is up to date (later).
+func (s *Service) lookAgain(tid tenant.ID, raced, later bool) {
+	switch {
+	case raced:
+		s.itemsSoon(tid, itemsDelay)
+	case later:
+		s.itemsSoon(tid, itemsGrace)
+	}
+}
+
+// settled is tunnelsInput.settled now.
+func (s *Service) settled() time.Time {
+	if s.o.Cluster.Clustered() {
+		return s.o.Now().Add(-itemsGrace)
+	}
+	return s.o.Now()
+}
+
+func (s *Service) groupsAndDevices(ctx context.Context) (map[string]*cgroups.ClientGroup, []Device, error) {
+	all, err := s.o.Groups.GetAll(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	groups := map[string]*cgroups.ClientGroup{}
+	for _, g := range all {
+		groups[g.ID] = g
+	}
+	devices, err := s.o.Devices.Devices(ctx)
+	return groups, devices, err
 }
 
 func (s *Service) planTunnels(ctx context.Context) (tunnelPlan, []Profile, error) {
@@ -486,19 +526,8 @@ func (s *Service) planTunnels(ctx context.Context) (tunnelPlan, []Profile, error
 		!slices.ContainsFunc(profiles, func(p Profile) bool { return len(p.Tunnels) > 0 }) {
 		return tunnelPlan{}, profiles, nil
 	}
-	in := tunnelsInput{have: have, profiles: profiles, groups: map[string]*cgroups.ClientGroup{}, statuses: map[string]*Status{},
-		perEntry: s.o.Tunnels.PerEntry, settled: s.o.Now()}
-	if s.o.Cluster.Clustered() {
-		in.settled = in.settled.Add(-tunnelsGrace)
-	}
-	groups, err := s.o.Groups.GetAll(ctx)
-	if err != nil {
-		return tunnelPlan{}, nil, err
-	}
-	for _, g := range groups {
-		in.groups[g.ID] = g
-	}
-	if in.devices, err = s.o.Devices.Devices(ctx); err != nil {
+	in := tunnelsInput{have: have, profiles: profiles, statuses: map[string]*Status{}, perEntry: s.o.Tunnels.PerEntry, settled: s.settled()}
+	if in.groups, in.devices, err = s.groupsAndDevices(ctx); err != nil {
 		return tunnelPlan{}, nil, err
 	}
 	list, err := s.o.Store.ListStatus(ctx)
@@ -578,12 +607,8 @@ func (s *Service) SyncTunnels(ctx context.Context) error {
 		}
 		return err == nil, err
 	})
-	if tid, err := tenant.FromContext(ctx); err == nil && (raced || p.later) {
-		delay := tunnelsDelay
-		if !raced {
-			delay = tunnelsGrace
-		}
-		s.tunnelsSoon(tid, delay)
+	if tid, err := tenant.FromContext(ctx); err == nil {
+		s.lookAgain(tid, raced, p.later)
 	}
 	return failed
 }

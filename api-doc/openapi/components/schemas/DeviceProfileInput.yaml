@@ -30,3 +30,7 @@ properties:
       The tunnels between devices that each of its devices gets one of. Left out of a PUT, the profile keeps its tunnels
     items:
       $ref: DeviceProfileTunnel.yaml
+  storage:
+    description: The copies and cloud drives that each of its devices gets. Left out of a PUT, the profile keeps them
+    allOf:
+      - $ref: DeviceProfileStorage.yaml

@@ -78,6 +78,16 @@ type Copy struct {
 	CreatedBy           string     `json:"created_by" db:"created_by"`
 	UpdatedAt           time.Time  `json:"updated_at" db:"updated_at"`
 	UpdatedBy           string     `json:"updated_by" db:"updated_by"`
+	ProfileMark
+}
+
+// ProfileMark says which device profile (server/deviceprofiles) made a copy or drive; empty for one that people keep.
+type ProfileMark struct {
+	ProfileID string `json:"profile_id,omitempty" db:"profile_id"`
+	// ProfileItemID is the profile's copy or drive that it was made of.
+	ProfileItemID string `json:"profile_item_id,omitempty" db:"profile_item_id"`
+	// ProfileFolder is the device's own folder in Prefix, which it keeps when it is renamed; "" without one.
+	ProfileFolder string `json:"profile_folder,omitempty" db:"profile_folder"`
 }
 
 // Writes reports whether c writes to its location (not a Download copy).
@@ -102,6 +112,7 @@ type Drive struct {
 	CreatedBy      string    `json:"created_by" db:"created_by"`
 	UpdatedAt      time.Time `json:"updated_at" db:"updated_at"`
 	UpdatedBy      string    `json:"updated_by" db:"updated_by"`
+	ProfileMark
 }
 
 // Writes reports whether d writes to its location (not read only).
@@ -237,6 +248,8 @@ var (
 	ErrLocationInUse = errors.New("the storage location is in use")
 	// ErrMountTaken: another cloud drive of the device has the mount (409 mount_taken).
 	ErrMountTaken = errors.New("another cloud drive of the device has this drive letter or folder")
+	// ErrProfileHas: the device has the copy or drive of the profile's (ProfileMark) already.
+	ErrProfileHas = errors.New("the device has this copy or cloud drive of the device profile already")
 	// ErrNoLocation: the location of a copy or drive doesn't exist (400).
 	ErrNoLocation = errors2.APIError{Message: "location_id: no such storage location", HTTPStatus: http.StatusBadRequest,
 		ErrCode: "invalid_storage"}
@@ -266,8 +279,11 @@ type Store interface {
 	// InsertCopy, UpdateCopy, InsertDrive and UpdateDrive: a *PrefixOverlapError (ErrPrefixOverlap) when the item
 	// overlaps another of its location (Overlapping), checked in the same transaction as the write, one item of a
 	// location at a time.
+	// ErrProfileHas goes before it.
 	InsertCopy(ctx context.Context, c *Copy) error
 	UpdateCopy(ctx context.Context, c *Copy) (found bool, err error)
+	// UpdateCopyFrom is UpdateCopy of a copy whose UpdatedAt is still was; false when it was changed or deleted since.
+	UpdateCopyFrom(ctx context.Context, c *Copy, was time.Time) (bool, error)
 	DeleteCopy(ctx context.Context, clientID, id string) (found bool, err error)
 
 	// ListDrives lists the drives of clientID; all with "".
@@ -276,6 +292,8 @@ type Store interface {
 	// InsertDrive and UpdateDrive: ErrMountTaken.
 	InsertDrive(ctx context.Context, d *Drive) error
 	UpdateDrive(ctx context.Context, d *Drive) (found bool, err error)
+	// UpdateDriveFrom is UpdateDrive of a drive whose UpdatedAt is still was.
+	UpdateDriveFrom(ctx context.Context, d *Drive, was time.Time) (bool, error)
 	DeleteDrive(ctx context.Context, clientID, id string) (found bool, err error)
 
 	// ClientsWithItems lists the clients that have a copy or a drive.

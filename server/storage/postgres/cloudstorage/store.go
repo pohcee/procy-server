@@ -288,6 +288,41 @@ func ensureShared(ctx context.Context, tx *sqlx.Tx, tid tenant.ID) error {
 	return err
 }
 
+// profileHas returns cloudstorage.ErrProfileHas when clientID has the copy or drive (table) of mark already, else err, what
+// checkRefs said: the one it has would count as in the way.
+func profileHas(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, table, clientID string, mark cloudstorage.ProfileMark, err error) error {
+	var overlap *cloudstorage.PrefixOverlapError
+	if mark.ProfileID == "" || err != nil && !errors.As(err, &overlap) {
+		return err
+	}
+	var has bool
+	if err := tx.GetContext(ctx, &has, "SELECT EXISTS (SELECT 1 FROM "+table+" WHERE tenant_id = $1 AND profile_id = $2 AND profile_item_id = $3 AND client_id = $4)",
+		string(tid), mark.ProfileID, mark.ProfileItemID, clientID); err != nil {
+		return err
+	}
+	if has {
+		return cloudstorage.ErrProfileHas
+	}
+	return err
+}
+
+// unchanged reports whether the copy or drive id (table) was last updated at was (nil: whatever is); if so, it returns
+// err, what checkRefs said.
+func unchanged(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, table, id string, was *time.Time, err error) (bool, error) {
+	var overlap *cloudstorage.PrefixOverlapError
+	if was == nil || err != nil && !errors.As(err, &overlap) {
+		return err == nil, err
+	}
+	var same bool
+	switch e := tx.GetContext(ctx, &same, "SELECT updated_at = $1 FROM "+table+" WHERE tenant_id = $2 AND id = $3 FOR UPDATE", was.UTC(), string(tid), id); {
+	case errors.Is(e, sql.ErrNoRows) || e == nil && !same:
+		return false, nil
+	case e != nil:
+		return false, e
+	}
+	return err == nil, err
+}
+
 // ---- copies
 
 func selectCopies(ctx context.Context, tx *sqlx.Tx, where string, args ...any) ([]cloudstorage.Copy, error) {
@@ -351,13 +386,15 @@ func (s *Store) InsertCopy(ctx context.Context, c *cloudstorage.Copy) error {
 		return err
 	}
 	err = postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
-		if err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID, cloudstorage.PlacementOfCopy(&in)); err != nil {
+		err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID, cloudstorage.PlacementOfCopy(&in))
+		if err := profileHas(ctx, tx, tid, "storage_copies", in.ClientID, in.ProfileMark, err); err != nil {
 			return err
 		}
-		_, err := tx.NamedExecContext(ctx, `INSERT INTO storage_copies (tenant_id, `+cloudstorage.CopyColumns+`) VALUES (:tenant_id,
+		_, err = tx.NamedExecContext(ctx, `INSERT INTO storage_copies (tenant_id, `+cloudstorage.CopyColumns+`) VALUES (:tenant_id,
 			:id, :client_id, :location_id, :source_kind, :source_path, :credential_id, :prefix, :direction, :deletions,
 			:conflicts, :interval_s, :window_from, :window_to, :rate_kbps, :skip, :max_delete_pct, :paused,
-			:run_requested_at, :continue_requested_at, :created_at, :created_by, :updated_at, :updated_by)`, r)
+			:run_requested_at, :continue_requested_at, :created_at, :created_by, :updated_at, :updated_by,
+			:profile_id, :profile_item_id, :profile_folder)`, r)
 		return err
 	})
 	if err != nil {
@@ -368,6 +405,14 @@ func (s *Store) InsertCopy(ctx context.Context, c *cloudstorage.Copy) error {
 }
 
 func (s *Store) UpdateCopy(ctx context.Context, c *cloudstorage.Copy) (bool, error) {
+	return s.updateCopy(ctx, c, nil)
+}
+
+func (s *Store) UpdateCopyFrom(ctx context.Context, c *cloudstorage.Copy, was time.Time) (bool, error) {
+	return s.updateCopy(ctx, c, &was)
+}
+
+func (s *Store) updateCopy(ctx context.Context, c *cloudstorage.Copy, was *time.Time) (bool, error) {
 	tid, err := postgres.TenantOf(ctx)
 	if err != nil {
 		return false, fmt.Errorf("cloud storage: %w", err)
@@ -384,7 +429,8 @@ func (s *Store) UpdateCopy(ctx context.Context, c *cloudstorage.Copy) (bool, err
 	found := false
 	err = postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
 		found = false
-		if err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID, cloudstorage.PlacementOfCopy(&in)); err != nil {
+		err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID, cloudstorage.PlacementOfCopy(&in))
+		if same, err := unchanged(ctx, tx, tid, "storage_copies", in.ID, was, err); err != nil || !same {
 			return err
 		}
 		res, err := tx.NamedExecContext(ctx, `UPDATE storage_copies SET location_id = :location_id, source_kind = :source_kind,
@@ -392,7 +438,7 @@ func (s *Store) UpdateCopy(ctx context.Context, c *cloudstorage.Copy) (bool, err
 			deletions = :deletions, conflicts = :conflicts, interval_s = :interval_s, window_from = :window_from,
 			window_to = :window_to, rate_kbps = :rate_kbps, skip = :skip, max_delete_pct = :max_delete_pct,
 			paused = :paused, run_requested_at = :run_requested_at, continue_requested_at = :continue_requested_at,
-			updated_at = :updated_at, updated_by = :updated_by
+			updated_at = :updated_at, updated_by = :updated_by, profile_folder = :profile_folder
 			WHERE tenant_id = :tenant_id AND client_id = :client_id AND id = :id`, r)
 		if err != nil {
 			return err
@@ -490,12 +536,14 @@ func (s *Store) InsertDrive(ctx context.Context, d *cloudstorage.Drive) error {
 	}
 	in.TenantID = tid
 	err = postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
-		if err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID, cloudstorage.PlacementOfDrive(&in)); err != nil {
+		err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID, cloudstorage.PlacementOfDrive(&in))
+		if err := profileHas(ctx, tx, tid, "storage_drives", in.ClientID, in.ProfileMark, err); err != nil {
 			return err
 		}
-		_, err := tx.NamedExecContext(ctx, `INSERT INTO storage_drives (tenant_id, `+cloudstorage.DriveColumns+`) VALUES (:tenant_id,
+		_, err = tx.NamedExecContext(ctx, `INSERT INTO storage_drives (tenant_id, `+cloudstorage.DriveColumns+`) VALUES (:tenant_id,
 			:id, :client_id, :location_id, :prefix, :mount, :read_only, :cache_max_mb, :cache_min_free_mb, :cache_age_h,
-			:save_after_s, :fresh_s, :all_users, :created_at, :created_by, :updated_at, :updated_by)`, in)
+			:save_after_s, :fresh_s, :all_users, :created_at, :created_by, :updated_at, :updated_by,
+			:profile_id, :profile_item_id, :profile_folder)`, in)
 		return mountTaken(err)
 	})
 	if err != nil {
@@ -506,6 +554,14 @@ func (s *Store) InsertDrive(ctx context.Context, d *cloudstorage.Drive) error {
 }
 
 func (s *Store) UpdateDrive(ctx context.Context, d *cloudstorage.Drive) (bool, error) {
+	return s.updateDrive(ctx, d, nil)
+}
+
+func (s *Store) UpdateDriveFrom(ctx context.Context, d *cloudstorage.Drive, was time.Time) (bool, error) {
+	return s.updateDrive(ctx, d, &was)
+}
+
+func (s *Store) updateDrive(ctx context.Context, d *cloudstorage.Drive, was *time.Time) (bool, error) {
 	tid, err := postgres.TenantOf(ctx)
 	if err != nil {
 		return false, fmt.Errorf("cloud storage: %w", err)
@@ -518,13 +574,14 @@ func (s *Store) UpdateDrive(ctx context.Context, d *cloudstorage.Drive) (bool, e
 	found := false
 	err = postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
 		found = false
-		if err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID, cloudstorage.PlacementOfDrive(&in)); err != nil {
+		err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID, cloudstorage.PlacementOfDrive(&in))
+		if same, err := unchanged(ctx, tx, tid, "storage_drives", in.ID, was, err); err != nil || !same {
 			return err
 		}
 		res, err := tx.NamedExecContext(ctx, `UPDATE storage_drives SET location_id = :location_id, prefix = :prefix,
 			mount = :mount, read_only = :read_only, cache_max_mb = :cache_max_mb, cache_min_free_mb = :cache_min_free_mb,
 			cache_age_h = :cache_age_h, save_after_s = :save_after_s, fresh_s = :fresh_s, all_users = :all_users,
-			updated_at = :updated_at, updated_by = :updated_by
+			updated_at = :updated_at, updated_by = :updated_by, profile_folder = :profile_folder
 			WHERE tenant_id = :tenant_id AND client_id = :client_id AND id = :id`, in)
 		if err != nil {
 			return mountTaken(err)

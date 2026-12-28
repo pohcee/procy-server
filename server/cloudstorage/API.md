@@ -328,3 +328,9 @@ bucket: give each site its own location (see the security note in the docs).
   "devices": [ …device view of each device that has a copy or drive, by client id… ]
 }
 ```
+
+## Copies and cloud drives of device profiles
+
+A device profile (`/device-profiles`, `storage`) makes copies and cloud drives. They have `profile_id`,
+`profile_item_id`, `profile_folder` (the device's own folder) and `profile_name`; `PUT` and `DELETE` of them answer 409
+`managed_by_profile`, `run`, `pause`, `resume` and `continue` work.

@@ -32,7 +32,7 @@ var exportQueries = []struct {
 	{"clients", `SELECT id, client_auth_id, disconnected_at, details::json AS details FROM clients WHERE tenant_id = $1 ORDER BY id`},
 	{"client_groups", `SELECT id, description, params::json AS params, allowed_user_groups::json AS allowed_user_groups
 		FROM client_groups WHERE tenant_id = $1 ORDER BY id`},
-	{"device_profiles", `SELECT p.id, p.name, p.description, p.position, p.settings::json AS settings, p.tunnels::json AS tunnels, p.created_at, p.created_by,
+	{"device_profiles", `SELECT p.id, p.name, p.description, p.position, p.settings::json AS settings, p.tunnels::json AS tunnels, p.storage::json AS storage, p.created_at, p.created_by,
 		p.updated_at, p.updated_by,
 		coalesce((SELECT json_agg(g.group_id ORDER BY g.group_id) FROM device_profile_groups g WHERE g.tenant_id = p.tenant_id AND g.profile_id = p.id), '[]') AS client_group_ids,
 		coalesce((SELECT json_agg(c.client_id ORDER BY c.client_id) FROM device_profile_clients c WHERE c.tenant_id = p.tenant_id AND c.profile_id = p.id), '[]') AS client_ids
@@ -50,9 +50,9 @@ var exportQueries = []struct {
 		FROM storage_locations WHERE tenant_id = $1 AND id <> 'shared' ORDER BY name, id`},
 	{"storage_copies", `SELECT id, client_id, location_id, source_kind, source_path, credential_id, prefix, direction, deletions,
 		conflicts, interval_s, window_from, window_to, rate_kbps, skip, max_delete_pct, paused, created_at, created_by,
-		updated_at, updated_by FROM storage_copies WHERE tenant_id = $1 ORDER BY client_id, id`},
+		updated_at, updated_by, profile_id FROM storage_copies WHERE tenant_id = $1 ORDER BY client_id, id`},
 	{"storage_drives", `SELECT id, client_id, location_id, prefix, mount, read_only, cache_max_mb, cache_min_free_mb, cache_age_h,
-		save_after_s, fresh_s, all_users, created_at, created_by, updated_at, updated_by
+		save_after_s, fresh_s, all_users, created_at, created_by, updated_at, updated_by, profile_id
 		FROM storage_drives WHERE tenant_id = $1 ORDER BY client_id, mount, id`},
 	{"schedules", `SELECT id, created_at, created_by, name, schedule, type, details::json AS details FROM schedules WHERE tenant_id = $1 ORDER BY id`},
 	{"library", `SELECT e.id, e.name, e.description, e.tags::json AS tags, e.os::json AS os, e.active_version, e.builtin_key,

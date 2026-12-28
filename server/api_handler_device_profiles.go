@@ -12,6 +12,7 @@ import (
 	"github.com/pohcee/procy-server/server/api"
 	errors2 "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/auditlog"
+	"github.com/pohcee/procy-server/server/cloudstorage"
 	"github.com/pohcee/procy-server/server/deviceprofiles"
 	"github.com/pohcee/procy-server/server/routes"
 )
@@ -53,6 +54,8 @@ type deviceProfileInput struct {
 	Settings       deviceprofiles.Settings `json:"settings"`
 	// Tunnels are the tunnels its devices get; left out of a PUT, the profile keeps its tunnels.
 	Tunnels *[]deviceprofiles.Tunnel `json:"tunnels"`
+	// Storage are the copies and cloud drives its devices get; left out of a PUT, the profile keeps them.
+	Storage *deviceprofiles.Storage `json:"storage"`
 }
 
 // deviceProfileView is a profile as the API answers it. Devices are listed for one profile, NumDevices always.
@@ -62,6 +65,34 @@ type deviceProfileView struct {
 	Devices    *[]deviceprofiles.ProfileDevice `json:"devices,omitempty"`
 	// TunnelDevices is what became of its tunnels on each device; for one profile, like Devices.
 	TunnelDevices *[]deviceprofiles.TunnelDevice `json:"tunnel_devices,omitempty"`
+	// StorageDevices is what became of its copies and drives on each device; for one profile, like Devices.
+	StorageDevices *[]storageDeviceView `json:"storage_devices,omitempty"`
+}
+
+// storageDeviceView is a deviceprofiles.StorageDevice with what the device said of it.
+type storageDeviceView struct {
+	deviceprofiles.StorageDevice
+	// Status is as of the copy or drive (/clients/{client_id}/storage); nil without one.
+	Status *cloudstorage.ItemStatus `json:"status,omitempty"`
+}
+
+// errCodeManagedByProfile is the error code of a change of what a device profile made.
+const errCodeManagedByProfile = "managed_by_profile"
+
+// profileNames are the names of the device profiles, by id; empty when they can't be read.
+func (al *APIListener) profileNames(ctx context.Context) map[string]string {
+	names := map[string]string{}
+	if al.deviceProfiles == nil {
+		return names
+	}
+	profiles, err := al.deviceProfiles.Store().List(ctx)
+	if err != nil {
+		al.Errorf("names of the device profiles: %v", err)
+	}
+	for _, p := range profiles {
+		names[p.ID] = p.Name
+	}
+	return names
 }
 
 type deviceSettingsAudit struct {
@@ -103,11 +134,121 @@ func (al *APIListener) writeDeviceProfile(ctx context.Context, w http.ResponseWr
 			}
 			tunnels = append(tunnels, all[id]...)
 		}
+		storage, err := al.storageDeviceViews(ctx, &p)
+		if err != nil {
+			al.jsonError(w, err)
+			return
+		}
 		al.writeJSONResponse(w, status, api.NewSuccessPayload(deviceProfileView{Profile: p, NumDevices: len(list), Devices: &list,
-			TunnelDevices: &tunnels}))
+			TunnelDevices: &tunnels, StorageDevices: &storage}))
 		return
 	}
 	al.jsonError(w, errProfileNotFound)
+}
+
+// storageDeviceViews are the storage devices of p with the statuses of their copies and drives.
+func (al *APIListener) storageDeviceViews(ctx context.Context, p *deviceprofiles.Profile) ([]storageDeviceView, error) {
+	out := []storageDeviceView{}
+	if p.Storage.Empty() || al.storage == nil {
+		return out, nil
+	}
+	all, err := al.deviceProfiles.StorageDevices(ctx)
+	if err != nil {
+		return nil, err
+	}
+	v, err := al.newStorageViews(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	locations := map[string]string{}
+	for _, c := range p.Storage.Copies {
+		locations[c.ID] = c.LocationID
+	}
+	for _, d := range p.Storage.Drives {
+		locations[d.ID] = d.LocationID
+	}
+	for _, d := range all[p.ID] {
+		sv := storageDeviceView{StorageDevice: d}
+		if d.ID != "" {
+			dev := v.device(d.ClientID)
+			st := v.hide(locations[d.ItemID], cloudstorage.StatusView(d.Kind, v.status(d.ClientID, d.Kind, d.ID), dev))
+			sv.Status = &st
+			if d.Problem == "" && !dev.Supported() {
+				sv.Problem = deviceprofiles.ProblemUnsupported
+			}
+		}
+		out = append(out, sv)
+	}
+	return out, nil
+}
+
+// checkProfileStorage checks the storage of a profile's input: turned on here, and its locations; old is the profile's
+// before, whose entries keep their ids and may keep a location that is gone.
+func (al *APIListener) checkProfileStorage(ctx context.Context, s *deviceprofiles.Storage, old *deviceprofiles.Profile) error {
+	if s.Empty() {
+		return nil
+	}
+	if !al.deviceProfiles.StorageOn() {
+		return errors2.APIError{Message: "storage: cloud storage is turned off on this server", HTTPStatus: http.StatusBadRequest,
+			ErrCode: "storage_off"}
+	}
+	was := map[string]string{} // location by id
+	if old != nil {
+		for _, c := range old.Storage.Copies {
+			was[c.ID] = c.LocationID
+		}
+		for _, d := range old.Storage.Drives {
+			was[d.ID] = d.LocationID
+		}
+	}
+	check := func(what string, i int, id *string, location string) error {
+		before, had := was[*id]
+		if !had {
+			*id = "" // a new one, whatever its id
+		}
+		if location == "" || had && location == before {
+			return nil
+		}
+		bad := func(message string) error {
+			return errors2.APIError{Message: fmt.Sprintf("storage.%s[%d]: location_id: %s", what, i, message), HTTPStatus: http.StatusBadRequest,
+				ErrCode: "unknown_location"}
+		}
+		if location == cloudstorage.SharedID {
+			on, err := al.sharedStorageOn(ctx)
+			if err == nil && !on {
+				err = bad("shared storage is off: an administrator turns it on in the settings")
+			}
+			return err
+		}
+		l, err := al.storage.store.GetLocation(ctx, location)
+		if err == nil && l == nil {
+			err = bad("no such storage location")
+		}
+		return err
+	}
+	for i := range s.Copies {
+		if err := check("copies", i, &s.Copies[i].ID, s.Copies[i].LocationID); err != nil {
+			return err
+		}
+	}
+	for i := range s.Drives {
+		if err := check("drives", i, &s.Drives[i].ID, s.Drives[i].LocationID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sharedStorageOn reports whether the organization of ctx has shared storage turned on.
+func (al *APIListener) sharedStorageOn(ctx context.Context) (bool, error) {
+	if al.shared == nil {
+		return false, nil
+	}
+	st, err := al.shared.service.Settings(ctx)
+	if err != nil {
+		return false, err
+	}
+	return st.Enabled, nil
 }
 
 func (al *APIListener) handleGetDeviceProfile(w http.ResponseWriter, req *http.Request) {
@@ -149,6 +290,15 @@ func (al *APIListener) deviceProfileFromInput(req *http.Request, old *deviceprof
 		if was[p.Tunnels[i].ID] == nil {
 			p.Tunnels[i].ID = "" // a new one, whatever its id
 		}
+	}
+	switch {
+	case in.Storage != nil:
+		p.Storage = *in.Storage
+		if err := al.checkProfileStorage(ctx, &p.Storage, old); err != nil {
+			return nil, err
+		}
+	case old != nil:
+		p.Storage = old.Storage
 	}
 	if err := p.Validate(); err != nil {
 		return nil, err

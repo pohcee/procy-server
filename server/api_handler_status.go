@@ -104,6 +104,7 @@ func (al *APIListener) statusCapabilities() capabilities.Capabilities {
 	c.DoorsFromServer = al.doors != nil
 	c.DeviceProfiles = al.deviceProfiles != nil
 	c.ProfileTunnels = al.deviceProfiles != nil && al.deviceProfiles.TunnelsOn()
+	c.ProfileStorage = al.deviceProfiles != nil && al.deviceProfiles.StorageOn()
 	if al.capabilitiesOverride != nil {
 		c = al.capabilitiesOverride(c)
 	}

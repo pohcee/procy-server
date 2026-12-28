@@ -26,6 +26,10 @@ properties:
     description: The tunnels between devices that each of its devices gets one of (servers with the `profile_tunnels` capability)
     items:
       $ref: DeviceProfileTunnel.yaml
+  storage:
+    description: The copies and cloud drives that each of its devices gets (servers with the `profile_storage` capability)
+    allOf:
+      - $ref: DeviceProfileStorage.yaml
   created_at:
     type: string
     format: date-time
@@ -75,3 +79,38 @@ properties:
             the devices at the other end exists any more. `listen_used`: another tunnel of the entry listens there.
             `no_port`: every port from `port` to `port_to` is used. `too_many`: the entry has the most tunnels allowed.
           enum: ['', pending, no_address, no_device, listen_used, no_port, too_many]
+  storage_devices:
+    type: array
+    description: What became of each of `storage` on each device; not in the list of profiles
+    items:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum: [copy, drive]
+        item_id:
+          type: string
+          description: The `id` in `storage`
+        client_id:
+          type: string
+        id:
+          type: string
+          description: The device's copy or cloud drive (`/clients/{client_id}/storage`); "" when there is none
+        prefix:
+          type: string
+          description: Its folder in the location
+        mount:
+          type: string
+          description: A cloud drive's drive letter or folder
+        problem:
+          type: string
+          description: >-
+            Why the device has none, or not yet the one the profile says; "" when there is nothing. `pending`: it is made
+            or changed in a moment. `no_location`: the storage location was deleted, or shared storage is off.
+            `folder_used`: another copy or cloud drive uses the folder in the location. `mount_taken`: another cloud drive of
+            the device has the drive letter or folder. `no_letter`: no drive letter is free, or the device needs a folder.
+            `wrong_system`: a Windows path for another device, or the other way round. `unsupported`: the device's client
+            is too old for cloud storage, or it is turned off there.
+          enum: ['', pending, no_location, folder_used, mount_taken, no_letter, wrong_system, unsupported]
+        status:
+          $ref: StorageItemStatus.yaml

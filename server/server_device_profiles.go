@@ -8,6 +8,7 @@ import (
 	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
+	"github.com/pohcee/procy-server/server/cloudstorage"
 	"github.com/pohcee/procy-server/server/cluster"
 	"github.com/pohcee/procy-server/server/deviceprofiles"
 	"github.com/pohcee/procy-server/server/doors"
@@ -54,8 +55,13 @@ func (al *APIListener) initDeviceProfiles(ctx context.Context, repos *Repositori
 		tunnels = &deviceprofiles.Tunnels{Store: al.doors.store, PerEntry: al.config.Doors.MaxPerClient, Changed: al.profileDoorChanged,
 			Audit: al.auditProfileDoor}
 	}
+	var items *deviceprofiles.StorageItems
+	if al.storage != nil {
+		items = &deviceprofiles.StorageItems{Store: al.storage.store, SharedOn: al.sharedStorageOn, Check: al.sharedStorageInTheWay,
+			Changed: al.storageChanged, Audit: al.auditProfileStorage}
+	}
 	svc, err := deviceprofiles.NewService(ctx, deviceprofiles.Options{Store: repos.DeviceProfiles,
-		Devices: settingsDevices{al.clientService}, Groups: al.clientGroupProvider, Pusher: al.dispatcher, Cluster: c, Tunnels: tunnels,
+		Devices: settingsDevices{al.clientService}, Groups: al.clientGroupProvider, Pusher: al.dispatcher, Cluster: c, Tunnels: tunnels, Storage: items,
 		MonitoringOff: !al.config.Monitoring.Enabled, Log: al.Logger.Fork("device-settings")})
 	if err != nil {
 		al.Errorf("device profiles are off: %v", err)
@@ -83,6 +89,34 @@ func (al *APIListener) auditProfileDoor(ctx context.Context, before, after *door
 	}
 	al.auditLog.Entry(auditlog.ApplicationClientDoor, action).WithContext(ctx).WithID(d.ID).WithClientID(d.EntryClientID).
 		WithRequest(doorAuditValues{Old: before, New: after}).Save()
+}
+
+// sharedStorageInTheWay returns cloudstorage.ErrPrefixOverlap when the folder of shared storage in location id overlaps p.
+func (al *APIListener) sharedStorageInTheWay(ctx context.Context, id string, p cloudstorage.Placement) error {
+	if id == cloudstorage.SharedID || al.shared == nil {
+		return nil
+	}
+	return al.shared.service.OverlapsLocation(ctx, id, p)
+}
+
+// auditProfileStorage is auditProfileDoor for a copy or cloud drive.
+func (al *APIListener) auditProfileStorage(ctx context.Context, before, after any) {
+	action, it := auditlog.ActionUpdate, after
+	values := storageAuditValues{Old: before, New: after}
+	switch {
+	case before == nil:
+		action = auditlog.ActionCreate
+	case after == nil:
+		action, it = auditlog.ActionDelete, before
+	}
+	application, id, clientID := auditlog.ApplicationClientStorageCopy, "", ""
+	switch v := it.(type) {
+	case *cloudstorage.Copy:
+		id, clientID = v.ID, v.ClientID
+	case *cloudstorage.Drive:
+		application, id, clientID = auditlog.ApplicationClientStorageDrive, v.ID, v.ClientID
+	}
+	al.auditLog.Entry(application, action).WithContext(ctx).WithID(id).WithClientID(clientID).WithRequest(values).Save()
 }
 
 // deviceSettingsChanged looks at a device's settings soon ("": at those of every device of the organization), after a

@@ -57,7 +57,8 @@ post:
     '400':
       description: >-
         Invalid. The code is `invalid_name`, `invalid_description`, `invalid_setting`, `invalid_tunnel`,
-        `tunnels_off`, `too_many_targets`, `unknown_group` or `unknown_client`
+        `tunnels_off`, `invalid_storage`, `device_folder`,
+        `unknown_location`, `storage_off`, `too_many_targets`, `unknown_group` or `unknown_client`
       content:
         application/json:
           schema:

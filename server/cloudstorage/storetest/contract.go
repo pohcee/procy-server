@@ -98,6 +98,52 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		}
 	})
 
+	t.Run("of a device profile", func(t *testing.T) {
+		s := setup(t).Storage
+		l := NewLocation("Archive", "example-archive")
+		require.NoError(t, s.InsertLocation(a, l))
+		mark := cloudstorage.ProfileMark{ProfileID: "p", ProfileItemID: "i", ProfileFolder: "site-1"}
+		c, d := NewCopy("c1", l.ID), DriveInFolder(NewDrive("c1", l.ID, "Z:"), "elsewhere/")
+		c.ProfileMark, d.ProfileMark = mark, mark
+		require.NoError(t, s.InsertCopy(a, c))
+		require.NoError(t, s.InsertDrive(a, d))
+		c2, d2 := *c, *d
+		c2.ID, d2.ID = "", ""
+		assert.ErrorIs(t, s.InsertCopy(a, &c2), cloudstorage.ErrProfileHas, "before its folder counts as used")
+		assert.ErrorIs(t, s.InsertDrive(a, &d2), cloudstorage.ErrProfileHas, "before its mount counts as taken")
+		c2.Prefix = "third/"
+		assert.ErrorIs(t, s.InsertCopy(a, &c2), cloudstorage.ErrProfileHas)
+		c2.ClientID = "c2"
+		require.NoError(t, s.InsertCopy(a, &c2), "of another device")
+
+		was := c.UpdatedAt
+		c.Prefix, c.ProfileFolder, c.UpdatedAt = "site-2/", "site-2", was.Add(time.Second)
+		ok, err := s.UpdateCopyFrom(a, c, was)
+		require.NoError(t, err)
+		assert.True(t, ok)
+		got, err := s.GetCopy(a, "c1", c.ID)
+		require.NoError(t, err)
+		assert.Equal(t, c, got)
+		late := *c
+		late.Prefix = c2.Prefix
+		ok, err = s.UpdateCopyFrom(a, &late, was)
+		require.NoError(t, err, "a change since goes before a folder in the way")
+		assert.False(t, ok)
+		_, err = s.UpdateCopyFrom(a, &late, c.UpdatedAt)
+		assert.ErrorIs(t, err, cloudstorage.ErrPrefixOverlap)
+
+		was = d.UpdatedAt
+		d.Mount, d.UpdatedAt = "Y:", was.Add(time.Second)
+		for _, want := range []bool{true, false} {
+			ok, err = s.UpdateDriveFrom(a, d, was)
+			require.NoError(t, err)
+			assert.Equal(t, want, ok)
+		}
+		dgot, err := s.GetDrive(a, "c1", d.ID)
+		require.NoError(t, err)
+		assert.Equal(t, d, dgot)
+	})
+
 	t.Run("locations", func(t *testing.T) {
 		s := setup(t).Storage
 		l := NewLocation("Archive", "example-archive")

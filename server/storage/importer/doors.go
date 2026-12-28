@@ -28,14 +28,8 @@ func (im *importer) writeDoors(w *writer) error {
 			orphans++
 			return nil
 		}
-		if n := len(vals) - 3; vals[n] != "" {
-			ok, err := w.exists("SELECT 1 FROM device_profiles WHERE tenant_id = $1 AND id = $2", vals[n])
-			if err != nil {
-				return err
-			}
-			if !ok {
-				vals[n], vals[n+1], vals[n+2] = "", "", ""
-			}
+		if err := im.dropProfile(w, vals[len(vals)-3:]); err != nil {
+			return err
 		}
 		added, err := w.insertOne("doors", names(doorCols), vals)
 		if err != nil {

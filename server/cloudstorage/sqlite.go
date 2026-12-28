@@ -46,9 +46,10 @@ const (
 	LocationColumns = `id, name, kind, bucket, prefix, access, secret, key_email, created_at, created_by, updated_at, updated_by`
 	CopyColumns     = `id, client_id, location_id, source_kind, source_path, credential_id, prefix, direction, deletions,
 		conflicts, interval_s, window_from, window_to, rate_kbps, skip, max_delete_pct, paused, run_requested_at,
-		continue_requested_at, created_at, created_by, updated_at, updated_by`
+		continue_requested_at, created_at, created_by, updated_at, updated_by, profile_id, profile_item_id, profile_folder`
 	DriveColumns = `id, client_id, location_id, prefix, mount, read_only, cache_max_mb, cache_min_free_mb, cache_age_h,
-		save_after_s, fresh_s, all_users, created_at, created_by, updated_at, updated_by`
+		save_after_s, fresh_s, all_users, created_at, created_by, updated_at, updated_by, profile_id, profile_item_id,
+		profile_folder`
 	StatusColumns = `client_id, kind, id, info, seen_at, accept, accepted_at`
 )
 
@@ -348,6 +349,41 @@ func ensureShared(ctx context.Context, tx *sqlx.Tx, tid tenant.ID) error {
 	return err
 }
 
+// profileHas returns ErrProfileHas when clientID has the copy or drive (table) of mark already, else err, what
+// checkRefs said: the one it has would count as in the way.
+func profileHas(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, table, clientID string, mark ProfileMark, err error) error {
+	var overlap *PrefixOverlapError
+	if mark.ProfileID == "" || err != nil && !errors.As(err, &overlap) {
+		return err
+	}
+	var has bool
+	if err := tx.GetContext(ctx, &has, "SELECT EXISTS (SELECT 1 FROM "+table+" WHERE tenant_id = ? AND profile_id = ? AND profile_item_id = ? AND client_id = ?)",
+		tid, mark.ProfileID, mark.ProfileItemID, clientID); err != nil {
+		return err
+	}
+	if has {
+		return ErrProfileHas
+	}
+	return err
+}
+
+// unchanged reports whether the copy or drive id (table) was last updated at was (nil: whatever is); if so, it returns
+// err, what checkRefs said.
+func unchanged(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, table, id string, was *time.Time, err error) (bool, error) {
+	var overlap *PrefixOverlapError
+	if was == nil || err != nil && !errors.As(err, &overlap) {
+		return err == nil, err
+	}
+	var same bool
+	switch e := tx.GetContext(ctx, &same, "SELECT updated_at = ? FROM "+table+" WHERE tenant_id = ? AND id = ?", was.UTC(), tid, id); {
+	case errors.Is(e, sql.ErrNoRows) || e == nil && !same:
+		return false, nil
+	case e != nil:
+		return false, e
+	}
+	return err == nil, err
+}
+
 // ---- copies
 
 func (s *SQLiteStore) selectCopies(ctx context.Context, where string, args ...any) ([]Copy, error) {
@@ -407,13 +443,15 @@ func (s *SQLiteStore) InsertCopy(ctx context.Context, c *Copy) error {
 		return err
 	}
 	err = s.inTx(ctx, "insert storage copy", func(tx *sqlx.Tx) error {
-		if err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID, PlacementOfCopy(&in)); err != nil {
+		err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID, PlacementOfCopy(&in))
+		if err := profileHas(ctx, tx, tid, "storage_copies", in.ClientID, in.ProfileMark, err); err != nil {
 			return err
 		}
-		_, err := tx.NamedExecContext(ctx, `INSERT INTO storage_copies (tenant_id, `+CopyColumns+`) VALUES (:tenant_id, :id,
+		_, err = tx.NamedExecContext(ctx, `INSERT INTO storage_copies (tenant_id, `+CopyColumns+`) VALUES (:tenant_id, :id,
 			:client_id, :location_id, :source_kind, :source_path, :credential_id, :prefix, :direction, :deletions,
 			:conflicts, :interval_s, :window_from, :window_to, :rate_kbps, :skip, :max_delete_pct, :paused,
-			:run_requested_at, :continue_requested_at, :created_at, :created_by, :updated_at, :updated_by)`, r)
+			:run_requested_at, :continue_requested_at, :created_at, :created_by, :updated_at, :updated_by,
+			:profile_id, :profile_item_id, :profile_folder)`, r)
 		return err
 	})
 	if err != nil {
@@ -424,6 +462,14 @@ func (s *SQLiteStore) InsertCopy(ctx context.Context, c *Copy) error {
 }
 
 func (s *SQLiteStore) UpdateCopy(ctx context.Context, c *Copy) (bool, error) {
+	return s.updateCopy(ctx, c, nil)
+}
+
+func (s *SQLiteStore) UpdateCopyFrom(ctx context.Context, c *Copy, was time.Time) (bool, error) {
+	return s.updateCopy(ctx, c, &was)
+}
+
+func (s *SQLiteStore) updateCopy(ctx context.Context, c *Copy, was *time.Time) (bool, error) {
 	tid, err := tenantOf(ctx)
 	if err != nil {
 		return false, err
@@ -440,7 +486,8 @@ func (s *SQLiteStore) UpdateCopy(ctx context.Context, c *Copy) (bool, error) {
 	found := false
 	err = s.inTx(ctx, "update storage copy", func(tx *sqlx.Tx) error {
 		found = false
-		if err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID, PlacementOfCopy(&in)); err != nil {
+		err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID, PlacementOfCopy(&in))
+		if same, err := unchanged(ctx, tx, tid, "storage_copies", in.ID, was, err); err != nil || !same {
 			return err
 		}
 		res, err := tx.NamedExecContext(ctx, `UPDATE storage_copies SET location_id = :location_id, source_kind = :source_kind,
@@ -448,7 +495,7 @@ func (s *SQLiteStore) UpdateCopy(ctx context.Context, c *Copy) (bool, error) {
 			deletions = :deletions, conflicts = :conflicts, interval_s = :interval_s, window_from = :window_from,
 			window_to = :window_to, rate_kbps = :rate_kbps, skip = :skip, max_delete_pct = :max_delete_pct,
 			paused = :paused, run_requested_at = :run_requested_at, continue_requested_at = :continue_requested_at,
-			updated_at = :updated_at, updated_by = :updated_by
+			updated_at = :updated_at, updated_by = :updated_by, profile_folder = :profile_folder
 			WHERE tenant_id = :tenant_id AND client_id = :client_id AND id = :id`, r)
 		if err != nil {
 			return err
@@ -549,12 +596,14 @@ func (s *SQLiteStore) InsertDrive(ctx context.Context, d *Drive) error {
 	}
 	in.TenantID = tid
 	err = s.inTx(ctx, "insert storage drive", func(tx *sqlx.Tx) error {
-		if err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID, PlacementOfDrive(&in)); err != nil {
+		err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID, PlacementOfDrive(&in))
+		if err := profileHas(ctx, tx, tid, "storage_drives", in.ClientID, in.ProfileMark, err); err != nil {
 			return err
 		}
-		_, err := tx.NamedExecContext(ctx, `INSERT INTO storage_drives (tenant_id, `+DriveColumns+`) VALUES (:tenant_id, :id,
+		_, err = tx.NamedExecContext(ctx, `INSERT INTO storage_drives (tenant_id, `+DriveColumns+`) VALUES (:tenant_id, :id,
 			:client_id, :location_id, :prefix, :mount, :read_only, :cache_max_mb, :cache_min_free_mb, :cache_age_h,
-			:save_after_s, :fresh_s, :all_users, :created_at, :created_by, :updated_at, :updated_by)`, in)
+			:save_after_s, :fresh_s, :all_users, :created_at, :created_by, :updated_at, :updated_by,
+			:profile_id, :profile_item_id, :profile_folder)`, in)
 		return mountTaken(err)
 	})
 	if err != nil {
@@ -565,6 +614,14 @@ func (s *SQLiteStore) InsertDrive(ctx context.Context, d *Drive) error {
 }
 
 func (s *SQLiteStore) UpdateDrive(ctx context.Context, d *Drive) (bool, error) {
+	return s.updateDrive(ctx, d, nil)
+}
+
+func (s *SQLiteStore) UpdateDriveFrom(ctx context.Context, d *Drive, was time.Time) (bool, error) {
+	return s.updateDrive(ctx, d, &was)
+}
+
+func (s *SQLiteStore) updateDrive(ctx context.Context, d *Drive, was *time.Time) (bool, error) {
 	tid, err := tenantOf(ctx)
 	if err != nil {
 		return false, err
@@ -577,13 +634,14 @@ func (s *SQLiteStore) UpdateDrive(ctx context.Context, d *Drive) (bool, error) {
 	found := false
 	err = s.inTx(ctx, "update storage drive", func(tx *sqlx.Tx) error {
 		found = false
-		if err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID, PlacementOfDrive(&in)); err != nil {
+		err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID, PlacementOfDrive(&in))
+		if same, err := unchanged(ctx, tx, tid, "storage_drives", in.ID, was, err); err != nil || !same {
 			return err
 		}
 		res, err := tx.NamedExecContext(ctx, `UPDATE storage_drives SET location_id = :location_id, prefix = :prefix,
 			mount = :mount, read_only = :read_only, cache_max_mb = :cache_max_mb, cache_min_free_mb = :cache_min_free_mb,
 			cache_age_h = :cache_age_h, save_after_s = :save_after_s, fresh_s = :fresh_s, all_users = :all_users,
-			updated_at = :updated_at, updated_by = :updated_by
+			updated_at = :updated_at, updated_by = :updated_by, profile_folder = :profile_folder
 			WHERE tenant_id = :tenant_id AND client_id = :client_id AND id = :id`, in)
 		if err != nil {
 			return mountTaken(err)
