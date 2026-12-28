@@ -2,7 +2,7 @@
 title: "Almacenamiento en la nube"
 weight: 8
 slug: cloud-storage
-source_hash: 0527c3b5a0ca02a2dfd143859bd072d023a4069205d075ca0910efc8a1821b79
+source_hash: 39883d68e0507003f21ad2e8a17ee9246377bd40340560170d04c5190e621513
 ---
 {{< toc >}}
 
@@ -20,7 +20,8 @@ El almacenamiento en la nube conecta un dispositivo con un bucket de tu propio G
   programas del dispositivo abren y guardan archivos allí como en un disco local. Una caché en el disco del dispositivo
   hace que guardar sea rápido.
 
-Ambas se configuran en el sitio web, en la pestaña **Almacenamiento en la nube** del dispositivo. El trabajo lo hace el dispositivo.
+Ambas se configuran en el sitio web, en la pestaña **Almacenamiento en la nube** del dispositivo. El trabajo lo hace el dispositivo. Para
+dar las mismas copias y unidades en la nube a muchos dispositivos a la vez, usa un [perfil de dispositivos](/docs/devices/device-profiles/#cloud-storage).
 
 Para un único lugar de almacenamiento que compartan todos los sitios y todas las personas de la organización, y que las
 personas también abren como unidad en su propio ordenador, consulta el [almacenamiento

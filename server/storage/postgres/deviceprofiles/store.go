@@ -137,8 +137,8 @@ func (s *Store) Insert(ctx context.Context, p *deviceprofiles.Profile) error {
 		in.Position = has.Last + 1
 		r := deviceprofiles.ToRow(&in)
 		if _, err := tx.ExecContext(ctx, "INSERT INTO device_profiles (tenant_id, "+deviceprofiles.ProfileColumns+
-			") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
-			tid, r.ID, r.Name, r.Description, r.Position, r.Settings, r.Tunnels, r.CreatedAt, r.CreatedBy, r.UpdatedAt, r.UpdatedBy); err != nil {
+			") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+			tid, r.ID, r.Name, r.Description, r.Position, r.Settings, r.Tunnels, r.Storage, r.CreatedAt, r.CreatedBy, r.UpdatedAt, r.UpdatedBy); err != nil {
 			return err
 		}
 		return writeTargets(ctx, tx, tid, &in)
@@ -159,7 +159,7 @@ func (s *Store) Update(ctx context.Context, p *deviceprofiles.Profile) (bool, er
 	err := s.inTenant(ctx, func(tx *sqlx.Tx, tid string) error {
 		r := deviceprofiles.ToRow(&in)
 		res, err := tx.ExecContext(ctx, `UPDATE device_profiles SET name = $3, description = $4, settings = $5, updated_at = $6,
-			updated_by = $7, tunnels = $8 WHERE tenant_id = $1 AND id = $2`, tid, r.ID, r.Name, r.Description, r.Settings, r.UpdatedAt, r.UpdatedBy, r.Tunnels)
+			updated_by = $7, tunnels = $8, storage = $9 WHERE tenant_id = $1 AND id = $2`, tid, r.ID, r.Name, r.Description, r.Settings, r.UpdatedAt, r.UpdatedBy, r.Tunnels, r.Storage)
 		if err != nil {
 			return err
 		}

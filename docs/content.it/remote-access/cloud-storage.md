@@ -2,7 +2,7 @@
 title: "Archiviazione cloud"
 weight: 8
 slug: cloud-storage
-source_hash: 0527c3b5a0ca02a2dfd143859bd072d023a4069205d075ca0910efc8a1821b79
+source_hash: 39883d68e0507003f21ad2e8a17ee9246377bd40340560170d04c5190e621513
 ---
 {{< toc >}}
 
@@ -21,7 +21,8 @@ L’archiviazione cloud collega un dispositivo a un bucket del tuo Google Cloud 
   sul dispositivo vi aprono e salvano i file come su un disco locale. Una cache sul disco del dispositivo mantiene
   rapido il salvataggio.
 
-Entrambe si configurano sul sito, nella scheda **Archiviazione cloud** del dispositivo. Il lavoro lo fa il dispositivo.
+Entrambe si configurano sul sito, nella scheda **Archiviazione cloud** del dispositivo. Il lavoro lo fa il dispositivo. Per
+dare le stesse copie e unità cloud a molti dispositivi in una volta, usa un [profilo dei dispositivi](/docs/devices/device-profiles/#cloud-storage).
 
 Per un unico spazio di archiviazione condiviso da tutte le sedi e le persone dell’organizzazione, che le persone aprono
 anche come unità sul proprio computer, vedi l’[archiviazione condivisa](/docs/remote-access/shared-storage/). Anche copie

@@ -71,7 +71,8 @@ put:
     '400':
       description: >-
         Invalid. The code is `invalid_name`, `invalid_description`, `invalid_setting`, `invalid_tunnel`,
-        `tunnels_off`, `too_many_targets`, `unknown_group` or `unknown_client`
+        `tunnels_off`, `invalid_storage`, `device_folder`,
+        `unknown_location`, `storage_off`, `too_many_targets`, `unknown_group` or `unknown_client`
       content:
         application/json:
           schema:
@@ -105,8 +106,8 @@ delete:
     - Device Profiles
   summary: Delete a device profile
   description: >-
-    What it set is then set by the next profile, or by the device's rport.conf. The tunnels it made are
-    deleted. Administrators only. Written to the
+    What it set is then set by the next profile, or by the device's rport.conf. The tunnels, copies and cloud drives it made are
+    deleted; files stay. Administrators only. Written to the
     audit log.
   operationId: DeviceProfileDelete
   parameters:

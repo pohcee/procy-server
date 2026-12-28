@@ -41,7 +41,9 @@ type Profile struct {
 	ClientIDs      []string `json:"client_ids"`
 	Settings       Settings `json:"settings"`
 	// Tunnels are the tunnels between devices that each of its devices gets one of.
-	Tunnels   []Tunnel  `json:"tunnels"`
+	Tunnels []Tunnel `json:"tunnels"`
+	// Storage are the copies and cloud drives that each of its devices gets one of.
+	Storage   Storage   `json:"storage"`
 	CreatedAt time.Time `json:"created_at"`
 	CreatedBy string    `json:"created_by"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -138,6 +140,9 @@ func (p *Profile) Validate() error {
 	}
 	var err error
 	if p.Tunnels, err = validateTunnels(p.Tunnels); err != nil {
+		return err
+	}
+	if err := p.Storage.validate(); err != nil {
 		return err
 	}
 	return ValidateSettings(&p.Settings)

@@ -553,6 +553,15 @@ func (al *APIListener) auditStorage(req *http.Request, application, action, id, 
 	e.Save()
 }
 
+// managedStorage refuses a change of a copy or drive that a device profile made: the profile would undo it.
+func (al *APIListener) managedStorage(m cloudstorage.ProfileMark) error {
+	if m.ProfileID == "" || al.deviceProfiles == nil {
+		return nil
+	}
+	return errors2.APIError{Message: "this comes from a device profile; change it there", HTTPStatus: http.StatusConflict,
+		ErrCode: errCodeManagedByProfile}
+}
+
 // ---- device view, copies and drives
 
 // copyView is a copy as the API answers it.
@@ -561,6 +570,8 @@ type copyView struct {
 	ClientName   string                  `json:"client_name"`
 	LocationName string                  `json:"location_name"`
 	Status       cloudstorage.ItemStatus `json:"status"`
+	// ProfileName is the name of the device profile that made it (profile_id).
+	ProfileName string `json:"profile_name,omitempty"`
 }
 
 // driveView is a cloud drive as the API answers it.
@@ -569,6 +580,8 @@ type driveView struct {
 	ClientName   string                  `json:"client_name"`
 	LocationName string                  `json:"location_name"`
 	Status       cloudstorage.ItemStatus `json:"status"`
+	// ProfileName is the name of the device profile that made it (profile_id).
+	ProfileName string `json:"profile_name,omitempty"`
 }
 
 // clientStorageView is GET /clients/{id}/storage.
@@ -608,6 +621,7 @@ type storageViews struct {
 	sharedName string
 	// sharedProcy: shared storage is in Procy storage (its items' statuses are hidden)
 	sharedProcy bool
+	profiles    map[string]string // names of the device profiles, by id
 }
 
 func (al *APIListener) newStorageViews(ctx context.Context, clientID string) (*storageViews, error) {
@@ -620,7 +634,7 @@ func (al *APIListener) newStorageViews(ctx context.Context, clientID string) (*s
 		return nil, err
 	}
 	v := &storageViews{al: al, ctx: ctx, locations: map[string]cloudstorage.Location{},
-		statuses: map[string]map[string]*cloudstorage.Status{}, devices: map[string]cloudstorage.Device{}}
+		statuses: map[string]map[string]*cloudstorage.Status{}, devices: map[string]cloudstorage.Device{}, profiles: al.profileNames(ctx)}
 	for _, l := range locs {
 		v.locations[l.ID] = l
 	}
@@ -658,13 +672,13 @@ func (v *storageViews) status(clientID, kind, id string) *cloudstorage.Status {
 
 func (v *storageViews) copy(c cloudstorage.Copy) copyView {
 	dev := v.device(c.ClientID)
-	return copyView{Copy: c, ClientName: dev.Name, LocationName: v.locationName(c.LocationID),
+	return copyView{Copy: c, ClientName: dev.Name, LocationName: v.locationName(c.LocationID), ProfileName: v.profiles[c.ProfileID],
 		Status: v.hide(c.LocationID, cloudstorage.StatusView(cloudstorage.KindCopy, v.status(c.ClientID, cloudstorage.KindCopy, c.ID), dev))}
 }
 
 func (v *storageViews) drive(d cloudstorage.Drive) driveView {
 	dev := v.device(d.ClientID)
-	return driveView{Drive: d, ClientName: dev.Name, LocationName: v.locationName(d.LocationID),
+	return driveView{Drive: d, ClientName: dev.Name, LocationName: v.locationName(d.LocationID), ProfileName: v.profiles[d.ProfileID],
 		Status: v.hide(d.LocationID, cloudstorage.StatusView(cloudstorage.KindDrive, v.status(d.ClientID, cloudstorage.KindDrive, d.ID), dev))}
 }
 
@@ -824,22 +838,7 @@ func (al *APIListener) copyFromInput(req *http.Request, clientID string, old *cl
 	} else if old != nil {
 		c.Paused = old.Paused
 	}
-	if c.SourceKind == "" {
-		c.SourceKind = storage.SourceFolder
-	}
-	if c.Direction == "" {
-		c.Direction = storage.Upload
-	}
-	if c.Direction == storage.BothWays {
-		if c.Conflicts == "" {
-			c.Conflicts = storage.ConflictKeepBoth
-		}
-	} else if c.Deletions == "" {
-		c.Deletions = storage.DeletionsKeep
-	}
-	if c.IntervalS == 0 {
-		c.IntervalS = cloudstorage.DefaultIntervalS
-	}
+	c.SetDefaults()
 	switch { // left out of a PUT: unchanged
 	case in.Skip != nil:
 		c.Skip = *in.Skip
@@ -1061,12 +1060,16 @@ func (al *APIListener) handlePutCopy(w http.ResponseWriter, req *http.Request) {
 		al.jsonError(w, err)
 		return
 	}
+	if err := al.managedStorage(old.ProfileMark); err != nil {
+		al.jsonError(w, err)
+		return
+	}
 	c, err := al.copyFromInput(req, old.ClientID, old)
 	if err != nil {
 		al.jsonError(w, err)
 		return
 	}
-	c.ID, c.CreatedAt, c.CreatedBy = old.ID, old.CreatedAt, old.CreatedBy
+	c.ID, c.CreatedAt, c.CreatedBy, c.ProfileMark = old.ID, old.CreatedAt, old.CreatedBy, old.ProfileMark
 	c.RunRequestedAt, c.ContinueRequestedAt = old.RunRequestedAt, old.ContinueRequestedAt
 	c.UpdatedAt, c.UpdatedBy = time.Now().UTC(), user.Username
 	if err := al.checkSharedItem(ctx, c.LocationID, cloudstorage.PlacementOfCopy(c)); err != nil {
@@ -1095,6 +1098,10 @@ func (al *APIListener) handleDeleteCopy(w http.ResponseWriter, req *http.Request
 		al.jsonError(w, err)
 		return
 	}
+	if err := al.managedStorage(old.ProfileMark); err != nil {
+		al.jsonError(w, err)
+		return
+	}
 	found, err := al.storage.store.DeleteCopy(ctx, old.ClientID, old.ID)
 	if err != nil {
 		al.jsonError(w, err)
@@ -1119,32 +1126,34 @@ func (al *APIListener) handleCopyAction(action string) http.HandlerFunc {
 			al.jsonError(w, err)
 			return
 		}
-		c, err := al.copyOf(req)
-		if err != nil {
-			al.jsonError(w, err)
-			return
-		}
-		now := time.Now().UTC()
 		auditAction := auditlog.ActionUpdate
-		switch action {
-		case copyRun:
-			c.RunRequestedAt, auditAction = &now, auditlog.ActionRun
-		case copyContinue:
-			c.ContinueRequestedAt, auditAction = &now, auditlog.ActionContinue
-		case copyPause:
-			c.Paused, auditAction = true, auditlog.ActionPause
-		case copyResume:
-			c.Paused, auditAction = false, auditlog.ActionResume
-		}
-		c.UpdatedAt, c.UpdatedBy = now, user.Username
-		found, err := al.storage.store.UpdateCopy(ctx, c)
-		if err != nil {
-			al.writeStorageError(ctx, w, err)
-			return
-		}
-		if !found {
-			al.jsonError(w, errCopyNotFound)
-			return
+		var c *cloudstorage.Copy
+		// again when someone, or its device profile, changed the copy meanwhile: that change stays
+		for try, done := 0, false; !done; try++ {
+			if c, err = al.copyOf(req); err != nil {
+				al.jsonError(w, err)
+				return
+			}
+			if try == 5 {
+				al.jsonError(w, errors2.APIError{Message: "the copy was changed meanwhile: try again", HTTPStatus: http.StatusConflict})
+				return
+			}
+			now, was := time.Now().UTC(), c.UpdatedAt
+			switch action {
+			case copyRun:
+				c.RunRequestedAt, auditAction = &now, auditlog.ActionRun
+			case copyContinue:
+				c.ContinueRequestedAt, auditAction = &now, auditlog.ActionContinue
+			case copyPause:
+				c.Paused, auditAction = true, auditlog.ActionPause
+			case copyResume:
+				c.Paused, auditAction = false, auditlog.ActionResume
+			}
+			c.UpdatedAt, c.UpdatedBy = now, user.Username
+			if done, err = al.storage.store.UpdateCopyFrom(ctx, c, was); err != nil {
+				al.writeStorageError(ctx, w, err)
+				return
+			}
 		}
 		al.auditStorage(req, auditlog.ApplicationClientStorageCopy, auditAction, c.ID, c.ClientID, nil)
 		tid := requestTenant(ctx)
@@ -1179,20 +1188,9 @@ func (al *APIListener) driveFromInput(req *http.Request, clientID string, old *c
 	d := &cloudstorage.Drive{ClientID: clientID, LocationID: in.LocationID, Prefix: in.Prefix, Mount: strings.TrimSpace(in.Mount),
 		ReadOnly: in.ReadOnly, CacheMaxMB: in.CacheMaxMB, CacheMinFreeMB: cloudstorage.DefaultCacheMinFreeMB, CacheAgeH: in.CacheAgeH,
 		SaveAfterS: in.SaveAfterS, FreshS: in.FreshS, AllUsers: in.AllUsers == nil || *in.AllUsers}
-	if d.CacheMaxMB == 0 {
-		d.CacheMaxMB = cloudstorage.DefaultCacheMaxMB
-	}
+	d.SetDefaults()
 	if in.CacheMinFreeMB != nil {
 		d.CacheMinFreeMB = *in.CacheMinFreeMB
-	}
-	if d.CacheAgeH == 0 {
-		d.CacheAgeH = cloudstorage.DefaultCacheAgeH
-	}
-	if d.SaveAfterS == 0 {
-		d.SaveAfterS = cloudstorage.DefaultSaveAfterS
-	}
-	if d.FreshS == 0 {
-		d.FreshS = cloudstorage.DefaultFreshS
 	}
 	if d.Mount == "" {
 		m, err := al.freeDriveLetter(req.Context(), clientID, old)
@@ -1325,12 +1323,16 @@ func (al *APIListener) handlePutCloudDrive(w http.ResponseWriter, req *http.Requ
 		al.jsonError(w, err)
 		return
 	}
+	if err := al.managedStorage(old.ProfileMark); err != nil {
+		al.jsonError(w, err)
+		return
+	}
 	d, err := al.driveFromInput(req, old.ClientID, old)
 	if err != nil {
 		al.jsonError(w, err)
 		return
 	}
-	d.ID, d.CreatedAt, d.CreatedBy = old.ID, old.CreatedAt, old.CreatedBy
+	d.ID, d.CreatedAt, d.CreatedBy, d.ProfileMark = old.ID, old.CreatedAt, old.CreatedBy, old.ProfileMark
 	d.UpdatedAt, d.UpdatedBy = time.Now().UTC(), user.Username
 	if err := al.checkSharedItem(ctx, d.LocationID, cloudstorage.PlacementOfDrive(d)); err != nil {
 		al.writeStorageError(ctx, w, err)
@@ -1355,6 +1357,10 @@ func (al *APIListener) handleDeleteCloudDrive(w http.ResponseWriter, req *http.R
 	ctx := req.Context()
 	old, err := al.driveOf(req)
 	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	if err := al.managedStorage(old.ProfileMark); err != nil {
 		al.jsonError(w, err)
 		return
 	}

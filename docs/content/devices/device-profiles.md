@@ -8,11 +8,13 @@ slug: device-profiles
 A device profile sets things on many devices at once. You keep it in Procy instead of in each device's `rport.conf`,
 choose which [device groups](/docs/devices/client-groups/) it is for, and Procy sends it to their devices within
 seconds, without a restart. A device that joins a group later gets the same. Profiles set how devices are
-[monitored](/docs/devices/monitoring/) and which [tunnels between
-devices](/docs/remote-access/tunnels-between-devices/) they have.
+[monitored](/docs/devices/monitoring/), and which [tunnels between
+devices](/docs/remote-access/tunnels-between-devices/), copies and [cloud
+drives](/docs/remote-access/cloud-storage/) they have.
 
 Devices need the Procy client 0.47.0, and you need server 0.47.0 if you host it yourself. Devices with older clients keep
-working with their `rport.conf`. Tunnels in profiles need server 0.48.0, and no newer client.
+working with their `rport.conf`. Tunnels in profiles need server 0.48.0, and no newer client. Copies and cloud
+drives in profiles need server 0.49.0, and the client 0.44.0.
 
 ## Create a profile
 
@@ -21,7 +23,7 @@ Administrators find the profiles under **Settings → Device profiles**.
 1. Click **Add profile** and give it a name.
 2. Choose the device groups it is for. You can add single devices too.
 3. Tick what the profile sets. What you don't tick is left to the next profile and to each device's `rport.conf`.
-4. Add [tunnels](#tunnels) if the devices need them.
+4. Add [tunnels](#tunnels), and [copies and cloud drives](#cloud-storage), if the devices need them.
 5. Click **Create profile**. Open it from the list to see how it stands on each of its
    devices.
 
@@ -79,6 +81,49 @@ The profile's page shows each device's tunnel, or why it has none:
 - **The entry device has the most tunnels this server allows**: 50 unless the server sets something else
   ([`max_per_client`](/docs/remote-access/tunnels-between-devices/#limits)). Use another entry device for some of the devices.
 - **The device at the other end no longer exists**: choose another one in the profile.
+
+## Cloud storage
+
+A profile can give each of its devices [copies](/docs/remote-access/cloud-storage/#copies) and [cloud
+drives](/docs/remote-access/cloud-storage/#cloud-drives), into a storage location or into [shared
+storage](/docs/remote-access/shared-storage/). For example, every branch office copies `D:\Exports` to the same bucket,
+each into a folder of its own. Click **Add copy** or **Add cloud drive** in the profile. The settings are those of a
+single device's copy or drive, except for these:
+
+- **Folder in the location**: `{device}` stands for each device's own folder. It must be one of the folders when the
+  devices write there, so that they don't overwrite each other's files: `{device}/Exports/` becomes `branch-12/Exports/`
+  on the device "branch-12". Without it, all devices use the same folder, which only a Download copy and a read-only
+  drive can.
+- **Folder on each device**: a Windows folder such as `D:\Exports`, or one such as `/srv/exports` for the other devices.
+  For a group with both, add one copy for each. Saved shared drives can't be used, since they belong to one device.
+- **First free drive letter**: each Windows device gets the first letter from Z: down that no other cloud drive of it has.
+  Procy can't see which other letters are taken there. Choose a letter if it must be the same on every device.
+
+A device's folder gets the device's name when its copy or drive is made, or the name with a number if another copy or
+drive uses that folder already. It stays the same when you rename the device later.
+
+A folder that a device wrote to stays that device's, also after you remove the device from the profile or delete it. Another
+device with the same name gets a folder with a number, so it never mixes its files with those of the first.
+
+These are ordinary copies and cloud drives: each is on the **Cloud storage** tab of its device, where you can also run or
+pause a copy. You change and delete them in the profile only. Those of several profiles add up, and the ones that you
+created yourself stay as they are.
+
+{{< hint type=important >}}
+When a device leaves the profile, or you delete the copy, the drive or the profile, the copy stops, and the drive is
+removed after the files that wait were uploaded. All other files stay, on the device and in the bucket.
+{{< /hint >}}
+
+The profile's page shows how each device's copy or drive is doing, or why it has none:
+
+- **Another copy or cloud drive uses this folder of the storage location**: see [one folder, one
+  writer](/docs/remote-access/cloud-storage/#one-folder-one-writer). Choose another folder in the profile.
+- **Another cloud drive of the device has this drive letter or folder**: change one of the two.
+- **This folder is for another operating system**, or **this isn't a Windows device**: nothing to do if the group has both
+  kinds of devices.
+- **The storage location no longer exists, or shared storage is turned off**: choose another one in the profile.
+- **The Procy client on this device doesn't take cloud storage**: update it, or remove `enabled = false` under
+  [`[storage]`](/docs/devices/cloud-storage/) in its `rport.conf`.
 
 ## Which setting counts
 
@@ -144,7 +189,7 @@ curl -s -u admin@example.com:$TOKEN -X POST https://procy.sh/api/v1/device-profi
   }'
 ```
 
-`PUT /api/v1/device-profiles/{id}` replaces a profile (send the `id` of each tunnel back, or the devices get new
-tunnels), `PUT /api/v1/device-profiles-order` changes the order, and
+`PUT /api/v1/device-profiles/{id}` replaces a profile (send the `id` of each tunnel, copy and cloud drive back, or
+the devices get new ones), `PUT /api/v1/device-profiles-order` changes the order, and
 `/api/v1/clients/{client_id}/settings` has the settings of one device. See the [API reference](/docs/api/). Changes are
 in the audit log.

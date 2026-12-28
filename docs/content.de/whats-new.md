@@ -2,7 +2,7 @@
 title: "Neuigkeiten in Procy"
 weight: 5
 slug: whats-new
-source_hash: 7396c59b5045e9614167496b46e0d3a4af18bc0d1a68ef9791675ac678a8c492
+source_hash: 4da891040f99c8667bfae2887580eeca3c34800ddd861b0803dac65c13ab718f
 ---
 {{< toc >}}
 
@@ -11,6 +11,13 @@ Clients und Geräte funktionieren mit jeder hier aufgeführten Änderung weiter:
 steht das dabei.
 
 ## Dezember 2026 {#december-2026}
+
+### Geräteprofile: Kopien und Cloud-Laufwerke für jedes Gerät {#device-profiles-copies-and-cloud-drives-for-each-device}
+
+Ein [Geräteprofil](/docs/devices/device-profiles/#cloud-storage) kann jetzt jedem seiner Geräte Kopien in den Cloud-Speicher und
+Cloud-Laufwerke geben: einmal eingerichtet, für alle Geräte einer Gruppe und für die, die später dazukommen. Jedes Gerät, das
+schreibt, erhält einen eigenen Ordner im Speicherort. Nötig sind Server 0.49.0, wenn Sie ihn selbst hosten, und der
+Procy-Client 0.44.0 auf den Geräten.
 
 ### Geräteprofile: ein Tunnel für jedes Gerät {#device-profiles-a-tunnel-for-each-device}
 

@@ -214,7 +214,8 @@ func TestOverlapWaitsForTheLocation(t *testing.T) {
 		_, err := tx.NamedExecContext(ctxA, `INSERT INTO storage_copies (tenant_id, `+cloudstorage.CopyColumns+`) VALUES (:tenant_id,
 			:id, :client_id, :location_id, :source_kind, :source_path, :credential_id, :prefix, :direction, :deletions,
 			:conflicts, :interval_s, :window_from, :window_to, :rate_kbps, :skip, :max_delete_pct, :paused,
-			:run_requested_at, :continue_requested_at, :created_at, :created_by, :updated_at, :updated_by)`, r)
+			:run_requested_at, :continue_requested_at, :created_at, :created_by, :updated_at, :updated_by,
+			:profile_id, :profile_item_id, :profile_folder)`, r)
 		return err
 	}))
 	select {
@@ -260,7 +261,8 @@ func TestOverlapWaitsForTheLocation(t *testing.T) {
 		_, err = tx.NamedExecContext(ctxA, `INSERT INTO storage_copies (tenant_id, `+cloudstorage.CopyColumns+`) VALUES (:tenant_id,
 			:id, :client_id, :location_id, :source_kind, :source_path, :credential_id, :prefix, :direction, :deletions,
 			:conflicts, :interval_s, :window_from, :window_to, :rate_kbps, :skip, :max_delete_pct, :paused,
-			:run_requested_at, :continue_requested_at, :created_at, :created_by, :updated_at, :updated_by)`, r)
+			:run_requested_at, :continue_requested_at, :created_at, :created_by, :updated_at, :updated_by,
+			:profile_id, :profile_item_id, :profile_folder)`, r)
 		return err
 	}))
 	select {

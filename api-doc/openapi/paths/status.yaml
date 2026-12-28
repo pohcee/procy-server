@@ -230,6 +230,11 @@ get:
                         description: >-
                           Device profiles have tunnels between devices (`tunnels` in `/device-profiles`). Present only
                           when true.
+                      profile_storage:
+                        type: boolean
+                        description: >-
+                          Device profiles have copies and cloud drives (`storage` in `/device-profiles`). Present only
+                          when true.
                       device_access:
                         type: boolean
                         description: >-

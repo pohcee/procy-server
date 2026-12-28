@@ -2,7 +2,7 @@
 title: "Armazenamento em nuvem"
 weight: 8
 slug: cloud-storage
-source_hash: 0527c3b5a0ca02a2dfd143859bd072d023a4069205d075ca0910efc8a1821b79
+source_hash: 39883d68e0507003f21ad2e8a17ee9246377bd40340560170d04c5190e621513
 ---
 {{< toc >}}
 
@@ -21,7 +21,8 @@ O armazenamento em nuvem conecta um dispositivo a um bucket do seu próprio Goog
   do dispositivo abrem e salvam arquivos ali como em um disco local. Um cache no disco do dispositivo mantém o
   salvamento rápido.
 
-As duas coisas são configuradas no site, na aba **Armazenamento em nuvem** do dispositivo. O dispositivo faz o trabalho.
+As duas coisas são configuradas no site, na aba **Armazenamento em nuvem** do dispositivo. O dispositivo faz o trabalho. Para
+dar as mesmas cópias e unidades na nuvem a muitos dispositivos de uma vez, use um [perfil de dispositivos](/docs/devices/device-profiles/#cloud-storage).
 
 Para um só lugar de armazenamento que todos os locais físicos e pessoas da organização compartilham, e que as pessoas
 também abrem como unidade no próprio computador, veja [armazenamento compartilhado](/docs/remote-access/shared-storage/).

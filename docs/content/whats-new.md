@@ -10,6 +10,13 @@ working with every change listed here: where a feature needs a newer client, it 
 
 ## December 2026
 
+### Device profiles: copies and cloud drives for each device
+
+A [device profile](/docs/devices/device-profiles/#cloud-storage) can now give each of its devices copies to cloud storage
+and cloud drives: set up once, for all devices of a group and those that join it later. Each device that writes gets a
+folder of its own in the storage location. It needs server 0.49.0 if you host it yourself, and the Procy client 0.44.0 on
+the devices.
+
 ### Device profiles: a tunnel for each device
 
 A [device profile](/docs/devices/device-profiles/#tunnels) can now give each of its devices a tunnel between devices: from

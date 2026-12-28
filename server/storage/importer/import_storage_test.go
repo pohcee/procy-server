@@ -13,6 +13,8 @@ import (
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/cloudstorage"
 	"github.com/pohcee/procy-server/server/cloudstorage/storetest"
+	"github.com/pohcee/procy-server/server/deviceprofiles"
+	profiletest "github.com/pohcee/procy-server/server/deviceprofiles/storetest"
 	"github.com/pohcee/procy-server/server/repotest"
 	pgcloudstorage "github.com/pohcee/procy-server/server/storage/postgres/cloudstorage"
 	"github.com/pohcee/procy-server/server/storage/postgres/pgtest"
@@ -21,7 +23,7 @@ import (
 )
 
 // writeStorage writes a location of each access mode with a copy and a drive of c1, and a copy of a device that the
-// target won't have; secret is the key of the key-mode location as stored. It returns the locations, copy and drive.
+// target won't have; the copy is of a device profile, the drive of one that is gone; secret is the key of the key-mode location as stored. It returns the locations, copy and drive.
 func writeStorage(t *testing.T, d *dataDir, secret string) ([]cloudstorage.Location, cloudstorage.Copy, cloudstorage.Drive) {
 	t.Helper()
 	at := time.Date(2026, 12, 1, 2, 3, 4, 0, time.UTC)
@@ -38,14 +40,20 @@ func writeStorage(t *testing.T, d *dataDir, secret string) ([]cloudstorage.Locat
 		s := cloudstorage.NewSQLiteStore(db, testLog)
 		require.NoError(t, s.InsertLocation(ctxDefault, &byDevice))
 		require.NoError(t, s.InsertLocation(ctxDefault, &withKey))
+		p := profiletest.NewProfile("Sites", nil, []string{"c1"})
+		require.NoError(t, deviceprofiles.NewSQLiteStore(db, testLog).Insert(ctxDefault, p))
 		cp = *storetest.NewCopy("c1", withKey.ID)
+		cp.ProfileMark = cloudstorage.ProfileMark{ProfileID: p.ID, ProfileItemID: "item", ProfileFolder: "web-01"}
 		run := at.Add(time.Hour)
 		cp.RunRequestedAt = &run
 		require.NoError(t, s.InsertCopy(ctxDefault, &cp))
 		dr = *storetest.NewDrive("c1", byDevice.ID, "Z:")
+		dr.ProfileMark = cloudstorage.ProfileMark{ProfileID: "gone", ProfileItemID: "item", ProfileFolder: "web-01"}
 		require.NoError(t, s.InsertDrive(ctxDefault, &dr))
 		require.NoError(t, s.InsertCopy(ctxDefault, storetest.NewCopy("gone", byDevice.ID)))
-		_, err := s.SaveReport(ctxDefault, "c1", []cloudstorage.Status{{Kind: cloudstorage.KindDevice, ID: "c1", Info: []byte(`{}`)}})
+		_, err := s.ClaimFolder(ctxDefault, &cloudstorage.Folder{LocationID: withKey.ID, Name: "web-02", ClientID: "gone", CreatedAt: at})
+		require.NoError(t, err)
+		_, err = s.SaveReport(ctxDefault, "c1", []cloudstorage.Status{{Kind: cloudstorage.KindDevice, ID: "c1", Info: []byte(`{}`)}})
 		require.NoError(t, err)
 		// the device the target won't have
 		_, err = db.Exec("DELETE FROM clients WHERE id = 'gone'")
@@ -82,14 +90,21 @@ func TestImportStorage(t *testing.T) {
 	gotCopy, err := s.GetCopy(ctxDefault, "c1", cp.ID)
 	require.NoError(t, err)
 	require.NotNil(t, gotCopy)
+	assert.Equal(t, cp.ProfileMark, gotCopy.ProfileMark)
 	sameJSON(t, cp, *gotCopy)
 	gotDrive, err := s.GetDrive(ctxDefault, "c1", dr.ID)
 	require.NoError(t, err)
 	require.NotNil(t, gotDrive)
+	assert.Empty(t, gotDrive.ProfileMark, "its profile is gone: people keep it now")
+	dr.ProfileMark = cloudstorage.ProfileMark{}
 	sameJSON(t, dr, *gotDrive)
 	st, err := s.ListStatus(ctxDefault, "")
 	require.NoError(t, err)
 	assert.Empty(t, st, "statuses are not imported")
+	folders, err := s.ListFolders(ctxDefault)
+	require.NoError(t, err)
+	require.Len(t, folders, 1, "also of a device that is gone")
+	assert.Equal(t, []string{locs[1].ID, "web-02", "gone"}, []string{folders[0].LocationID, folders[0].Name, folders[0].ClientID})
 
 	rep = run(t, pg, Options{From: d.dir})
 	want(t, rep, entStorageLocations, 2, 0, 2, 0)

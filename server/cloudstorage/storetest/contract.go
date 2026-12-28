@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -96,6 +97,86 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		} {
 			assert.Error(t, call(), name)
 		}
+	})
+
+	t.Run("folders of devices", func(t *testing.T) {
+		s := setup(t).Storage
+		l := NewLocation("Archive", "example-archive")
+		require.NoError(t, s.InsertLocation(a, l))
+		f := cloudstorage.Folder{LocationID: l.ID, Parent: "offices/", Name: "site-1", ClientID: "c1", CreatedAt: l.CreatedAt}
+		claim := func(ctx context.Context, change func(f *cloudstorage.Folder), want bool) {
+			t.Helper()
+			g := f
+			change(&g)
+			ok, err := s.ClaimFolder(ctx, &g)
+			require.NoError(t, err)
+			assert.Equal(t, want, ok)
+		}
+		claim(a, func(*cloudstorage.Folder) {}, true)
+		claim(a, func(*cloudstorage.Folder) {}, true)
+		claim(a, func(g *cloudstorage.Folder) { g.ClientID = "c2" }, false)
+		claim(b, func(g *cloudstorage.Folder) { g.ClientID = "c2" }, true)
+		claim(a, func(g *cloudstorage.Folder) { g.ClientID, g.LocationID = "gone", cloudstorage.SharedID }, true)
+		list, err := s.ListFolders(a)
+		require.NoError(t, err)
+		require.Len(t, list, 2)
+		i := slices.IndexFunc(list, func(g cloudstorage.Folder) bool { return g.LocationID == l.ID })
+		assert.True(t, f.CreatedAt.Equal(list[i].CreatedAt))
+		list[i].CreatedAt = f.CreatedAt
+		assert.Equal(t, f, list[i])
+		_, err = s.DeleteLocation(a, l.ID)
+		require.NoError(t, err)
+		list, err = s.ListFolders(a)
+		require.NoError(t, err)
+		assert.Len(t, list, 1, "of the location that is left")
+		list, err = s.ListFolders(b)
+		require.NoError(t, err)
+		assert.Len(t, list, 1, "of the other tenant")
+	})
+	t.Run("of a device profile", func(t *testing.T) {
+		s := setup(t).Storage
+		l := NewLocation("Archive", "example-archive")
+		require.NoError(t, s.InsertLocation(a, l))
+		mark := cloudstorage.ProfileMark{ProfileID: "p", ProfileItemID: "i", ProfileFolder: "site-1"}
+		c, d := NewCopy("c1", l.ID), DriveInFolder(NewDrive("c1", l.ID, "Z:"), "elsewhere/")
+		c.ProfileMark, d.ProfileMark = mark, mark
+		require.NoError(t, s.InsertCopy(a, c))
+		require.NoError(t, s.InsertDrive(a, d))
+		c2, d2 := *c, *d
+		c2.ID, d2.ID = "", ""
+		assert.ErrorIs(t, s.InsertCopy(a, &c2), cloudstorage.ErrProfileHas, "before its folder counts as used")
+		assert.ErrorIs(t, s.InsertDrive(a, &d2), cloudstorage.ErrProfileHas, "before its mount counts as taken")
+		c2.Prefix = "third/"
+		assert.ErrorIs(t, s.InsertCopy(a, &c2), cloudstorage.ErrProfileHas)
+		c2.ClientID = "c2"
+		require.NoError(t, s.InsertCopy(a, &c2), "of another device")
+
+		was := c.UpdatedAt
+		c.Prefix, c.ProfileFolder, c.UpdatedAt = "site-2/", "site-2", was.Add(time.Second)
+		ok, err := s.UpdateCopyFrom(a, c, was)
+		require.NoError(t, err)
+		assert.True(t, ok)
+		got, err := s.GetCopy(a, "c1", c.ID)
+		require.NoError(t, err)
+		assert.Equal(t, c, got)
+		late := *c
+		late.Prefix = c2.Prefix
+		ok, err = s.UpdateCopyFrom(a, &late, was)
+		require.NoError(t, err, "a change since goes before a folder in the way")
+		assert.False(t, ok)
+		_, err = s.UpdateCopyFrom(a, &late, c.UpdatedAt)
+		assert.ErrorIs(t, err, cloudstorage.ErrPrefixOverlap)
+
+		was = d.UpdatedAt
+		d.Mount, d.UpdatedAt = "Y:", was.Add(time.Second)
+		for _, want := range []bool{true, false} {
+			ok, err = s.UpdateDriveFrom(a, d, was)
+			require.NoError(t, err)
+			assert.Equal(t, want, ok)
+		}
+		dgot, err := s.GetDrive(a, "c1", d.ID)
+		require.NoError(t, err)
+		assert.Equal(t, d, dgot)
 	})
 
 	t.Run("locations", func(t *testing.T) {

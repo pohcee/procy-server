@@ -2,7 +2,7 @@
 title: "Stockage cloud"
 weight: 8
 slug: cloud-storage
-source_hash: 0527c3b5a0ca02a2dfd143859bd072d023a4069205d075ca0910efc8a1821b79
+source_hash: 39883d68e0507003f21ad2e8a17ee9246377bd40340560170d04c5190e621513
 ---
 {{< toc >}}
 
@@ -21,7 +21,8 @@ Le stockage cloud relie un appareil à un bucket de votre propre Google Cloud St
   programmes de l’appareil y ouvrent et y enregistrent des fichiers comme sur un disque local. Un cache sur le disque de
   l’appareil garde l’enregistrement rapide.
 
-Les deux se configurent sur le site web, dans l’onglet **Stockage cloud** de l’appareil. C’est l’appareil qui fait le travail.
+Les deux se configurent sur le site web, dans l’onglet **Stockage cloud** de l’appareil. C’est l’appareil qui fait le travail. Pour
+donner les mêmes copies et lecteurs cloud à de nombreux appareils à la fois, utilisez un [profil d’appareils](/docs/devices/device-profiles/#cloud-storage).
 
 Pour un seul lieu de stockage que partagent tous les sites et toutes les personnes de l’organisation, et que chacun
 ouvre aussi comme lecteur sur son propre ordinateur, voir le [stockage partagé](/docs/remote-access/shared-storage/).

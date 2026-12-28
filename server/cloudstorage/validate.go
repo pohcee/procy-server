@@ -181,6 +181,59 @@ func checkAbsolute(p string) error {
 	return nil
 }
 
+// SetDefaults fills in what c leaves out, but for its folder in the location, Skip and MaxDeletePct (0 is a value).
+func (c *Copy) SetDefaults() {
+	if c.SourceKind == "" {
+		c.SourceKind = storage.SourceFolder
+	}
+	if c.Direction == "" {
+		c.Direction = storage.Upload
+	}
+	if c.Direction == storage.BothWays {
+		if c.Conflicts == "" {
+			c.Conflicts = storage.ConflictKeepBoth
+		}
+	} else if c.Deletions == "" {
+		c.Deletions = storage.DeletionsKeep
+	}
+	if c.IntervalS == 0 {
+		c.IntervalS = DefaultIntervalS
+	}
+}
+
+// SetDefaults fills in what d leaves out, but for Mount and CacheMinFreeMB (0 is a value).
+func (d *Drive) SetDefaults() {
+	if d.CacheMaxMB == 0 {
+		d.CacheMaxMB = DefaultCacheMaxMB
+	}
+	if d.CacheAgeH == 0 {
+		d.CacheAgeH = DefaultCacheAgeH
+	}
+	if d.SaveAfterS == 0 {
+		d.SaveAfterS = DefaultSaveAfterS
+	}
+	if d.FreshS == 0 {
+		d.FreshS = DefaultFreshS
+	}
+}
+
+// maxFolderName is the most characters FolderName leaves.
+const maxFolderName = 64
+
+// FolderName is name (of a device) as the name of a folder in a location, that Windows takes too; "" when nothing usable is left.
+func FolderName(name string) string {
+	name = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if strings.ContainsRune(`/\:*?"<>|`, r) || unicode.IsControl(r) || r == utf8.RuneError {
+			return '-'
+		}
+		return r
+	}, strings.TrimSpace(name)))
+	if r := []rune(name); len(r) > maxFolderName {
+		name = strings.TrimSpace(string(r[:maxFolderName]))
+	}
+	return strings.TrimRight(name, ". ")
+}
+
 // Validate normalizes c and checks it (not its ID, client, location or credential, or times). Defaults are the API's
 // to fill in.
 func (c *Copy) Validate() error {

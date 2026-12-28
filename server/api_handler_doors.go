@@ -533,15 +533,7 @@ func (al *APIListener) nameProfiles(ctx context.Context, list []doorView) {
 	if al.deviceProfiles == nil || !slices.ContainsFunc(list, func(v doorView) bool { return v.ProfileID != "" }) {
 		return
 	}
-	profiles, err := al.deviceProfiles.Store().List(ctx)
-	if err != nil {
-		al.Errorf("tunnels between devices: names of their device profiles: %v", err)
-		return
-	}
-	names := map[string]string{}
-	for _, p := range profiles {
-		names[p.ID] = p.Name
-	}
+	names := al.profileNames(ctx)
 	for i := range list {
 		list[i].ProfileName = names[list[i].ProfileID]
 	}
@@ -553,7 +545,7 @@ func (al *APIListener) managedDoor(d *doors.Door) error {
 		return nil
 	}
 	return errors2.APIError{Message: "this tunnel comes from a device profile; change it there", HTTPStatus: http.StatusConflict,
-		ErrCode: "managed_by_profile"}
+		ErrCode: errCodeManagedByProfile}
 }
 
 func (al *APIListener) doorViewWith(ctx context.Context, d doors.Door, s doors.StatusView) doorView {

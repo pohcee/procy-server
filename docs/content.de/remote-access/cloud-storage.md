@@ -2,7 +2,7 @@
 title: "Cloud-Speicher"
 weight: 8
 slug: cloud-storage
-source_hash: 0527c3b5a0ca02a2dfd143859bd072d023a4069205d075ca0910efc8a1821b79
+source_hash: 39883d68e0507003f21ad2e8a17ee9246377bd40340560170d04c5190e621513
 ---
 {{< toc >}}
 
@@ -21,7 +21,8 @@ Cloud-Speicher verbindet ein Gerät mit einem Bucket in Ihrem eigenen Google Clo
   Bucket ist. Programme auf dem Gerät öffnen und speichern Dateien dort wie auf einer lokalen Festplatte. Ein Cache auf
   der Festplatte des Geräts hält das Speichern schnell.
 
-Beides richten Sie auf der Website ein, auf dem Tab **Cloud-Speicher** des Geräts. Die Arbeit erledigt das Gerät.
+Beides richten Sie auf der Website ein, auf dem Tab **Cloud-Speicher** des Geräts. Die Arbeit erledigt das Gerät. Um vielen Geräten
+auf einmal dieselben Kopien und Cloud-Laufwerke zu geben, verwenden Sie ein [Geräteprofil](/docs/devices/device-profiles/#cloud-storage).
 
 Für einen Speicherplatz, den alle Standorte und Personen der Organisation teilen und den Personen auch als Laufwerk auf
 ihrem eigenen Computer öffnen, siehe [Gemeinsamer Speicher](/docs/remote-access/shared-storage/). Auch Kopien und

@@ -1,7 +1,7 @@
 package importer
 
 var (
-	deviceProfileCols = []col{c("id", kText), c("name", kText), c("description", kText), c("position", kInt), c("settings", kText), c("tunnels", kText),
+	deviceProfileCols = []col{c("id", kText), c("name", kText), c("description", kText), c("position", kInt), c("settings", kText), c("tunnels", kText), c("storage", kText),
 		c("created_at", kTime), c("created_by", kText), c("updated_at", kTime), c("updated_by", kText)}
 	deviceProfileTargetCols = []col{c("profile_id", kText), c("id", kText), c("kind", kText)}
 	deviceSettingsCols      = []col{c("client_id", kText), c("settings", kText), c("updated_at", kTime), c("updated_by", kText)}
