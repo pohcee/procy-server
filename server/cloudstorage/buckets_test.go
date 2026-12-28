@@ -19,6 +19,7 @@ import (
 	"github.com/pohcee/procy-server/share/storage"
 	"github.com/pohcee/procy-server/share/storage/gcs"
 	"github.com/pohcee/procy-server/share/storage/gcs/gcstest"
+	"github.com/pohcee/procy-server/share/tenant"
 )
 
 // No t.Parallel here: gcstest.UseForAuth changes package variables of gcs.
@@ -94,6 +95,24 @@ func procyHarness(t *testing.T) (*harness, *gcstest.Fake, *cloudstorage.Service)
 		Backups: h.store.Backups()})
 	require.NoError(t, err)
 	return h, f, svc
+}
+
+// An organization id that isn't its own label value can't use a location without a key: "Acme" would match the label
+// of "acme".
+func TestProcyLocationNeedsLabelValueID(t *testing.T) {
+	_, f, svc := procyHarness(t)
+	f.SetLabels(map[string]string{"procy-organization": "acme"})
+	l := storetest.NewAddOnly("Theirs", f.Bucket)
+	l.Access, l.Secret = cloudstorage.AccessProcy, ""
+
+	require.NoError(t, svc.CheckProcyLocation(tenant.WithID(context.Background(), "acme"), l))
+	for _, id := range []tenant.ID{"Acme", "ACME", "acme.corp", tenant.ID(strings.Repeat("a", 64))} {
+		ctx := tenant.WithID(context.Background(), id)
+		assert.ErrorIs(t, svc.CheckProcyLocation(ctx, l), cloudstorage.ErrNoLabelValue, id)
+		res := svc.CheckLocation(ctx, l)
+		assert.Contains(t, res.Error, "isn't one", id)
+		assert.False(t, res.Read, id)
+	}
 }
 
 func TestProcyLocationNeedsLabel(t *testing.T) {
