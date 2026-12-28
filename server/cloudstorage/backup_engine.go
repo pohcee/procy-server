@@ -38,8 +38,6 @@ const (
 	verifyClaim = 15 * time.Minute
 	// deleteClaim is the same for deleting a set.
 	deleteClaim = 15 * time.Minute
-	// startWithin: a run the device didn't start within this fails (a new one may be asked for).
-	startWithin = 24 * time.Hour
 	// MaxSetObjects is the most objects of a set the server checks and records.
 	MaxSetObjects = 200000
 )
@@ -107,11 +105,17 @@ func (s *Service) processBackup(ctx context.Context, clientID, id string, rep *s
 	}
 	switch rep.State {
 	case storage.BackupRunning:
-		if r.State != RunRequested {
-			return nil
+		msg := truncate(rep.Message, maxMessage)
+		switch {
+		case r.State == RunRequested:
+			r.State, r.StartedAt = RunRunning, &now
+		case r.State != RunRunning || (r.Message == msg && r.Set == rep.Set):
+			return nil // nothing new: no write for each report
 		}
-		r.State, r.StartedAt, r.Set = RunRunning, &now, rep.Set
-		_, err := s.o.Backups.UpdateRun(ctx, &r, []string{RunRequested}, nil)
+		// the run (and a schedule's job) stays running while the device waits to try again after an error; its
+		// message says so
+		r.Set, r.Message = rep.Set, msg
+		_, err := s.o.Backups.UpdateRun(ctx, &r, []string{RunRequested, RunRunning}, nil)
 		return err
 	case storage.BackupFailed:
 		return end(RunFailed, rep.Set, nonEmpty(rep.Message, "the device couldn't copy the set"))
@@ -356,8 +360,8 @@ func (s *Service) deleteSet(ctx context.Context, id string) error {
 
 // ---- periodic work
 
-// RunBackups does the periodic backup work every minute until ctx ends: runs whose report was missed, runs the
-// device never started, deletions due, late backups and their alerts. Per tenant, one process at a time (a lease).
+// RunBackups does the periodic backup work every minute until ctx ends: runs whose report was missed (a run waits for
+// a device that isn't connected until it connects), deletions due, late backups and their alerts. Per tenant, one process at a time (a lease).
 func (s *Service) RunBackups(ctx context.Context) {
 	if s.o.Backups == nil {
 		return
@@ -397,27 +401,10 @@ func (s *Service) backupWork(ctx context.Context, tid tenant.ID) {
 	}
 	for _, r := range runs {
 		s.ProcessBackup(ctx, "", r.BackupID, nil)
-		s.expireRun(ctx, r)
 	}
 	s.DeleteDue(ctx)
 	s.markLate(ctx, tid)
 	s.SendAlerts(ctx)
-}
-
-// expireRun fails a run the device didn't start within startWithin, so that a new one can be asked for.
-func (s *Service) expireRun(ctx context.Context, r BackupRun) {
-	now := Stamp(s.o.Now())
-	if r.State != RunRequested || now.Sub(r.RequestedAt) < startWithin {
-		return
-	}
-	b, err := s.o.Backups.GetBackup(ctx, r.BackupID)
-	if err != nil || b == nil {
-		return
-	}
-	r.State, r.FinishedAt, r.Message = RunFailed, &now, "the device didn't start the run within a day (is it connected?)"
-	if ok, err := s.o.Backups.UpdateRun(ctx, &r, []string{RunRequested}, nil); err == nil && ok {
-		s.runEnded(ctx, b, &r)
-	}
 }
 
 // LateSince is when backup b is late without a complete set since last (nil: never), or nil when it isn't late at

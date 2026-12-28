@@ -607,6 +607,15 @@ summary e.g. `"2026-12-28_nightly: 1532 files, 5.4 GB, 14m37s"`, or `"nothing ne
 before"`) or `failed` (`error`: why). While a backup's run is going, the schedule's next run skips it (its job says
 so). A device that isn't connected starts when it connects; its job stays `running` until then.
 
+`schedule` (every schedule, not only backups) is a cron spec or descriptor that may start with a time zone:
+`"CRON_TZ=America/Chicago 30 4 * * 2,4,6"` runs at 4:30 Chicago time on Tuesdays, Thursdays and Saturdays, daylight
+saving included (`TZ=` works too; without a zone, the server's). An unknown zone is 400 `"Invalid schedule."` with
+detail `unknown time zone "…": use an IANA name such as America/Chicago`. All nodes of a cluster start a run once.
+
+While a device's run waits to try again after an error (the device reports it `running` with `"waiting to try again:
+…"`), its job stays `running`; the job's result summary is set when the run ends (`succeeded`, `nothing_new` or
+`failed`), and the schedule's next run skips the backup while it waits.
+
 ## Backups of device profiles
 
 `storage.backups` of a device profile (`/device-profiles`), entries like its copies, with `{device}` required in

@@ -78,6 +78,36 @@ type RunClaimer interface {
 	ClaimRun(ctx context.Context, scheduleID string, fire time.Time) (bool, error)
 }
 
+// Backups runs the schedules of type backup (server/cloudstorage through the server).
+type Backups interface {
+	// Check returns an error when the schedule's backup (or device profile entry) doesn't exist.
+	Check(ctx context.Context, s *Schedule) error
+	// Run starts a run of the schedule's backups: a multi-job with one job per device, each running until its
+	// backup's run ends.
+	Run(ctx context.Context, s *Schedule) error
+}
+
+// SetBackups enables schedules of type backup.
+func (m *Manager) SetBackups(b Backups) { m.backups = b }
+
+// SchedulesUsingBackup lists the backup schedules that run backup id or device profile entry profileItemID.
+func (m *Manager) SchedulesUsingBackup(ctx context.Context, id, profileItemID string) ([]library.Reference, error) {
+	all, err := m.provider.List(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	refs := []library.Reference{}
+	for _, s := range all {
+		if s.Type != TypeBackup {
+			continue
+		}
+		if (id != "" && s.Details.BackupID == id) || (profileItemID != "" && s.Details.ProfileBackupID == profileItemID) {
+			refs = append(refs, library.Reference{ID: s.ID, Name: s.Name})
+		}
+	}
+	return refs, nil
+}
+
 // RunGuard is asked before each run of a schedule; an error refuses the run, which is recorded as failed.
 type RunGuard func(ctx context.Context, s *Schedule) error
 
@@ -96,6 +126,8 @@ type Manager struct {
 	// guard, when set, may refuse a run when it is due (access requests: devices that its creator may not use
 	// unattended)
 	guard RunGuard
+	// backups runs the schedules of type backup; nil: none
+	backups Backups
 
 	runRemoteCmdTimeoutSec int
 }
@@ -316,10 +348,20 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 }
 
 func (m *Manager) validate(s *Schedule) error {
-	if s.Type != TypeCommand && s.Type != TypeScript && s.Type != TypeLibrary {
+	if s.Type != TypeCommand && s.Type != TypeScript && s.Type != TypeLibrary && s.Type != TypeBackup {
 		return &errors.APIError{
 			Message:    "Invalid type.",
 			Err:        fmt.Errorf("type must be 'command' or 'script'"),
+			HTTPStatus: http.StatusBadRequest,
+		}
+	}
+	if s.Type == TypeBackup {
+		return m.validateBackup(s)
+	}
+	if s.Details.BackupID != "" || s.Details.ProfileBackupID != "" {
+		return &errors.APIError{
+			Message:    "Invalid backup.",
+			Err:        fmt.Errorf("backup_id and profile_backup_id are only allowed for type backup"),
 			HTTPStatus: http.StatusBadRequest,
 		}
 	}
@@ -395,8 +437,32 @@ func (m *Manager) validate(s *Schedule) error {
 	return nil
 }
 
-// validateEntry checks that a library schedule references a live entry.
+// validateBackup checks a schedule of type backup: one backup, or one entry of a device profile; nothing of the other
+// types is kept.
+func (m *Manager) validateBackup(s *Schedule) error {
+	if (s.Details.BackupID == "") == (s.Details.ProfileBackupID == "") {
+		return &errors.APIError{
+			Message:    "Missing backup.",
+			Err:        fmt.Errorf("exactly one of backup_id and profile_backup_id is required for type backup"),
+			HTTPStatus: http.StatusBadRequest,
+		}
+	}
+	if err := m.cron.Validate(s.Schedule); err != nil {
+		return &errors.APIError{Message: "Invalid schedule.", Err: err, HTTPStatus: http.StatusBadRequest}
+	}
+	backupID, profileBackupID := s.Details.BackupID, s.Details.ProfileBackupID
+	s.Details = Details{BackupID: backupID, ProfileBackupID: profileBackupID}
+	return nil
+}
+
+// validateEntry checks that a library schedule references a live entry, and a backup schedule its backup.
 func (m *Manager) validateEntry(ctx context.Context, s *Schedule) error {
+	if s.Type == TypeBackup {
+		if m.backups == nil {
+			return &errors.APIError{Message: "Backups are not available.", HTTPStatus: http.StatusBadRequest}
+		}
+		return m.backups.Check(ctx, s)
+	}
 	if s.Type != TypeLibrary {
 		return nil
 	}
@@ -463,6 +529,19 @@ func (m *Manager) run(ctx context.Context, id string) {
 			m.recordFailure(ctx, schedule, entry, err)
 			return
 		}
+	}
+
+	if schedule.Type == TypeBackup {
+		// no overlap is the backups' own: a backup whose run is going is skipped
+		if m.backups == nil {
+			m.recordFailure(ctx, schedule, nil, fmt.Errorf("backups are not available"))
+			return
+		}
+		m.Infof("Running backup schedule: %s", id)
+		if err := m.backups.Run(ctx, schedule); err != nil {
+			m.recordFailure(ctx, schedule, nil, err)
+		}
+		return
 	}
 
 	if !schedule.Details.Overlaps {

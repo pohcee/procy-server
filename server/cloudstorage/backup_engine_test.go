@@ -400,7 +400,7 @@ func TestBackupDeleteRetried(t *testing.T) {
 	assert.Equal(t, []string{"second"}, bh.inBucket())
 }
 
-// A run the device never starts fails after a day; running and nothing new are kept.
+// Reports of other runs change nothing; running, nothing new; a run waits for its device.
 func TestBackupRunStates(t *testing.T) {
 	bh := newBackupHarness(t, 0, 1, 0)
 	r := bh.request(t)
@@ -412,18 +412,23 @@ func TestBackupRunStates(t *testing.T) {
 	got, _ = bh.store.GetRun(ctxA, r.ID)
 	assert.Equal(t, cloudstorage.RunRunning, got.State)
 	assert.NotNil(t, got.StartedAt)
+	bh.svc.ProcessBackup(ctxA, "c1", bh.b.ID, &storage.BackupRun{Requested: r.RequestedAt, State: storage.BackupRunning, Set: "s1",
+		Message: "waiting to try again: the bucket answered 503"})
+	got, _ = bh.store.GetRun(ctxA, r.ID)
+	assert.Equal(t, cloudstorage.RunRunning, got.State, "still running while the device waits to try again")
+	assert.Equal(t, "waiting to try again: the bucket answered 503", got.Message)
 	bh.svc.ProcessBackup(ctxA, "c1", bh.b.ID, &storage.BackupRun{Requested: r.RequestedAt, State: storage.BackupNothingNew, Set: "s1"})
 	got, _ = bh.store.GetRun(ctxA, r.ID)
 	assert.Equal(t, cloudstorage.RunNothingNew, got.State)
 	assert.Equal(t, "nothing new: s1 was copied before", cloudstorage.RunSummary(got))
 
+	// a run waits for the device as long as it takes
 	bh.clock.set(bh.clock.Now().Add(time.Hour))
 	r = bh.request(t)
-	bh.clock.set(bh.clock.Now().Add(25 * time.Hour))
+	bh.clock.set(bh.clock.Now().Add(72 * time.Hour))
 	bh.svc.BackupWork(ctxA)
 	got, _ = bh.store.GetRun(ctxA, r.ID)
-	assert.Equal(t, cloudstorage.RunFailed, got.State)
-	assert.Contains(t, got.Message, "didn't start")
+	assert.Equal(t, cloudstorage.RunRequested, got.State)
 }
 
 // The server reads a stored report when told only that there is one (a device process stored it).
