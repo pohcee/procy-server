@@ -77,6 +77,32 @@ settings: `[storage] allowed_paths`/`allowed_buckets`; a write into, inside or a
 configuration file), `"disabled"` (storage is off), `"unsupported"` (e.g. a cloud drive without a usable `procy`
 program), `"invalid"`, with a `Message`.
 
+### Backups (`Copy.Backup`)
+
+A copy with `Backup` is a backup; it is sent only to clients reporting `StorageVersion >= storage.VersionBackup` (3),
+which a client that knows it reports (older ones would take it for an ordinary copy). It must be `SourceKind` `"folder"`,
+`Direction` `"upload"`, `Deletions` `"keep"` (or empty); `Backup.Pattern` is 1 to 4 slash-separated parts, each valid for
+`path.Match`, none empty, `.` or `..`; `Backup.SettleS` is 60 to 86400; else the copy is refused as `"invalid"`.
+`IntervalS` and the window aren't used (any value is accepted). The folder rules of copies apply.
+
+- **When.** Never by an interval or at start: a run starts for a new `RunRequested`, acted on once also across
+  restarts. A run under way goes on after a restart; a newer `RunRequested` that comes meanwhile is taken by it.
+  `Paused` stops it; it goes on when resumed.
+- **Which set.** The entries (files or folders, never links) that match the pattern, without skipped ones; the newest is
+  the one with the newest modified time of its files. If it isn't newer than the last set uploaded, the run ends
+  `nothing_new` (older sets are never uploaded, also when the server deleted them from the bucket). The set is finished
+  when its paths, sizes and times stayed the same for `SettleS`, as seen by looking again over time (a file written on a
+  network share may keep an old time), and its newest time is `SettleS` old.
+- **Upload.** Objects are `Location.Prefix + Copy.Prefix + <slash path of the file in the source folder>`, with the copy
+  engine (resumable uploads, CRC32C, `RateKbps`, `Skip`), always with `ifGenerationMatch=0`: nothing is replaced or
+  deleted, so add-only tokens are enough. An object that is there with the same size and CRC32C counts as uploaded; with
+  other content the run fails. A set that changes after it was taken as finished fails the run. Failures that may pass
+  (a broken line, an expired token, 5xx) are tried again every 5 minutes; the run stays `running` with a `Message`.
+- **Status.** `CopyStatus.Backup` (`BackupRun`) is the last run, also after a restart. `Files` and `Bytes` count the
+  objects below the set's folder whose names don't end in `/`: an empty folder in the set gets a 0-byte `folder/`
+  object, which isn't counted. `CopyStatus.State` is `up_to_date` after `uploaded` or `nothing_new`, `error` with the
+  message after `failed`, else `waiting`, `scanning` or `copying`; `Files`/`Bytes` are those of the last set uploaded.
+
 ### Sealed secrets
 
 `Put.Sealed` is `nacl/box.SealAnonymous` (golang.org/x/crypto/nacl/box) of the JSON of `Secrets` to the device's

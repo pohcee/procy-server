@@ -54,6 +54,10 @@ const recentRetry = storagecopy.SettleTime + 5*time.Second
 // recentFiles is what an engine tells of files left to settle; storagecopy.Engine has it.
 type recentFiles interface{ RecentFiles() int64 }
 
+// requested is how a backup's engine, kept across changes of the schedule, learns the copy's RunRequested;
+// storagecopy.Engine has it.
+type requested interface{ SetRequested(t time.Time) }
+
 // signInRefusedMessage is the copy's error after the shared drive refused the saved account. The copy isn't tried
 // again with the same password (that could lock the account): only a new password, an edit of the copy or Run now
 // try again.
@@ -74,7 +78,9 @@ func locationFields(l storage.Location) storage.Location {
 }
 
 // copyRunner schedules one copy's runs: every interval after the last run ended, inside its window, not while
-// paused; at once for Run now and Continue.
+// paused; at once for Run now and Continue. A backup (Copy.Backup) has no interval or window: its engine is run at
+// start, for a new RunRequested and when it is resumed, and decides itself whether there is a run to do or go on with
+// (it keeps that across restarts); then again when it said to wait (storagecopy.BackupWait).
 type copyRunner struct {
 	m   *Manager
 	log *logger.Logger
@@ -170,6 +176,9 @@ func (r *copyRunner) update(spec EngineSpec) {
 	if changed {
 		r.gen++
 		r.runNow = true
+	}
+	if spec.Copy.Backup != nil && old.Copy.Paused && !spec.Copy.Paused {
+		r.runNow = true // a run that was stopped by the pause goes on
 	}
 	if !sameSpec(old, spec) {
 		r.signInRefused = false // a new password, an edit or Run now: try again
@@ -277,6 +286,21 @@ func (r *copyRunner) nextLocked() (time.Duration, bool) {
 		r.nextRun = time.Time{}
 		return 0, false
 	}
+	if c.Backup != nil {
+		switch {
+		case r.runNow:
+			r.nextRun = now
+		case r.retry.IsZero():
+			r.nextRun = time.Time{}
+			return 0, false
+		default:
+			r.nextRun = r.retry
+		}
+		if r.nextRun.After(now) {
+			return r.nextRun.Sub(now), false
+		}
+		return 0, true
+	}
 	if !r.lastEnd.IsZero() && !r.runNow {
 		r.nextRun = r.lastEnd.Add(time.Duration(c.IntervalS) * time.Second)
 		if !r.retry.IsZero() && r.retry.Before(r.nextRun) {
@@ -337,6 +361,9 @@ func (r *copyRunner) once(ctx context.Context) {
 		e.Continue()
 		r.cont = false
 	}
+	if rq, ok := e.(requested); ok && spec.Copy.Backup != nil {
+		rq.SetRequested(spec.Copy.RunRequested)
+	}
 	// The engine itself stops starting files when the window closes during the run.
 	runCtx, cancel := context.WithCancel(ctx)
 	r.cancel = cancel
@@ -362,8 +389,15 @@ func (r *copyRunner) once(ctx context.Context) {
 	} else if err == nil {
 		r.recentRetried = false
 	}
+	var wait *storagecopy.BackupWait
 	switch {
-	case err == nil, stoppedByUs && errors.Is(err, context.Canceled):
+	case spec.Copy.Backup != nil && errors.As(err, &wait):
+		r.retry = r.lastEnd.Add(wait.After) // its status says why
+	case spec.Copy.Backup != nil && err != nil && !(stoppedByUs && errors.Is(err, context.Canceled)):
+		r.retry = r.lastEnd.Add(storagecopy.BackupRetry)
+	}
+	switch {
+	case wait != nil, err == nil, stoppedByUs && errors.Is(err, context.Canceled):
 	case errors.Is(err, smbsource.ErrWrongPassword) || errors.Is(err, smbsource.ErrSignIn):
 		r.errMsg = signInRefusedMessage
 		r.signInRefused = sameSpec(r.spec, spec) // a new password or an edit came meanwhile: try it

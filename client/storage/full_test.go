@@ -99,7 +99,7 @@ func TestFullChangeKeepsRefusedPassword(t *testing.T) {
 	assert.Equal(t, signInRefusedMessage, copyStatus(tm, "c1").Message)
 }
 
-// The client works with servers of 0.44 (StorageVersion 1); it reports storage.VersionFull (client/storage_test.go).
+// The client works with servers of 0.44 (StorageVersion 1); it reports storage.VersionBackup (client/storage_test.go).
 func TestStorageVersions(t *testing.T) {
 	tm := newTestManager(t, clientconfig.StorageConfig{Enabled: true}, nil)
 	tm.Connected(tm.conn, 1)

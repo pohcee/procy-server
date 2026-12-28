@@ -165,6 +165,9 @@ func New(cfg Config) (*Engine, error) {
 	if cfg.Bucket == nil || cfg.Source == nil || cfg.DataDir == "" {
 		return nil, errors.New("copy: Bucket, Source and DataDir are needed")
 	}
+	if cfg.Copy.Backup != nil {
+		cfg.Copy.WindowFrom, cfg.Copy.WindowTo = "", "" // a backup runs when asked
+	}
 	if _, err := parseWindow(cfg.Copy.WindowFrom, cfg.Copy.WindowTo); err != nil {
 		return nil, err
 	}
@@ -195,6 +198,11 @@ func New(cfg Config) (*Engine, error) {
 		e.lastHeld = &h
 		if !cfg.Copy.Paused {
 			e.st.State, e.st.HeldReason, e.st.HeldDeletes = storage.StateHeld, h.reason, h.deletes
+		}
+	}
+	if cfg.Copy.Backup != nil {
+		if err := e.loadBackup(); err != nil {
+			e.log.Errorf("copy %s: %v; the next run starts over", cfg.Copy.ID, err) // and moves the index aside
 		}
 	}
 	return e, nil
@@ -238,6 +246,10 @@ func (e *Engine) Status() storage.CopyStatus {
 	e.stMu.Lock()
 	st := e.st
 	st.Errors = append([]storage.PathError(nil), e.st.Errors...)
+	if st.Backup != nil {
+		b := *st.Backup
+		st.Backup = &b
+	}
 	e.stMu.Unlock()
 	st.UploadedBytes = e.uploaded.Load()
 	st.DownloadedBytes = e.downloaded.Load()

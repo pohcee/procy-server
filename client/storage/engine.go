@@ -77,10 +77,14 @@ func (m *Manager) copyEngine(s EngineSpec) (Engine, error) {
 	default:
 		return nil, fmt.Errorf("source kind %q isn't known", s.Copy.SourceKind)
 	}
-	e, err := storagecopy.New(storagecopy.Config{
+	cfg := storagecopy.Config{
 		Copy: s.Copy, Location: s.Location, DataDir: s.DataDir, Bucket: b, Source: src,
 		Log: m.log.Fork("copy " + s.Copy.ID), MaxParallel: s.MaxParallel,
-	})
+	}
+	if s.Copy.Backup != nil {
+		cfg.Now = m.clock.Now // its waits are scheduled with the manager's clock
+	}
+	e, err := storagecopy.New(cfg)
 	if err != nil {
 		return nil, err
 	}
