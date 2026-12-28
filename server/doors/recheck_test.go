@@ -53,6 +53,32 @@ func TestChangedReadsAgain(t *testing.T) {
 	assert.Equal(t, puts+1, p.entry.putCount(), "the entry gets its doors")
 }
 
+// A change that another node tells of is rechecked at once and synced after it (PeerChanged): the recheck doesn't
+// forget the entry, which must hear that its door was deleted, or moved to another entry.
+func TestRecheckBeforeTheChange(t *testing.T) {
+	h := newHarness(t)
+	p := h.pair("d1")
+	other := h.pair("d2")
+	h.svc.Sync(tenantCtx(), p.entry.id)
+	puts := p.entry.putCount()
+
+	moved := p.door
+	moved.EntryClientID, moved.EntryClientIDs = other.entry.id, nil
+	h.store.put(moved)
+	h.svc.Recheck(tenantCtx(), "d1")
+	h.svc.ChangedHere(tenantCtx(), "d1")
+	assert.Equal(t, puts+1, p.entry.putCount(), "the entry it had")
+
+	puts = other.entry.putCount()
+	_, _ = h.store.Delete(tenantCtx(), "d1")
+	h.svc.Recheck(tenantCtx(), "d1")
+	h.svc.ChangedHere(tenantCtx(), "d1")
+	assert.Equal(t, puts+1, other.entry.putCount(), "deleted")
+	h.svc.mu.Lock()
+	defer h.svc.mu.Unlock()
+	assert.NotContains(t, h.svc.entries, doorKey{testTenant, "d1"}, "forgotten once told")
+}
+
 // A door that was changed and can't be read ends its connections, here and for other nodes; the timer, which doesn't
 // know of a change, keeps them.
 func TestChangedCantRead(t *testing.T) {
