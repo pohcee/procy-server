@@ -312,22 +312,17 @@ type storageInput struct {
 	settled time.Time // as of a tunnelsInput
 }
 
-// planStorage compares the copies and drives there are with those of the profiles, by the rules of planTunnels.
-func planStorage(in storageInput) (storagePlan, error) {
-	p := storagePlan{before: map[string]item{}}
-	devices := slices.Clone(in.devices)
-	slices.SortFunc(devices, func(a, b Device) int { return strings.Compare(a.ID, b.ID) })
-	known := map[string]bool{}
-	for _, d := range devices {
-		known[d.ID] = true
-	}
-	type wanted struct {
-		key itemKey
-		d   *Device
-		it  item // as the profile has it: without client, id and folder
-	}
-	var want []wanted
-	entries, wants := map[[2]string]bool{}, map[itemKey]bool{}
+// wantedItem is what one device has to have of an entry of a profile.
+type wantedItem struct {
+	key itemKey
+	d   *Device
+	it  item // as the profile has it: without id and folder
+}
+
+// wantedItems returns what the devices have to have, in the order in which they get it, and the entries (profile, id)
+// there are.
+func wantedItems(in *storageInput, devices []Device) (want []wantedItem, entries map[[2]string]bool) {
+	entries = map[[2]string]bool{}
 	for i := range in.profiles {
 		pr := &in.profiles[i]
 		if pr.Storage.Empty() {
@@ -349,7 +344,7 @@ func planStorage(in storageInput) (storagePlan, error) {
 			add := func(id string, it item) {
 				key := itemKey{pr.ID, id, d.ID}
 				*it.mark() = cloudstorage.ProfileMark{ProfileID: pr.ID, ProfileItemID: id}
-				want, wants[key] = append(want, wanted{key, d, it}), true
+				want = append(want, wantedItem{key, d, it})
 			}
 			for k := range pr.Storage.Copies {
 				c := pr.Storage.Copies[k].copy()
@@ -364,8 +359,8 @@ func planStorage(in storageInput) (storagePlan, error) {
 		}
 	}
 	// drives that take any letter come after those that say theirs
-	slices.SortStableFunc(want, func(a, b wanted) int {
-		anyLetter := func(w wanted) int {
+	slices.SortStableFunc(want, func(a, b wantedItem) int {
+		anyLetter := func(w wantedItem) int {
 			if w.it.path() == "" {
 				return 1
 			}
@@ -373,24 +368,129 @@ func planStorage(in storageInput) (storagePlan, error) {
 		}
 		return anyLetter(a) - anyLetter(b)
 	})
+	return want, entries
+}
 
-	used := map[string]map[string]cloudstorage.Placement{} // of a location, by id
-	mounts := map[string]string{}                          // "client mount" to the drive's id
-	occupy := func(it item) {
-		if used[it.location()] == nil {
-			used[it.location()] = map[string]cloudstorage.Placement{}
-		}
-		used[it.location()][it.id()] = it.placement()
-		if it.drive != nil {
-			mounts[it.clientID()+" "+it.drive.Mount] = it.id()
+// storagePlaces is what is taken: the folders of the locations, and the drive letters and folders of the devices.
+type storagePlaces struct {
+	in     *storageInput
+	used   map[string]map[string]cloudstorage.Placement // of a location, by id
+	mounts map[string]string                            // "client mount" to the drive's id
+}
+
+func (s *storagePlaces) occupy(it item) {
+	if s.used[it.location()] == nil {
+		s.used[it.location()] = map[string]cloudstorage.Placement{}
+	}
+	s.used[it.location()][it.id()] = it.placement()
+	if it.drive != nil {
+		s.mounts[it.clientID()+" "+it.drive.Mount] = it.id()
+	}
+}
+
+func (s *storagePlaces) leave(it item) {
+	delete(s.used[it.location()], it.id())
+	if it.drive != nil && s.mounts[it.clientID()+" "+it.drive.Mount] == it.id() {
+		delete(s.mounts, it.clientID()+" "+it.drive.Mount)
+	}
+}
+
+func (s *storagePlaces) folderFree(it item) (bool, error) {
+	pl := it.placement()
+	for _, o := range s.used[it.location()] {
+		if (pl.Writes || o.Writes) && cloudstorage.PrefixesOverlap(pl.Prefix, o.Prefix) {
+			return false, nil
 		}
 	}
-	leave := func(it item) {
-		delete(used[it.location()], it.id())
-		if it.drive != nil && mounts[it.clientID()+" "+it.drive.Mount] == it.id() {
-			delete(mounts, it.clientID()+" "+it.drive.Mount)
+	err := s.in.check(it.location(), pl)
+	if errors.Is(err, cloudstorage.ErrPrefixOverlap) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// mount gives a drive its letter; "" or why there is none.
+func (s *storagePlaces) mount(w wantedItem, it item, old *item, windows bool) string {
+	taken := func(m string) bool { return s.mounts[w.d.ID+" "+m] != "" }
+	switch {
+	case it.drive.Mount != "":
+		if taken(it.drive.Mount) {
+			return ProblemMount
+		}
+	case !windows:
+		return ProblemNoLetter
+	case old != nil && cloudstorage.IsDriveLetter(old.drive.Mount) && !taken(old.drive.Mount):
+		it.drive.Mount = old.drive.Mount // a device keeps its letter
+	default:
+		for l := 'Z'; l >= 'D' && it.drive.Mount == ""; l-- {
+			if m := string(l) + ":"; !taken(m) {
+				it.drive.Mount = m
+			}
+		}
+		if it.drive.Mount == "" {
+			return ProblemNoLetter
 		}
 	}
+	return ""
+}
+
+// place gives w.it its folder and drive letter; "" or why there is none. old is what the device has.
+func (s *storagePlaces) place(w wantedItem, old *item) (string, error) {
+	it := w.it
+	if !s.in.locations[it.location()] {
+		return ProblemNoLocation, nil
+	}
+	windows := strings.EqualFold(w.d.Subject.OSKernel, "windows")
+	if it.path() != "" && w.d.Subject.OSKernel != "" && strings.HasPrefix(it.path(), "/") == windows {
+		return ProblemSystem, nil
+	}
+	if it.drive != nil {
+		if problem := s.mount(w, it, old, windows); problem != "" {
+			return problem, nil
+		}
+	}
+	prefix, folders := it.placement().Prefix, []string{""}
+	if ownFolder(prefix) {
+		name := cmp.Or(cloudstorage.FolderName(w.d.Name), cloudstorage.FolderName(w.d.ID))
+		folders = []string{name}
+		if it.placement().Writes {
+			for n := 2; n <= maxFolders; n++ {
+				folders = append(folders, fmt.Sprintf("%s %d", name, n))
+			}
+		}
+		if old != nil && old.mark().ProfileFolder != "" {
+			folders = append([]string{old.mark().ProfileFolder}, folders...) // a device keeps its folder
+		}
+	}
+	for _, f := range folders {
+		it.setPrefix(inFolder(prefix, f), f)
+		if old != nil && old.location() == it.location() && old.placement() == withID(it.placement(), old.id()) {
+			return "", nil // where it is
+		}
+		if ok, err := s.folderFree(it); err != nil {
+			return "", err
+		} else if ok {
+			return "", nil
+		}
+	}
+	return ProblemFolder, nil
+}
+
+// planStorage compares the copies and drives there are with those of the profiles, by the rules of planTunnels.
+func planStorage(in storageInput) (storagePlan, error) {
+	p := storagePlan{before: map[string]item{}}
+	devices := slices.Clone(in.devices)
+	slices.SortFunc(devices, func(a, b Device) int { return strings.Compare(a.ID, b.ID) })
+	known := map[string]bool{}
+	for _, d := range devices {
+		known[d.ID] = true
+	}
+	want, entries := wantedItems(&in, devices)
+	wants := map[itemKey]bool{}
+	for _, w := range want {
+		wants[w.key] = true
+	}
+	places := &storagePlaces{in: &in, used: map[string]map[string]cloudstorage.Placement{}, mounts: map[string]string{}}
 	mine := map[itemKey]item{}
 	for _, it := range in.have {
 		if key := it.key(); key.profile != "" {
@@ -403,78 +503,7 @@ func planStorage(in storageInput) (storagePlan, error) {
 			}
 			mine[key] = it
 		}
-		occupy(it)
-	}
-
-	folderFree := func(it item) (bool, error) {
-		pl := it.placement()
-		for _, o := range used[it.location()] {
-			if (pl.Writes || o.Writes) && cloudstorage.PrefixesOverlap(pl.Prefix, o.Prefix) {
-				return false, nil
-			}
-		}
-		err := in.check(it.location(), pl)
-		if errors.Is(err, cloudstorage.ErrPrefixOverlap) {
-			return false, nil
-		}
-		return err == nil, err
-	}
-	// place gives it its folder and drive letter; "" or why there is none
-	place := func(w wanted, it item, old *item) (string, error) {
-		if !in.locations[it.location()] {
-			return ProblemNoLocation, nil
-		}
-		windows := strings.EqualFold(w.d.Subject.OSKernel, "windows")
-		if it.path() != "" && w.d.Subject.OSKernel != "" && strings.HasPrefix(it.path(), "/") == windows {
-			return ProblemSystem, nil
-		}
-		if it.drive != nil {
-			taken := func(m string) bool { return mounts[w.d.ID+" "+m] != "" }
-			switch {
-			case it.drive.Mount != "":
-				if taken(it.drive.Mount) {
-					return ProblemMount, nil
-				}
-			case !windows:
-				return ProblemNoLetter, nil
-			case old != nil && cloudstorage.IsDriveLetter(old.drive.Mount) && !taken(old.drive.Mount):
-				it.drive.Mount = old.drive.Mount // a device keeps its letter
-			default:
-				for l := 'Z'; l >= 'D' && it.drive.Mount == ""; l-- {
-					if m := string(l) + ":"; !taken(m) {
-						it.drive.Mount = m
-					}
-				}
-				if it.drive.Mount == "" {
-					return ProblemNoLetter, nil
-				}
-			}
-		}
-		prefix, folders := it.placement().Prefix, []string{""}
-		if ownFolder(prefix) {
-			name := cmp.Or(cloudstorage.FolderName(w.d.Name), cloudstorage.FolderName(w.d.ID))
-			folders = []string{name}
-			if it.placement().Writes {
-				for n := 2; n <= maxFolders; n++ {
-					folders = append(folders, fmt.Sprintf("%s %d", name, n))
-				}
-			}
-			if old != nil && old.mark().ProfileFolder != "" {
-				folders = append([]string{old.mark().ProfileFolder}, folders...) // a device keeps its folder
-			}
-		}
-		for _, f := range folders {
-			it.setPrefix(inFolder(prefix, f), f)
-			if old != nil && old.location() == it.location() && old.placement() == withID(it.placement(), old.id()) {
-				return "", nil // where it is
-			}
-			if ok, err := folderFree(it); err != nil {
-				return "", err
-			} else if ok {
-				return "", nil
-			}
-		}
-		return ProblemFolder, nil
+		places.occupy(it)
 	}
 
 	for _, w := range want {
@@ -489,9 +518,9 @@ func planStorage(in storageInput) (storagePlan, error) {
 		if o, ok := mine[w.key]; ok && (o.copy == nil) == (w.it.copy == nil) {
 			old = &o
 			show(o)
-			leave(o)
+			places.leave(o)
 		}
-		problem, err := place(w, w.it, old)
+		problem, err := places.place(w, old)
 		if err != nil {
 			return storagePlan{}, err
 		}
@@ -499,23 +528,23 @@ func planStorage(in storageInput) (storagePlan, error) {
 		case problem != "":
 			info.Problem = problem
 			if old != nil {
-				occupy(*old) // stays as it is
+				places.occupy(*old) // stays as it is
 			}
 		case old == nil:
 			next := w.it.with(nil)
 			p.add = append(p.add, next)
-			occupy(next)
+			places.occupy(next)
 			show(next)
 			info.ID, info.Problem = "", ProblemPending
 		case !old.same(w.it):
 			next := w.it.with(old)
 			p.before[old.id()] = *old
 			p.change = append(p.change, next)
-			occupy(next)
+			places.occupy(next)
 			show(next)
 			info.Problem = ProblemPending
 		default:
-			occupy(*old)
+			places.occupy(*old)
 		}
 		p.devices = append(p.devices, info)
 	}
