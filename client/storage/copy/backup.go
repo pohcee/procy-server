@@ -84,7 +84,7 @@ func (e *Engine) SetRequested(t time.Time) {
 // loadBackup shows the last run, kept in the index, in Status.
 func (e *Engine) loadBackup() error {
 	var st backupState
-	if _, err := e.ix.metaJSON(keyBackup, &st); err != nil {
+	if err := e.ix.metaJSON(keyBackup, &st); err != nil {
 		return err
 	}
 	e.showBackup(st)
@@ -136,7 +136,7 @@ func (e *Engine) runBackup(ctx context.Context, cfg Config) (err error) {
 		}
 	}()
 	var st backupState
-	if _, err := e.ix.metaJSON(keyBackup, &st); err != nil {
+	if err := e.ix.metaJSON(keyBackup, &st); err != nil {
 		return e.damaged(err)
 	}
 	req := cfg.Copy.RunRequested

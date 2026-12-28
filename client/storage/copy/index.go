@@ -397,21 +397,18 @@ func (ix *index) get(path string) (record, bool) {
 	return r, ok
 }
 
-// metaJSON reads a JSON value of the meta bucket into v; false if there is none.
-func (ix *index) metaJSON(key []byte, v any) (bool, error) {
-	var found bool
-	err := ix.view(func(tx *bolt.Tx) error {
+// metaJSON reads a JSON value of the meta bucket into v; v stays as it is if there is none.
+func (ix *index) metaJSON(key []byte, v any) error {
+	return ix.view(func(tx *bolt.Tx) error {
 		b := tx.Bucket(bucketMeta).Get(key)
 		if b == nil {
 			return nil
 		}
-		found = true
 		if err := json.Unmarshal(b, v); err != nil {
 			return fmt.Errorf("%w: %s: %v", errRecord, key, err)
 		}
 		return nil
 	})
-	return found, err
 }
 
 // setMetaJSON saves v as JSON in the meta bucket, at once.
