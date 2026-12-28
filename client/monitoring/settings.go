@@ -1,6 +1,7 @@
 package monitoring
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -44,7 +45,8 @@ func (m *Monitor) set(config clientconfig.MonitoringConfig) {
 		return
 	}
 	m.config = config
-	m.logger.Infof("Monitoring settings changed: %+v", running(config))
+	runs, _ := json.Marshal(running(config))
+	m.logger.Infof("Monitoring settings changed: %s", runs)
 	m.startRun()
 }
 
