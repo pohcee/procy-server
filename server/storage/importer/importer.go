@@ -392,6 +392,7 @@ func (im *importer) write(w *writer) error {
 		im.writeClientAuth,
 		im.writeClients,
 		im.writeClientGroups,
+		im.writeDeviceProfiles,
 		im.writeUsers,
 		im.writeAPITokens,
 		im.writeAPISessions,

@@ -8,6 +8,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/share/comm"
+	"github.com/pohcee/procy-server/share/devicesettings"
 	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/session"
 	"github.com/pohcee/procy-server/share/storage"
@@ -72,5 +73,9 @@ func (NotConnectedDispatcher) DropHeld(context.Context, string, string, []sessio
 }
 
 func (NotConnectedDispatcher) PutStorage(context.Context, string, dispatch.StoragePut) (*storage.PutReply, error) {
+	return nil, ErrNotConnected
+}
+
+func (NotConnectedDispatcher) PutSettings(context.Context, string, devicesettings.Put) (*devicesettings.Reply, error) {
 	return nil, ErrNotConnected
 }

@@ -64,6 +64,8 @@ type cacheWatcher struct {
 	sessions  *session.Cache
 	schedules scheduleReloader
 	vaultKeys vault.KeyProvider
+	// afterClients is told of clients that were refreshed after their change was passed on: it saw the older state
+	afterClients cluster.Watcher
 
 	failed     failedRefreshes
 	startAgain sync.Once
@@ -106,12 +108,18 @@ func (s *Server) watchCluster() {
 	if s.apiListener != nil {
 		w.sessions = s.apiListener.apiSessions
 	}
+	if s.apiListener != nil && s.apiListener.deviceProfiles != nil {
+		w.afterClients = s.apiListener.deviceProfiles
+	}
 	s.cluster.Watch(w)
 	if s.publicPortsWatcher != nil {
 		s.cluster.Watch(s.publicPortsWatcher)
 	}
 	if s.accessNoter != nil {
 		s.cluster.Watch(s.accessNoter)
+	}
+	if s.apiListener != nil && s.apiListener.deviceProfiles != nil {
+		s.cluster.Watch(s.apiListener.deviceProfiles) // after w: it reads the clients w refreshed
 	}
 }
 

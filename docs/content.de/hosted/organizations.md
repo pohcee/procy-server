@@ -2,7 +2,7 @@
 title: "Organisationen, Mitglieder und Einladungen"
 weight: 20
 slug: organizations
-source_hash: d30c5a4a27c2333762a57a25234379dd8c5b4fcd4ab8eb1c96928a94c0dbe57e
+source_hash: 0c818200273ff2d80a2348410ed3c6b4db64dbf5cac0cba668235725ffd0ec98
 ---
 {{< toc >}}
 
@@ -300,7 +300,7 @@ betreibt, könnten Betreiber dies außerhalb des Produkts umgehen; die E-Mail sa
 ## Ihre Organisation exportieren {#export-your-organization}
 
 Unter **Einstellungen → Organisation** erhalten Sie mit **Export herunterladen** die Konfiguration der Organisation als JSON:
-Benutzer und ihre Gruppen, Benutzergruppen, Geräte, Gerätegruppen, gespeicherte Tunnel, Zeitpläne und die Skriptbibliothek.
+Benutzer und ihre Gruppen, Benutzergruppen, Geräte, Gerätegruppen, Geräteprofile, gespeicherte Tunnel, Zeitpläne und die Skriptbibliothek.
 
 Der Export lässt Kontopasswörter und gespeicherte Zugangsdaten weg: Passwörter, Zwei-Faktor-Geheimnisse, API-Tokens,
 Gerätezugangsdaten, SSH-Schlüssel und Tresorwerte. Skripte und Einstellungen können dennoch Geheimnisse enthalten, die jemand

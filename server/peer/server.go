@@ -20,6 +20,7 @@ import (
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/doors"
 	"github.com/pohcee/procy-server/share/comm"
+	"github.com/pohcee/procy-server/share/devicesettings"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -288,6 +289,12 @@ func (s *Server) call(ctx context.Context, req callRequest) (any, error) {
 			return nil, err
 		}
 		return d.PutStorage(ctx, id, a)
+	case opPutSettings:
+		var a devicesettings.Put
+		if err := decode(&a); err != nil {
+			return nil, err
+		}
+		return d.PutSettings(ctx, id, a)
 	default:
 		return nil, fmt.Errorf("unknown peer call %q", req.Op)
 	}

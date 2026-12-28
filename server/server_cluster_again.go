@@ -205,6 +205,9 @@ func (w *cacheWatcher) refreshFailedAgain(ctx context.Context) {
 			err := w.refresh(tryCtx, k)
 			cancel()
 			w.failed.end(k, tries, err)
+			if err == nil {
+				w.refreshedLate(ctx, k)
+			}
 			switch {
 			case err != nil && tries == 0:
 				w.log.Errorf("%s: %v; trying again", k, err)
@@ -214,6 +217,16 @@ func (w *cacheWatcher) refreshFailedAgain(ctx context.Context) {
 				w.log.Infof("%s: refreshed after %d failed tries", k, tries)
 			}
 		}
+	}
+}
+
+func (w *cacheWatcher) refreshedLate(ctx context.Context, k refreshKey) {
+	switch {
+	case w.afterClients == nil || k.entity != cluster.EntityClients:
+	case k.key == "":
+		w.afterClients.OnReset(ctx)
+	default:
+		w.afterClients.OnChanges(ctx, []cluster.Change{{Tenant: k.tenant, Entity: k.entity, Key: k.key, Op: cluster.OpUpdate}})
 	}
 }
 

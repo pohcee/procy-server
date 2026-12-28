@@ -2,7 +2,7 @@
 title: "Novidades do Procy"
 weight: 5
 slug: whats-new
-source_hash: d3b206c84f95a8f243e15573a73d0c235baa1c24a460f446a1d187211db8d5eb
+source_hash: 2ba904aefe5996afdc5f5df7858c70b0d38d31ed74cca1fdc268fb72c9e31909
 ---
 {{< toc >}}
 
@@ -10,6 +10,17 @@ As maiores mudanças do Procy, das mais recentes para as mais antigas. Cada uma 
 funcionando com todas as mudanças listadas aqui: quando um recurso precisa de um cliente mais novo, isso é informado.
 
 ## Dezembro de 2026 {#december-2026}
+
+### Perfis de dispositivos: configurações para muitos dispositivos de uma vez {#device-profiles-settings-for-many-devices-at-once}
+
+A forma como os dispositivos são monitorados agora pode ser definida no Procy em vez do `rport.conf` de cada dispositivo. Um
+**perfil de dispositivos** contém as configurações e diz para quais grupos e dispositivos ele vale; o Procy o envia a eles em
+segundos, sem reiniciar nada, e também aos dispositivos que entram depois em um grupo. A nova aba **Configurações** de um
+dispositivo mostra cada valor e de onde ele vem, e os administradores podem definir algo diferente só para esse dispositivo. Os
+perfis também podem medir a placa de rede com a rota padrão, seja qual for o nome dela em cada dispositivo. Isso requer o
+cliente Procy 0.47.0 nos dispositivos e o servidor 0.47.0, se você mesmo o hospeda; os dispositivos com clientes mais antigos
+continuam usando o arquivo deles. `settings_from_server = false` em `[client]` recusa configurações do servidor. Veja
+[perfis de dispositivos](/docs/devices/device-profiles/).
 
 ### Túneis entre dispositivos configurados só no Procy {#tunnels-between-devices-are-set-up-in-procy-alone}
 

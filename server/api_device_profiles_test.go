@@ -1,0 +1,143 @@
+package chserver
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/pohcee/procy-server/server/deviceprofiles"
+	"github.com/pohcee/procy-server/share/query"
+)
+
+type profilesTestAPI struct{ *credentialsAPI }
+
+func (a *profilesTestAPI) get(user, path string, into any) {
+	a.t.Helper()
+	require.NoError(a.t, json.Unmarshal(a.ok(http.StatusOK, user, http.MethodGet, path, nil), into))
+}
+
+func (a *profilesTestAPI) create(in map[string]any) deviceProfileView {
+	a.t.Helper()
+	var p deviceProfileView
+	require.NoError(a.t, json.Unmarshal(a.ok(http.StatusCreated, "root", http.MethodPost, "/device-profiles", in), &p))
+	return p
+}
+
+func newProfilesAPI(t *testing.T) *profilesTestAPI {
+	t.Helper()
+	a := newCredentialsAPI(t)
+	require.NotNil(t, a.al.deviceProfiles)
+	code, body := a.do("root", http.MethodPost, "/client-groups", map[string]any{"id": "ones", "params": map[string]any{"name": []string{"name of c1", "name of c2"}}})
+	require.Equal(t, http.StatusCreated, code, body)
+	return &profilesTestAPI{a}
+}
+
+func TestDeviceProfilesAPI(t *testing.T) {
+	a := newProfilesAPI(t)
+	interval := map[string]any{"monitoring": map[string]any{"interval_s": 300}}
+	p := a.create(map[string]any{"name": "Servers", "client_group_ids": []string{"ones"}, "client_ids": []string{"c3"}, "settings": interval})
+	assert.Equal(t, "root", p.CreatedBy)
+	assert.Equal(t, 3, p.NumDevices)
+	require.NotNil(t, p.Devices)
+	assert.Contains(t, *p.Devices, deviceprofiles.ProfileDevice{ClientID: "c3", Name: "name of c3", State: deviceprofiles.StateNeedsUpdate})
+	q := a.create(map[string]any{"name": "Others", "settings": map[string]any{}})
+
+	var list []deviceProfileView
+	a.ok(http.StatusOK, "root", http.MethodPut, "/device-profiles-order", map[string]any{"ids": []string{q.ID, p.ID}})
+	a.get("root", "/device-profiles", &list)
+	require.Len(t, list, 2)
+	assert.Equal(t, "Others", list[0].Name)
+	assert.Nil(t, list[0].Devices)
+
+	for name, c := range map[string]struct {
+		code int
+		in   any
+		want string
+	}{
+		"no name":         {400, map[string]any{"name": " "}, "invalid_name"},
+		"taken":           {409, map[string]any{"name": "servers"}, "name_taken"},
+		"unknown setting": {400, map[string]any{"name": "x", "settings": map[string]any{"monitoring": map[string]any{"intervall": 3}}}, "Invalid JSON"},
+		"bad setting":     {400, map[string]any{"name": "x", "settings": map[string]any{"monitoring": map[string]any{"interval_s": 3}}}, "invalid_setting"},
+		"group":           {400, map[string]any{"name": "x", "client_group_ids": []string{"gone"}}, "unknown_group"},
+		"device":          {400, map[string]any{"name": "x", "client_ids": []string{"gone"}}, "unknown_client"},
+	} {
+		code, body := a.do("root", http.MethodPost, "/device-profiles", c.in)
+		assert.Equal(t, c.code, code, name)
+		assert.Contains(t, body, c.want, name)
+	}
+
+	// more than api.max_request_bytes (10 KB)
+	paths := make([]string, 90)
+	for i := range paths {
+		paths[i] = "/" + strings.Repeat("x", 200)
+	}
+	a.ok(http.StatusOK, "root", http.MethodPut, "/device-profiles/"+p.ID, map[string]any{"name": "Servers 2", "client_group_ids": []string{"ones"},
+		"settings": map[string]any{"monitoring": map[string]any{"fs_path_exclude": paths}}})
+	var got deviceProfileView
+	a.get("root", "/device-profiles/"+p.ID, &got)
+	assert.Equal(t, "Servers 2", got.Name)
+	assert.Len(t, *got.Devices, 2)
+	assert.Equal(t, 2, got.Position, "kept")
+
+	// a group that is deleted leaves the profile, also when one of its name comes again
+	code, body := a.do("root", http.MethodDelete, "/client-groups/ones", nil)
+	require.Equal(t, http.StatusNoContent, code, body)
+	got = deviceProfileView{}
+	a.get("root", "/device-profiles/"+p.ID, &got)
+	assert.Empty(t, got.ClientGroupIDs)
+	assert.Equal(t, []deviceprofiles.ProfileDevice{}, *got.Devices)
+
+	code, _ = a.do("root", http.MethodDelete, "/device-profiles/"+p.ID, nil)
+	assert.Equal(t, http.StatusNoContent, code)
+	for _, m := range []string{http.MethodGet, http.MethodDelete} {
+		code, _ = a.do("root", m, "/device-profiles/"+p.ID, nil)
+		assert.Equal(t, http.StatusNotFound, code)
+	}
+	for _, r := range [][2]string{{http.MethodGet, "/device-profiles"}, {http.MethodPost, "/device-profiles"}, {http.MethodGet, "/device-profiles/" + q.ID},
+		{http.MethodPut, "/device-profiles/" + q.ID}, {http.MethodDelete, "/device-profiles/" + q.ID}, {http.MethodPut, "/device-profiles-order"},
+		{http.MethodPut, "/clients/c1/settings"}} {
+		code, _ = a.do("ops", r[0], r[1], map[string]any{})
+		assert.Equal(t, http.StatusForbidden, code, r)
+	}
+}
+
+func TestDeviceSettingsAPI(t *testing.T) {
+	a := newProfilesAPI(t)
+	p := a.create(map[string]any{"name": "Servers", "client_ids": []string{"c1"},
+		"settings": map[string]any{"monitoring": map[string]any{"interval_s": 300, "network": map[string]any{"mode": "auto"}}}})
+	raw := a.ok(http.StatusOK, "root", http.MethodPut, "/clients/c1/settings", map[string]any{"monitoring": map[string]any{"enabled": false, "interval_s": 60}})
+	assert.JSONEq(t, `{"state":"needs_update","message":"","own":{"monitoring":{"enabled":false,"interval_s":60}},
+		"profiles":[{"id":"`+p.ID+`","name":"Servers"}],"effective":[
+		{"setting":"monitoring.enabled","value":false,"source":"device"},{"setting":"monitoring.interval_s","value":60,"source":"device"},
+		{"setting":"monitoring.network","value":{"mode":"auto"},"source":"profile","profile_id":"`+p.ID+`","profile_name":"Servers"}],
+		"running":null,"network_cards":[],"problems":[],"applied_at":null}`, string(raw))
+	// whoever sees the device sees them
+	var v deviceprofiles.DeviceView
+	a.get("ops", "/clients/c1/settings", &v)
+	assert.Len(t, v.Effective, 3)
+	code, _ := a.do("tunnels", http.MethodGet, "/clients/private/settings", nil)
+	assert.Equal(t, http.StatusForbidden, code)
+	code, body := a.do("root", http.MethodPut, "/clients/c1/settings", map[string]any{"monitoring": map[string]any{"interval_s": 1}})
+	assert.Equal(t, http.StatusBadRequest, code)
+	assert.Contains(t, body, "invalid_setting")
+
+	a.ok(http.StatusOK, "root", http.MethodPut, "/clients/c1/settings", map[string]any{})
+	v = deviceprofiles.DeviceView{}
+	a.get("root", "/clients/c1/settings", &v)
+	assert.Nil(t, v.Own.Monitoring)
+	assert.Len(t, v.Effective, 2)
+
+	entries, err := a.repos.AuditLog.List(storageTestCtx(), &query.ListOptions{Pagination: &query.Pagination{Limit: "100", Offset: "0"}})
+	require.NoError(t, err)
+	n := map[string]int{}
+	for _, e := range entries {
+		n[e.Application+" "+e.Action]++
+	}
+	assert.Equal(t, 1, n["client.profile create"])
+	assert.Equal(t, 2, n["client.settings update"])
+	assert.True(t, a.al.statusCapabilities().DeviceProfiles)
+}

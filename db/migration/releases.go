@@ -117,6 +117,21 @@ var releases = map[string]map[string]uint{
 		"tunnel_activity": 5,
 		"recordings":      3,
 	},
+	// 0.46: features, shared storage and Procy storage (clients 22), before device profiles (23)
+	"0.46": {
+		"clients":         22,
+		"jobs":            4,
+		"client_groups":   3,
+		"monitoring":      5,
+		"notifications":   2,
+		"library":         6,
+		"api_token":       4,
+		"api_sessions":    7,
+		"vaults":          2,
+		"auditlog":        2,
+		"tunnel_activity": 5,
+		"recordings":      3,
+	},
 }
 
 // Releases returns the releases Release knows, in order.

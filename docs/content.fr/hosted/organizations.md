@@ -2,7 +2,7 @@
 title: "Organisations et membres"
 weight: 20
 slug: organizations
-source_hash: d30c5a4a27c2333762a57a25234379dd8c5b4fcd4ab8eb1c96928a94c0dbe57e
+source_hash: 0c818200273ff2d80a2348410ed3c6b4db64dbf5cac0cba668235725ffd0ec98
 ---
 {{< toc >}}
 
@@ -287,7 +287,7 @@ produit ; l’e-mail vous informe de ce qui passe par le produit.
 ## Exporter votre organisation {#export-your-organization}
 
 Dans **Paramètres → Organisation**, **Télécharger l’export** vous fournit la configuration de l’organisation au format JSON : les utilisateurs et
-leurs groupes, les groupes d’utilisateurs, les appareils, les groupes d’appareils, les tunnels enregistrés, les planifications et la bibliothèque de scripts.
+leurs groupes, les groupes d’utilisateurs, les appareils, les groupes d’appareils, les profils d’appareils, les tunnels enregistrés, les planifications et la bibliothèque de scripts.
 
 L’export exclut les mots de passe des comptes et les identifiants enregistrés : mots de passe, secrets à deux facteurs, jetons d’API, identifiants
 d’appareil, clés SSH et valeurs du coffre-fort. Les scripts et les paramètres peuvent toutefois contenir des secrets que quelqu’un y a saisis.

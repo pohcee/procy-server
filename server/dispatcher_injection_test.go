@@ -2,6 +2,7 @@ package chserver
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pohcee/procy-server/share/devicesettings"
 	"github.com/pohcee/procy-server/share/session"
 	"github.com/pohcee/procy-server/share/storage"
 
@@ -80,6 +82,10 @@ func (d *recordingDispatcher) RefreshUpdatesStatus(context.Context, string) erro
 func (d *recordingDispatcher) UpdateAttributes(context.Context, string, models.Attributes) error {
 	return nil
 }
+func (d *recordingDispatcher) PutSettings(context.Context, string, devicesettings.Put) (*devicesettings.Reply, error) {
+	return nil, errors.New("not in this test")
+}
+
 func (d *recordingDispatcher) PutStorage(context.Context, string, dispatch.StoragePut) (*storage.PutReply, error) {
 	return nil, dispatch.ErrClientNotConnected
 }

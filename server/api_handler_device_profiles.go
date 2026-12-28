@@ -1,0 +1,292 @@
+package chserver
+
+import (
+	"context"
+	"net/http"
+	"slices"
+	"time"
+
+	"github.com/gorilla/mux"
+
+	"github.com/pohcee/procy-server/server/api"
+	errors2 "github.com/pohcee/procy-server/server/api/errors"
+	"github.com/pohcee/procy-server/server/auditlog"
+	"github.com/pohcee/procy-server/server/deviceprofiles"
+	"github.com/pohcee/procy-server/server/routes"
+)
+
+const paramProfileID = "profile_id"
+
+// maxDeviceProfileRequest is the most a request that writes a profile or settings may have.
+const maxDeviceProfileRequest = 256 * 1024
+
+// addDeviceProfileRoutes adds /device-profiles, for administrators, and /clients/{client_id}/settings, which whoever
+// sees the device reads and administrators change.
+func (al *APIListener) addDeviceProfileRoutes(adminOnly, clientDetails *mux.Router) {
+	if al.deviceProfiles == nil {
+		return
+	}
+	one := "/device-profiles/{" + paramProfileID + "}"
+	adminOnly.HandleFunc("/device-profiles", al.handleListDeviceProfiles).Methods(http.MethodGet)
+	adminOnly.HandleFunc("/device-profiles", al.handlePostDeviceProfile).Methods(http.MethodPost).
+		Name(routes.DeviceProfileWriteRouteName + "-new")
+	adminOnly.HandleFunc("/device-profiles-order", al.handlePutDeviceProfilesOrder).Methods(http.MethodPut).
+		Name(routes.DeviceProfileWriteRouteName + "-order")
+	adminOnly.HandleFunc(one, al.handleGetDeviceProfile).Methods(http.MethodGet)
+	adminOnly.HandleFunc(one, al.handlePutDeviceProfile).Methods(http.MethodPut).
+		Name(routes.DeviceProfileWriteRouteName)
+	adminOnly.HandleFunc(one, al.handleDeleteDeviceProfile).Methods(http.MethodDelete)
+	clientDetails.HandleFunc("/settings", al.handleGetDeviceSettings).Methods(http.MethodGet)
+	clientDetails.Handle("/settings", al.wrapAdminAccessMiddleware(http.HandlerFunc(al.handlePutDeviceSettings))).Methods(http.MethodPut).
+		Name(routes.DeviceProfileWriteRouteName + "-device")
+}
+
+var errProfileNotFound = errors2.APIError{Message: "device profile not found", HTTPStatus: http.StatusNotFound}
+
+// deviceProfileInput is a profile as the API takes it.
+type deviceProfileInput struct {
+	Name           string                  `json:"name"`
+	Description    string                  `json:"description"`
+	ClientGroupIDs []string                `json:"client_group_ids"`
+	ClientIDs      []string                `json:"client_ids"`
+	Settings       deviceprofiles.Settings `json:"settings"`
+}
+
+// deviceProfileView is a profile as the API answers it. Devices are listed for one profile, NumDevices always.
+type deviceProfileView struct {
+	deviceprofiles.Profile
+	NumDevices int                             `json:"num_devices"`
+	Devices    *[]deviceprofiles.ProfileDevice `json:"devices,omitempty"`
+}
+
+type deviceSettingsAudit struct {
+	Old any `json:"old"`
+	New any `json:"new"`
+}
+
+func (al *APIListener) handleListDeviceProfiles(w http.ResponseWriter, req *http.Request) {
+	profiles, devices, err := al.deviceProfiles.ProfileDevices(req.Context())
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	out := make([]deviceProfileView, 0, len(profiles))
+	for _, p := range profiles {
+		out = append(out, deviceProfileView{Profile: p, NumDevices: len(devices[p.ID])})
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(out))
+}
+
+// writeDeviceProfile answers the profile id with its devices.
+func (al *APIListener) writeDeviceProfile(ctx context.Context, w http.ResponseWriter, status int, id string) {
+	profiles, devices, err := al.deviceProfiles.ProfileDevices(ctx)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	for _, p := range profiles {
+		if p.ID != id {
+			continue
+		}
+		list := append([]deviceprofiles.ProfileDevice{}, devices[id]...)
+		al.writeJSONResponse(w, status, api.NewSuccessPayload(deviceProfileView{Profile: p, NumDevices: len(list), Devices: &list}))
+		return
+	}
+	al.jsonError(w, errProfileNotFound)
+}
+
+func (al *APIListener) handleGetDeviceProfile(w http.ResponseWriter, req *http.Request) {
+	al.writeDeviceProfile(req.Context(), w, http.StatusOK, mux.Vars(req)[paramProfileID])
+}
+
+// deviceProfileFromInput reads the request's profile; its groups and devices must be of the organization.
+func (al *APIListener) deviceProfileFromInput(req *http.Request) (*deviceprofiles.Profile, error) {
+	ctx := req.Context()
+	var in deviceProfileInput
+	if err := parseRequestBody(req.Body, &in); err != nil {
+		return nil, err
+	}
+	user, err := al.getUserModelForAuth(ctx)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	p := &deviceprofiles.Profile{Name: in.Name, Description: in.Description, ClientGroupIDs: in.ClientGroupIDs, ClientIDs: in.ClientIDs,
+		Settings: in.Settings, CreatedAt: now, CreatedBy: user.Username, UpdatedAt: now, UpdatedBy: user.Username}
+	if err := p.Validate(); err != nil {
+		return nil, err
+	}
+	if len(p.ClientGroupIDs) > 0 {
+		groups, err := al.clientGroupProvider.GetAll(ctx)
+		if err != nil {
+			return nil, err
+		}
+		known := make([]string, 0, len(groups))
+		for _, g := range groups {
+			known = append(known, g.ID)
+		}
+		for _, id := range p.ClientGroupIDs {
+			if !slices.Contains(known, id) {
+				return nil, errors2.APIError{Message: "client_group_ids: no device group " + id, HTTPStatus: http.StatusBadRequest,
+					ErrCode: "unknown_group"}
+			}
+		}
+	}
+	for _, id := range p.ClientIDs {
+		c, err := al.clientService.GetByID(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if c == nil {
+			return nil, errors2.APIError{Message: "client_ids: no device " + id + " in this organization", HTTPStatus: http.StatusBadRequest,
+				ErrCode: "unknown_client"}
+		}
+	}
+	return p, nil
+}
+
+func (al *APIListener) auditDeviceProfile(req *http.Request, action, id string, before, after *deviceprofiles.Profile) {
+	al.auditLog.Entry(auditlog.ApplicationClientProfile, action).WithHTTPRequest(req).WithID(id).
+		WithRequest(deviceSettingsAudit{Old: before, New: after}).Save()
+}
+
+func (al *APIListener) handlePostDeviceProfile(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+	p, err := al.deviceProfileFromInput(req)
+	if err == nil {
+		err = al.deviceProfiles.Store().Insert(ctx, p)
+	}
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	al.auditDeviceProfile(req, auditlog.ActionCreate, p.ID, nil, p)
+	al.deviceSettingsChanged(ctx, "")
+	al.writeDeviceProfile(ctx, w, http.StatusCreated, p.ID)
+}
+
+func (al *APIListener) handlePutDeviceProfile(w http.ResponseWriter, req *http.Request) {
+	ctx, id := req.Context(), mux.Vars(req)[paramProfileID]
+	old, err := al.deviceProfiles.Store().Get(ctx, id)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	if old == nil {
+		al.jsonError(w, errProfileNotFound)
+		return
+	}
+	p, err := al.deviceProfileFromInput(req)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	p.ID, p.Position, p.CreatedAt, p.CreatedBy = old.ID, old.Position, old.CreatedAt, old.CreatedBy
+	found, err := al.deviceProfiles.Store().Update(ctx, p)
+	if err == nil && !found {
+		err = errProfileNotFound
+	}
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	al.auditDeviceProfile(req, auditlog.ActionUpdate, id, old, p)
+	al.deviceSettingsChanged(ctx, "")
+	al.writeDeviceProfile(ctx, w, http.StatusOK, id)
+}
+
+func (al *APIListener) handleDeleteDeviceProfile(w http.ResponseWriter, req *http.Request) {
+	ctx, id := req.Context(), mux.Vars(req)[paramProfileID]
+	old, err := al.deviceProfiles.Store().Get(ctx, id)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	found := false
+	if old != nil {
+		found, err = al.deviceProfiles.Store().Delete(ctx, id)
+	}
+	if err == nil && !found {
+		err = errProfileNotFound
+	}
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	al.auditDeviceProfile(req, auditlog.ActionDelete, id, old, nil)
+	al.deviceSettingsChanged(ctx, "")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (al *APIListener) handlePutDeviceProfilesOrder(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+	var in struct {
+		IDs []string `json:"ids"`
+	}
+	if err := parseRequestBody(req.Body, &in); err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	if err := al.deviceProfiles.Store().SetOrder(ctx, in.IDs); err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	al.auditLog.Entry(auditlog.ApplicationClientProfile, auditlog.ActionUpdate).WithHTTPRequest(req).
+		WithRequest(map[string]any{"order": in.IDs}).Save()
+	al.deviceSettingsChanged(ctx, "")
+	al.handleListDeviceProfiles(w, req)
+}
+
+func (al *APIListener) writeDeviceSettings(ctx context.Context, w http.ResponseWriter, clientID string) {
+	v, err := al.deviceProfiles.View(ctx, clientID)
+	if err == nil && v == nil {
+		err = errDeviceNotFound
+	}
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(v))
+}
+
+var errDeviceNotFound = errors2.APIError{Message: "device not found", HTTPStatus: http.StatusNotFound}
+
+func (al *APIListener) handleGetDeviceSettings(w http.ResponseWriter, req *http.Request) {
+	al.writeDeviceSettings(req.Context(), w, mux.Vars(req)[routes.ParamClientID])
+}
+
+func (al *APIListener) handlePutDeviceSettings(w http.ResponseWriter, req *http.Request) {
+	ctx, id := req.Context(), mux.Vars(req)[routes.ParamClientID]
+	var in deviceprofiles.Settings
+	if err := parseRequestBody(req.Body, &in); err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	user, err := al.getUserModelForAuth(ctx)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	old, err := al.deviceProfiles.Store().GetOwn(ctx, id)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	found, err := al.deviceProfiles.Store().SaveOwn(ctx, deviceprofiles.Own{ClientID: id, Settings: in, UpdatedAt: time.Now().UTC(),
+		UpdatedBy: user.Username})
+	if err == nil && !found {
+		err = errDeviceNotFound
+	}
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	var before deviceprofiles.Settings
+	if old != nil {
+		before = old.Settings
+	}
+	al.auditLog.Entry(auditlog.ApplicationClientSettings, auditlog.ActionUpdate).WithHTTPRequest(req).WithID(id).WithClientID(id).
+		WithRequest(deviceSettingsAudit{Old: before, New: in}).Save()
+	al.deviceSettingsChanged(ctx, id)
+	al.writeDeviceSettings(ctx, w, id)
+}

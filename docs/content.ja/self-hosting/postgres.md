@@ -2,7 +2,7 @@
 title: "Postgresとクラスター（プレビュー）：複数ノードでのセルフホスト"
 weight: 60
 slug: postgres
-source_hash: 5bec4ac40cf6734221907ca437cbdc926e5a5904fc3648217a49952139dd37aa
+source_hash: 676f1fea01e5f318a41ffca7677f771cb81ccb500dab7836e86767c3bcd7962e
 ---
 {{< toc >}}
 
@@ -104,6 +104,14 @@ rportd -c /etc/rport/rportd.conf
 
 [アクセス申請](/docs/remote-access/access-requests/)には、すべてのノードが新しいリリースであることと、`device_access_policies(text)` と `device_access_gating(text, text, text[])`
 に対するデバイスロールの権限が必要です。権限は同じ `rportd migrate` コマンドで付与されます。デバイスプロセスはこれらを通じて、どのデバイスに承認が必要かを読み取って公開ポートを拒否し、各デバイスが接続時に、承認が必要などのクライアントグループに一致するかを記録します。それまでは、サーバーはアクセス申請を有効にすることを拒否します。
+
+### 0.47へのアップグレード {#upgrading-to-047}
+
+0.47では、[デバイスプロファイル](/docs/devices/device-profiles/)が追加されます。`rportd migrate` は、そのテーブル（`device_profiles`、`device_profile_groups`、`device_profile_clients`、`device_settings`、`device_settings_status`）を追加します。デバイスロールには新しいものはありません。これらのテーブルを使うのはAPIプロセスだけです。0.46のデバイスプロセスに接続しているデバイスは、0.47のデバイスプロセスに再接続するまで、サーバーから設定を受け取りません。
+
+### 0.47から0.46に戻す {#going-back-from-047-to-046}
+
+0.46は、0.47のデータベースでSQLなしに起動します。ノードを1つずつ古いバージョンに戻してください。0.46に接続したデバイスは、設定ファイルの内容で動作します。テーブルは、0.47に戻るときのために残ります。
 
 ### 0.45へのアップグレード {#upgrading-to-045}
 

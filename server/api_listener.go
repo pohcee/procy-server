@@ -28,8 +28,10 @@ import (
 	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clientsauth"
+	"github.com/pohcee/procy-server/server/cluster"
 	"github.com/pohcee/procy-server/server/connect"
 	"github.com/pohcee/procy-server/server/credentials"
+	"github.com/pohcee/procy-server/server/deviceprofiles"
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/drivelist"
 	"github.com/pohcee/procy-server/server/features"
@@ -160,6 +162,8 @@ type APIListenerOptions struct {
 	// CloudStorage, with [cloud_storage] enabled and Repositories.CloudStorage, brings what the cloud storage service
 	// needs besides the listener's own (nil: the defaults, Google itself (cloudstorage.GCS) and one server).
 	CloudStorage *CloudStorageAPIOptions
+	// Cluster is the server's (nil: standalone).
+	Cluster cluster.Coordinator
 }
 
 // apiServices holds the options under the names the handler code uses.
@@ -267,6 +271,8 @@ type APIListener struct {
 	doors *doorsAPI
 	// storage serves /storage and /clients/{id}/storage; nil without [cloud_storage] enabled or a store: no routes
 	storage *storageAPI
+	// deviceProfiles keeps settings of devices and sends them; nil without a store: no routes
+	deviceProfiles *deviceprofiles.Service
 	// shared serves /shared-storage; nil without cloud storage or Repositories.SharedStorage: no routes
 	shared *sharedStorageAPI
 	// procyStorage is Procy storage ([cloud_storage] procy_bucket); nil without it. Set by Server.setupProcyStorage.
@@ -476,6 +482,7 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 	a.initAgentAccess(repos)
 	a.initDoors(ctx, repos, o.Doors)
 	a.initCloudStorage(ctx, repos, o.CloudStorage)
+	a.initDeviceProfiles(ctx, repos, o.Cluster)
 	a.initRemoteSessions(ctx, repos)
 	a.initRecordings(ctx, repos)
 	a.initFeatures(repos, o.Operator)

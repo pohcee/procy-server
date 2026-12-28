@@ -68,6 +68,11 @@ type ConnectionRequest struct {
 	// SecretsKey is the client's X25519 public key for sealed secrets (nacl/box.SealAnonymous), standard base64 of
 	// 32 bytes, from <data_dir>/storage.key; "" with StorageVersion 0.
 	SecretsKey string `json:",omitempty"`
+
+	// SettingsVersion is devicesettings.Version when the client takes settings from the server, devicesettings.Refused
+	// when it refuses them ([client] settings_from_server = false); 0 for every client before it. The server sends
+	// put_settings only to a client with 1 or more (share/devicesettings/PROTOCOL.md).
+	SettingsVersion int `json:",omitempty"`
 }
 
 // What a client can refuse (ConnectionRequest.Refuses).

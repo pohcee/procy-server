@@ -32,6 +32,9 @@ Procy doesn't send alerts. To alert on thresholds, fetch the data through the AP
 
 ## Client settings
 
+To set this for many devices at once, use a [device profile](/docs/devices/device-profiles/) (Procy client 0.47.0 or
+later): what a profile or the device's **Settings** tab sets counts, and the file sets the rest.
+
 The `[monitoring]` section of `rport.conf` controls what the client collects:
 
 ```toml

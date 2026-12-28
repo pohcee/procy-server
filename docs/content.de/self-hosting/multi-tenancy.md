@@ -2,7 +2,7 @@
 title: "Organisationen"
 weight: 70
 slug: multi-tenancy
-source_hash: a5f01724b742ef5b0c2d30f4a8e1b40f1fdc2dc3107d78a8b78196f37833ef7c
+source_hash: 9fa2627356a39c75def357ac2b9c26cdcd92dbe91041f7eff08c0301ebce8861
 ---
 {{< toc >}}
 
@@ -503,7 +503,7 @@ stärkeren Anspruch auf einen E-Mail-Login.
 Die Administratoren einer Organisation können auf der Seite **Organisation** oder über die API:
 
 * die Konfiguration als JSON **exportieren** (`GET /api/v1/organization/export`): Benutzer und Gruppen, Clients und
-  Client-Gruppen, gespeicherte Tunnel, Zeitpläne und Bibliothekseinträge. Keine Passwörter, TOTP-Geheimnisse, API-Tokens,
+  Client-Gruppen, Geräteprofile, gespeicherte Tunnel, Zeitpläne und Bibliothekseinträge. Keine Passwörter, TOTP-Geheimnisse, API-Tokens,
   Client-Zugangsdaten, für Geräte gespeicherte Anmeldungen oder Tresorwerte.
 * die Organisation **löschen** (`POST /api/v1/organization/deletion`). Sie wird sofort gesperrt, ihre Administratoren
   erhalten eine E-Mail mit einem Link zum Abbrechen, und nach `deletion_hold` wird sie mit allen ihren Daten gelöscht;

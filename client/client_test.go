@@ -23,6 +23,7 @@ import (
 	"github.com/pohcee/procy-server/client/system"
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/clientconfig"
+	"github.com/pohcee/procy-server/share/devicesettings"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/random"
@@ -110,14 +111,15 @@ func TestConnectionRequest(t *testing.T) {
 	config := &ClientConfigHolder{
 		Config: &clientconfig.Config{
 			Client: clientconfig.ClientConfig{
-				ID:       "test-client-id",
-				Name:     "test-name",
-				Tags:     []string{"tag1", "tag2"},
-				Labels:   map[string]string{"lab1": "val1"},
-				Tunnels:  []*models.Remote{remote1, remote2},
-				Auth:     "test-client-id:test-credential-password",
-				AuthUser: "test-client-id",
-				AuthPass: "test-credential-password",
+				ID:                 "test-client-id",
+				SettingsFromServer: true,
+				Name:               "test-name",
+				Tags:               []string{"tag1", "tag2"},
+				Labels:             map[string]string{"lab1": "val1"},
+				Tunnels:            []*models.Remote{remote1, remote2},
+				Auth:               "test-client-id:test-credential-password",
+				AuthUser:           "test-client-id",
+				AuthPass:           "test-credential-password",
 			},
 		},
 	}
@@ -201,6 +203,7 @@ func TestConnectionRequest(t *testing.T) {
 				Labels:                 map[string]string{"lab1": "val1"},
 				Remotes:                []*models.Remote{remote1, remote2},
 				ClientConfiguration:    config.Config.Redacted(),
+				SettingsVersion:        devicesettings.Version,
 			},
 		}, {
 			Name: "windows, no errors",
@@ -254,6 +257,7 @@ func TestConnectionRequest(t *testing.T) {
 				IPv4:                   []string{"192.0.2.1", "192.0.2.2"},
 				IPv6:                   []string{"2001:db8::1", "2001:db8::2"},
 				ClientConfiguration:    config.Config.Redacted(),
+				SettingsVersion:        devicesettings.Version,
 			},
 		}, {
 			Name: "all errors",
@@ -291,6 +295,7 @@ func TestConnectionRequest(t *testing.T) {
 				IPv4:                   nil,
 				IPv6:                   nil,
 				ClientConfiguration:    config.Config.Redacted(),
+				SettingsVersion:        devicesettings.Version,
 			},
 		}, {
 			Name: "uname error",
@@ -332,6 +337,7 @@ func TestConnectionRequest(t *testing.T) {
 				IPv4:                   []string{"192.0.2.1", "192.0.2.2"},
 				IPv6:                   []string{"2001:db8::1", "2001:db8::2"},
 				ClientConfiguration:    config.Config.Redacted(),
+				SettingsVersion:        devicesettings.Version,
 			},
 		},
 	}

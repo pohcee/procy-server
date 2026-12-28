@@ -1,0 +1,88 @@
+get:
+  tags:
+    - Device Profiles
+  summary: List the device profiles
+  description: >-
+    In their order: of two profiles that set the same setting on a device, the first counts. Administrators only.
+    Servers with the `device_profiles` capability.
+  operationId: DeviceProfilesGet
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: ../components/schemas/DeviceProfile.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+post:
+  tags:
+    - Device Profiles
+  summary: Create a device profile
+  description: >-
+    It becomes the last. Its devices are sent their settings in the background. Administrators only. Written to the
+    audit log.
+  operationId: DeviceProfilesPost
+  requestBody:
+    content:
+      application/json:
+        schema:
+          $ref: ../components/schemas/DeviceProfileInput.yaml
+    required: true
+  responses:
+    '201':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/DeviceProfile.yaml
+    '400':
+      description: >-
+        Invalid. The code is `invalid_name`, `invalid_description`, `invalid_setting`, `too_many_targets`,
+        `unknown_group` or `unknown_client`
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: '`name_taken`'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '422':
+      description: '`too_many`'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

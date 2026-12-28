@@ -142,6 +142,7 @@ func SetViperConfigDefaults(viperCfg *viper.Viper) {
 	viperCfg.SetDefault("client.data_dir", chclient.DefaultDataDir)
 	viperCfg.SetDefault("client.attributes_file_path", "")
 	viperCfg.SetDefault("client.ip_refresh_min", 30)
+	viperCfg.SetDefault("client.settings_from_server", true)
 
 	viperCfg.SetDefault("monitoring.enabled", true)
 	viperCfg.SetDefault("monitoring.interval", chclient.DefaultMonitoringInterval)

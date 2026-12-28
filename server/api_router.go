@@ -211,6 +211,7 @@ func (al *APIListener) initRouter() {
 
 	adminOnly := secureAPI.NewRoute().Subrouter()
 	adminOnly.Use(al.wrapAdminAccessMiddleware)
+	al.addDeviceProfileRoutes(adminOnly, clientDetails)
 	al.addAccessRequestRoutes(secureAPI, adminOnly)
 	al.addAgentAccessRoutes(api, secureAPI, adminOnly, systemGuard)
 	adminOnly.HandleFunc("/client-groups", al.handlePostClientGroups).Methods(http.MethodPost)
@@ -501,6 +502,8 @@ func (al *APIListener) applyMaxBytes(r *mux.Router) {
 		case strings.HasPrefix(name, routes.CredentialWriteRouteName):
 			// a private key is larger than other requests
 			route.HandlerFunc(middleware.MaxBytes(route.GetHandler(), max(al.config.API.MaxRequestBytes, credentials.MaxInputBytes)))
+		case strings.HasPrefix(name, routes.DeviceProfileWriteRouteName):
+			route.HandlerFunc(middleware.MaxBytes(route.GetHandler(), max(al.config.API.MaxRequestBytes, maxDeviceProfileRequest)))
 		case name == routes.SSHKeyWriteRouteName:
 			route.HandlerFunc(middleware.MaxBytes(route.GetHandler(), max(al.config.API.MaxRequestBytes, credentials.MaxInputBytes)))
 		case name == routes.PreferencesWriteRouteName:

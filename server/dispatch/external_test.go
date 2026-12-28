@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 
+	"github.com/pohcee/procy-server/share/devicesettings"
 	"github.com/pohcee/procy-server/share/session"
 	"github.com/pohcee/procy-server/share/storage"
 
@@ -38,6 +39,10 @@ func (externalDispatcher) RefreshUpdatesStatus(context.Context, string) error   
 func (externalDispatcher) UpdateAttributes(context.Context, string, models.Attributes) error {
 	return nil
 }
+func (externalDispatcher) PutSettings(context.Context, string, devicesettings.Put) (*devicesettings.Reply, error) {
+	return nil, nil
+}
+
 func (externalDispatcher) PutStorage(context.Context, string, dispatch.StoragePut) (*storage.PutReply, error) {
 	return nil, nil
 }

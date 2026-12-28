@@ -13,4 +13,7 @@ type Capabilities struct {
 	// StorageVersion is storage.Version (share/storage) when the server's [storage] enabled = true; omitted when 0,
 	// so a client of before reads the payload of before. A client starts cloud storage work only when it is >= 1.
 	StorageVersion int `json:",omitempty"`
+	// SettingsVersion is devicesettings.Version (share/devicesettings) when the server keeps settings of devices and the
+	// client said it takes them; omitted when 0, so any other client reads the payload of before.
+	SettingsVersion int `json:",omitempty"`
 }

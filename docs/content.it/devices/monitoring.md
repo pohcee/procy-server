@@ -2,7 +2,7 @@
 title: "Monitoraggio di CPU, memoria e dischi"
 weight: 60
 slug: monitoring
-source_hash: 9548a75834cc8255846d4f2b4b9f0bf44ab6b35a250e4780ef8f8d49735c0695
+source_hash: f0c420584a82ad8fbd3af40b15eeafb00ccf8e7eaa17ab7c08b0f4ab8f13ef53
 ---
 {{< toc >}}
 
@@ -30,6 +30,10 @@ Procy non invia avvisi. Per ricevere avvisi al superamento di soglie, recupera i
 sistema di allerta.
 
 ## Impostazioni del client {#client-settings}
+
+Per impostarlo su molti dispositivi in una volta, usa un [profilo dei dispositivi](/docs/devices/device-profiles/) (client
+Procy 0.47.0 o successivo): vale ciò che impostano un profilo o la scheda **Impostazioni** del dispositivo, e il file imposta
+il resto.
 
 La sezione `[monitoring]` di `rport.conf` controlla cosa raccoglie il client:
 

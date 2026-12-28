@@ -2,7 +2,7 @@
 title: "Monitoring: CPU, Arbeitsspeicher und Festplatten überwachen"
 weight: 60
 slug: monitoring
-source_hash: 9548a75834cc8255846d4f2b4b9f0bf44ab6b35a250e4780ef8f8d49735c0695
+source_hash: f0c420584a82ad8fbd3af40b15eeafb00ccf8e7eaa17ab7c08b0f4ab8f13ef53
 ---
 {{< toc >}}
 
@@ -31,6 +31,10 @@ Procy verschickt keine Alarme. Um bei Schwellwerten zu alarmieren, rufen Sie die
 eigenes Alarmsystem ein.
 
 ## Client-Einstellungen {#client-settings}
+
+Um dies für viele Geräte auf einmal festzulegen, verwenden Sie ein [Geräteprofil](/docs/devices/device-profiles/)
+(Procy-Client 0.47.0 oder neuer): Was ein Profil oder der Tab **Einstellungen** des Geräts festlegt, gilt, den Rest legt die
+Datei fest.
 
 Der Abschnitt `[monitoring]` der `rport.conf` steuert, was der Client erfasst:
 

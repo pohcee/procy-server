@@ -102,6 +102,7 @@ func (al *APIListener) statusCapabilities() capabilities.Capabilities {
 	c.AgentAccess = al.agentAccess != nil
 	c.DoorMembers = al.doors != nil
 	c.DoorsFromServer = al.doors != nil
+	c.DeviceProfiles = al.deviceProfiles != nil
 	if al.capabilitiesOverride != nil {
 		c = al.capabilitiesOverride(c)
 	}

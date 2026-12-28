@@ -1,0 +1,13 @@
+type: object
+required:
+  - name
+properties:
+  name:
+    type: string
+    maxLength: 500
+    example: eno1
+  max_mbps:
+    type: integer
+    minimum: 0
+    maximum: 1000000
+    description: Its speed in Mbit/s; 0 or left out for the one the system reports, else 1000

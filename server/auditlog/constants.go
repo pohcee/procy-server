@@ -61,6 +61,10 @@ const (
 	// ApplicationClientDoor: a tunnel between two devices (server/doors)
 	ApplicationClientDoor  = "client.door"
 	ApplicationClientGroup = "client.group"
+	// ApplicationClientProfile and ApplicationClientSettings: a device profile, a device's own settings
+	// (server/deviceprofiles)
+	ApplicationClientProfile  = "client.profile"
+	ApplicationClientSettings = "client.settings"
 	// ApplicationClientRemoteSession: a terminal on a client, opened in the browser
 	ApplicationClientRemoteSession = "client.remote_session"
 	// ApplicationClientStorageCopy and ApplicationClientStorageDrive: a copy of a folder of a client to cloud storage,

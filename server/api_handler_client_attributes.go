@@ -128,6 +128,7 @@ func (al *APIListener) handleUpdateClientAttributes(w http.ResponseWriter, req *
 	al.auditLog.Entry(auditlog.ApplicationClientAttributes, auditlog.ActionUpdate).WithHTTPRequest(req).WithClient(client).
 		WithID(client.GetID()).WithRequest(map[string]any{"tags": attributes.Tags, "labels": attributes.Labels,
 		"previous": map[string]any{"tags": previous.Tags, "labels": previous.Labels}}).Save()
+	al.deviceSettingsChanged(ctx, client.GetID()) // the device may be in other groups now
 	if al.accessRequests != nil {
 		// an administrator's change takes the device out of the groups it no longer matches; anyone's puts it in
 		// those it now matches (accessrequests/members.go)

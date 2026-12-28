@@ -2,7 +2,7 @@
 title: "Organizzazioni (multi-tenancy)"
 weight: 70
 slug: multi-tenancy
-source_hash: a5f01724b742ef5b0c2d30f4a8e1b40f1fdc2dc3107d78a8b78196f37833ef7c
+source_hash: 9fa2627356a39c75def357ac2b9c26cdcd92dbe91041f7eff08c0301ebce8861
 ---
 {{< toc >}}
 
@@ -264,5 +264,5 @@ Ogni passaggio viene scritto nel registro di audit di `_system`. Le registrazion
 
 Gli amministratori di un’organizzazione possono, nella pagina **Organizzazione** o tramite l’API:
 
-* **Esportare** la configurazione in JSON (`GET /api/v1/organization/export`): utenti e gruppi, client e client group, tunnel salvati, pianificazioni e voci della libreria. Niente password, segreti TOTP, token API, credenziali dei client, accessi salvati per i dispositivi o valori della cassaforte.
+* **Esportare** la configurazione in JSON (`GET /api/v1/organization/export`): utenti e gruppi, client e client group, profili dei dispositivi, tunnel salvati, pianificazioni e voci della libreria. Niente password, segreti TOTP, token API, credenziali dei client, accessi salvati per i dispositivi o valori della cassaforte.
 * **Eliminare** l’organizzazione (`POST /api/v1/organization/deletion`). Viene sospesa subito, i suoi amministratori ricevono un’email con un link per annullare e, trascorso `deletion_hold`, viene eliminata con tutti i suoi dati; la sua chiave della cassaforte viene distrutta e il suo id non viene mai più assegnato. Un operatore che riattiva l’organizzazione durante il periodo di attesa annulla l’eliminazione. Gli operatori possono avviare, annullare o accelerare le eliminazioni nella console.

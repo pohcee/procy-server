@@ -130,6 +130,18 @@ grants: device processes read through them which devices need approval, to refus
 client groups that need approval each device matches when it connects. Until then, the server refuses to turn access
 requests on.
 
+### Upgrading to 0.47
+
+0.47 adds [device profiles](/docs/devices/device-profiles/). `rportd migrate` adds their tables (`device_profiles`, `device_profile_groups`,
+`device_profile_clients`, `device_settings`, `device_settings_status`).
+Nothing new for the device role: only API processes use these tables. Devices connected to a 0.46 device process get no
+settings from the server until they reconnect to a 0.47 one.
+
+### Going back from 0.47 to 0.46
+
+0.46 starts on the database of 0.47 with no SQL: set the old version on one node after the other. Devices that connect
+to 0.46 run what their configuration file says. The tables stay for when you're back on 0.47.
+
 ### Upgrading to 0.45
 
 0.45 adds [shared storage](/docs/remote-access/shared-storage/), [Procy

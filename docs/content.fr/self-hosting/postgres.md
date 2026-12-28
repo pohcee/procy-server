@@ -2,7 +2,7 @@
 title: "Postgres et clusters (aperçu)"
 weight: 60
 slug: postgres
-source_hash: 5bec4ac40cf6734221907ca437cbdc926e5a5904fc3648217a49952139dd37aa
+source_hash: 676f1fea01e5f318a41ffca7677f771cb81ccb500dab7836e86767c3bcd7962e
 ---
 {{< toc >}}
 
@@ -139,6 +139,20 @@ et que le rôle des appareils ait des droits sur `device_access_policies(text)` 
 y lisent quels appareils nécessitent une approbation, afin de leur refuser les ports publics, et enregistrent, à la
 connexion de chaque appareil, les groupes d’appareils soumis à approbation auxquels il correspond. D’ici là, le serveur
 refuse d’activer les demandes d’accès.
+
+### Mise à niveau vers la 0.47 {#upgrading-to-047}
+
+La 0.47 ajoute les [profils d’appareils](/docs/devices/device-profiles/). `rportd migrate` ajoute leurs tables (`device_profiles`, `device_profile_groups`,
+`device_profile_clients`, `device_settings`, `device_settings_status`).
+Rien de nouveau pour le rôle des appareils : seuls les processus d’API utilisent ces tables. Les appareils connectés à un
+processus d’appareils de la 0.46 ne reçoivent aucun réglage du serveur tant qu’ils ne se sont pas reconnectés à un
+processus de la 0.47.
+
+### Revenir de la 0.47 à la 0.46 {#going-back-from-047-to-046}
+
+La 0.46 démarre sur la base de données de la 0.47 sans SQL : remettez l’ancienne version sur un nœud après l’autre. Les
+appareils qui se connectent à la 0.46 appliquent ce que dit leur fichier de configuration. Les tables sont conservées
+pour votre retour à la 0.47.
 
 ### Mise à niveau vers la 0.45 {#upgrading-to-045}
 

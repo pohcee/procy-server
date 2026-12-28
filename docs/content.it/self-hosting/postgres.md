@@ -2,7 +2,7 @@
 title: "Postgres e cluster (anteprima)"
 weight: 60
 slug: postgres
-source_hash: 5bec4ac40cf6734221907ca437cbdc926e5a5904fc3648217a49952139dd37aa
+source_hash: 676f1fea01e5f318a41ffca7677f771cb81ccb500dab7836e86767c3bcd7962e
 ---
 {{< toc >}}
 
@@ -137,6 +137,19 @@ e i diritti del ruolo dei dispositivi su `device_access_policies(text)` e
 leggono tramite queste funzioni quali dispositivi richiedono approvazione, per rifiutare loro le porte pubbliche, e
 registrano a quali gruppi di client che richiedono approvazione corrisponde ogni dispositivo quando si connette. Fino
 ad allora il server si rifiuta di attivare le richieste di accesso.
+
+### Aggiornare alla 0.47 {#upgrading-to-047}
+
+La 0.47 aggiunge i [profili dei dispositivi](/docs/devices/device-profiles/). `rportd migrate` aggiunge le loro tabelle (`device_profiles`, `device_profile_groups`,
+`device_profile_clients`, `device_settings`, `device_settings_status`).
+Niente di nuovo per il ruolo dei dispositivi: solo i processi API usano queste tabelle. I dispositivi connessi a un
+processo dei dispositivi della 0.46 non ricevono impostazioni dal server finché non si riconnettono a uno della 0.47.
+
+### Tornare dalla 0.47 alla 0.46 {#going-back-from-047-to-046}
+
+La 0.46 si avvia sul database della 0.47 senza SQL: imposta la vecchia versione su un nodo dopo l’altro. I dispositivi
+che si connettono alla 0.46 seguono ciò che dice il loro file di configurazione. Le tabelle restano per quando torni alla
+0.47.
 
 ### Aggiornare alla 0.45 {#upgrading-to-045}
 

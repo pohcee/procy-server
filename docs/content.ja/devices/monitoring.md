@@ -2,7 +2,7 @@
 title: "モニタリング：CPU、メモリ、ディスクの使用状況"
 weight: 60
 slug: monitoring
-source_hash: 9548a75834cc8255846d4f2b4b9f0bf44ab6b35a250e4780ef8f8d49735c0695
+source_hash: f0c420584a82ad8fbd3af40b15eeafb00ccf8e7eaa17ab7c08b0f4ab8f13ef53
 ---
 {{< toc >}}
 
@@ -25,6 +25,8 @@ APIでは、`/api/v1/clients/{client_id}/metrics`、`/graph-metrics`、`/mountpo
 Procyはアラートを送りません。しきい値でアラートを出すには、APIでデータを取得し、独自のアラートの仕組みに渡してください。
 
 ## クライアントの設定 {#client-settings}
+
+多数のデバイスにまとめて設定するには、[デバイスプロファイル](/docs/devices/device-profiles/)を使います（Procyクライアント0.47.0以降）。プロファイルやデバイスの **設定** タブで設定した内容が優先され、それ以外はファイルの設定が適用されます。
 
 `rport.conf` の `[monitoring]` セクションで、クライアントが収集する内容を制御します。
 

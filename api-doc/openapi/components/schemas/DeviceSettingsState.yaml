@@ -1,0 +1,12 @@
+type: string
+enum:
+  - applied
+  - problem
+  - pending
+  - offline
+  - needs_update
+  - refused
+description: >-
+  `applied`: the device runs with its settings. `problem`: it can't use one of them, or didn't answer. `pending`: being
+  sent. `offline`: sent when it connects. `needs_update`: its rport is older than 0.47.0. `refused`: its rport.conf has
+  `settings_from_server = false`

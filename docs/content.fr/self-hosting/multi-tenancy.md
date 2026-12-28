@@ -2,7 +2,7 @@
 title: "Organisations : Procy multi-locataire auto-hébergé"
 weight: 70
 slug: multi-tenancy
-source_hash: a5f01724b742ef5b0c2d30f4a8e1b40f1fdc2dc3107d78a8b78196f37833ef7c
+source_hash: 9fa2627356a39c75def357ac2b9c26cdcd92dbe91041f7eff08c0301ebce8861
 ---
 {{< toc >}}
 
@@ -503,7 +503,7 @@ est le titre le plus fort sur un identifiant e-mail.
 Les administrateurs d’une organisation peuvent, sur la page **Organisation** ou via l’API :
 
 * **Exporter** la configuration au format JSON (`GET /api/v1/organization/export`) : utilisateurs et groupes, clients et
-  groupes de clients, tunnels enregistrés, planifications et éléments de la bibliothèque. Ni mots de passe, ni secrets
+  groupes de clients, profils d’appareils, tunnels enregistrés, planifications et éléments de la bibliothèque. Ni mots de passe, ni secrets
   TOTP, ni jetons d’API, ni identifiants de clients, ni connexions enregistrées pour les appareils, ni valeurs du
   coffre-fort.
 * **Supprimer** l’organisation (`POST /api/v1/organization/deletion`). Elle est immédiatement suspendue, ses

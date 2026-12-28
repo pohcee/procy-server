@@ -281,7 +281,7 @@ product; the email tells you what happens through it.
 ## Export your organization
 
 Under **Settings → Organization**, **Download export** gives you the organization's configuration as JSON: users and
-their groups, user groups, devices, device groups, stored tunnels, schedules and the script library.
+their groups, user groups, devices, device groups, device profiles, stored tunnels, schedules and the script library.
 
 The export leaves out account passwords and stored credentials: passwords, two-factor secrets, API tokens, device
 credentials, SSH keys and vault values. Scripts and settings may still contain secrets someone typed into them.

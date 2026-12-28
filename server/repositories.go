@@ -15,6 +15,7 @@ import (
 	"github.com/pohcee/procy-server/server/clientsauth"
 	"github.com/pohcee/procy-server/server/cloudstorage"
 	"github.com/pohcee/procy-server/server/credentials"
+	"github.com/pohcee/procy-server/server/deviceprofiles"
 	"github.com/pohcee/procy-server/server/doors"
 	"github.com/pohcee/procy-server/server/drivelist"
 	"github.com/pohcee/procy-server/server/features"
@@ -135,6 +136,9 @@ type Repositories struct {
 	// AgentAccess keeps AI agents, their tokens, the tools published to them and their calls (clients.db or
 	// Postgres). nil: no agent access.
 	AgentAccess agentaccess.Store
+	// DeviceProfiles keeps the device profiles, devices' own settings and what each device was sent (clients.db, under
+	// the same rule as Credentials, or Postgres). nil: no device profiles.
+	DeviceProfiles deviceprofiles.Store
 	// AccessPolicies is read where AccessRequests is nil (a device process: device_access_gating, which also records
 	// the groups a device matches) to refuse public ports to devices that need approved access requests. nil with
 	// AccessRequests nil: none refused.

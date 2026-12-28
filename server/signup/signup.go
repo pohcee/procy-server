@@ -343,8 +343,11 @@ type Export struct {
 	UserGroups   []any          `json:"user_groups"`
 	Clients      []any          `json:"clients"`
 	ClientGroups []any          `json:"client_groups"`
-	Tunnels      []any          `json:"stored_tunnels"`
-	Doors        []any          `json:"doors"`
+	// settings of devices kept on the server: device profiles, and the devices' own
+	DeviceProfiles []any `json:"device_profiles"`
+	DeviceSettings []any `json:"device_settings"`
+	Tunnels        []any `json:"stored_tunnels"`
+	Doors          []any `json:"doors"`
 	// cloud storage: locations (without their keys), copies and cloud drives
 	StorageLocations []any `json:"storage_locations"`
 	StorageCopies    []any `json:"storage_copies"`

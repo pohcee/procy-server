@@ -1,0 +1,51 @@
+put:
+  tags:
+    - Device Profiles
+  summary: Change the order of the device profiles
+  description: >-
+    Administrators only. Written to the audit log.
+  operationId: DeviceProfilesOrderPut
+  requestBody:
+    content:
+      application/json:
+        schema:
+          type: object
+          required:
+            - ids
+          properties:
+            ids:
+              type: array
+              description: Every profile, the first first
+              items:
+                type: string
+    required: true
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: ../components/schemas/DeviceProfile.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: '`order_changed`: `ids` isn''t every profile, each once'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
