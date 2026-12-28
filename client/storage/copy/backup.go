@@ -23,9 +23,11 @@ import (
 // only adds objects: nothing is ever replaced or deleted, so add-only tokens are enough.
 //
 // A run looks for the entries that match the pattern and takes the newest set (by the newest modified time of its
-// files). A set that isn't newer than the last one uploaded is never uploaded (nothing_new). The set is finished
-// when the fingerprint of its paths, sizes and times stayed the same for SettleS, seen over time (a file written on a
-// network share may keep an old time while it grows), and its newest time is SettleS old by the clock. Then each file
+// files). Times later than the clock + futureSlack are a wrong clock (here or where the files were made), not a write:
+// they are left out, and a set with only such times is never taken, so one such set can't hide later ones. A set that
+// isn't newer than the last one uploaded is never uploaded (nothing_new). The set is finished when the fingerprint of
+// its paths, sizes and times stayed the same for SettleS, seen over time (a file written on a network share may keep
+// an old time while it grows), and its newest time is SettleS old by the clock. Then each file
 // goes to prefix + its path in the folder, unless an object with the same size and CRC32C is there; an object with
 // other content fails the run. Empty folders get a "folder/" object, as with copies; those aren't counted.
 
@@ -36,6 +38,8 @@ const (
 	// backup phases of a running run
 	phaseLook   = "look"   // finding the newest set and waiting for it to be finished
 	phaseUpload = "upload" // uploading the set
+	// futureSlack: a file time later than the clock by more than this isn't trusted.
+	futureSlack = 5 * time.Minute
 )
 
 // BackupWait is returned by Run of a backup that waits: for its set to be finished, or to try again. The run goes on
@@ -54,6 +58,8 @@ type backupState struct {
 	// Print is the set's fingerprint when it was last looked at, the same since Since.
 	Print string    `json:"print,omitempty"`
 	Since time.Time `json:"since,omitzero"`
+	// Made is the run's set's newest time; Run.MadeAt shows it, but never later than the clock.
+	Made time.Time `json:"made,omitzero"`
 	// The set last uploaded (or found uploaded). A set not newer than LastMade is never uploaded.
 	LastSet   string    `json:"last_set,omitempty"`
 	LastMade  time.Time `json:"last_made,omitzero"`
@@ -148,7 +154,7 @@ func (e *Engine) runBackup(ctx context.Context, cfg Config) (err error) {
 		st.Run.Requested = req
 	case fresh:
 		st.Run = storage.BackupRun{Requested: req, State: storage.BackupRunning}
-		st.Phase, st.Print, st.Since = phaseLook, "", time.Time{}
+		st.Phase, st.Print, st.Since, st.Made = phaseLook, "", time.Time{}, time.Time{}
 	case !running:
 		e.showBackup(st)
 		return nil
@@ -218,23 +224,40 @@ func (e *Engine) backupStep(ctx context.Context, cfg Config, st *backupState) er
 func (e *Engine) lookForSet(ctx context.Context, cfg Config, fsys source.FS, st *backupState) error {
 	b := cfg.Copy.Backup
 	settle := time.Duration(b.SettleS) * time.Second
-	sets, err := findSets(ctx, fsys, b.Pattern, skipper{patterns: cfg.Copy.Skip}, len(fullPrefix(cfg)))
+	now := e.now()
+	limit := now.Add(futureSlack)
+	sets, err := findSets(ctx, fsys, b.Pattern, skipper{patterns: cfg.Copy.Skip}, len(fullPrefix(cfg)), limit)
 	if err != nil {
 		return fmt.Errorf("reading the folder: %w", err)
 	}
 	if len(sets) == 0 {
 		return failf("nothing in %s matches %q", cfg.Copy.SourcePath, b.Pattern)
 	}
-	n := sets[0]
-	for _, s := range sets[1:] {
-		if s.made.After(n.made) || s.made.Equal(n.made) && s.path > n.path {
+	var n, future *candidate
+	for i := range sets {
+		s := &sets[i]
+		switch {
+		case s.made.IsZero():
+			if future == nil || s.future.After(future.future) {
+				future = s
+			}
+		case n == nil || s.made.After(n.made) || s.made.Equal(n.made) && s.path > n.path:
 			n = s
 		}
 	}
-	now := e.now()
-	if !st.LastMade.IsZero() && !n.made.After(st.LastMade) {
+	if n == nil {
+		return failf("every set is dated in the future (%s is dated %s, the device's clock says %s): "+
+			"the device's clock or the files' times are wrong", future.path, future.future.UTC().Format(time.RFC3339),
+			now.UTC().Format(time.RFC3339))
+	}
+	madeAt := n.made
+	if madeAt.After(now) {
+		madeAt = now
+	}
+	// A last time in the future came from a wrong clock: it mustn't hold back every later set.
+	if !st.LastMade.IsZero() && !st.LastMade.After(limit) && !n.made.After(st.LastMade) {
 		st.Run = storage.BackupRun{Requested: st.Run.Requested, State: storage.BackupNothingNew, Set: n.path,
-			MadeAt: n.made, Finished: now}
+			MadeAt: madeAt, Finished: now}
 		if n.path == st.LastSet {
 			st.Run.Files, st.Run.Bytes = st.LastFiles, st.LastBytes
 		} else {
@@ -246,12 +269,9 @@ func (e *Engine) lookForSet(ctx context.Context, cfg Config, fsys source.FS, st 
 	if st.Run.Set != n.path || st.Print != n.print {
 		st.Print, st.Since = n.print, now
 	}
-	st.Run.Set, st.Run.MadeAt, st.Run.Files, st.Run.Bytes = n.path, n.made, n.files, n.bytes
-	left := settle - now.Sub(st.Since)
-	// a time far in the future is a wrong clock, not a write
-	if n.made.After(now.Add(-settle)) && n.made.Before(now.Add(time.Minute)) {
-		left = max(left, n.made.Add(settle).Sub(now))
-	}
+	st.Run.Set, st.Run.MadeAt, st.Run.Files, st.Run.Bytes, st.Made = n.path, madeAt, n.files, n.bytes, n.made
+	// n.made is at most futureSlack ahead, so this wait is bounded
+	left := max(settle-now.Sub(st.Since), n.made.Add(settle).Sub(now))
 	if left > 0 {
 		return &BackupWait{After: min(left, pollEvery(settle)),
 			Reason: fmt.Sprintf("waiting until %s is finished (unchanged for %s)", n.path, settle)}
@@ -270,15 +290,16 @@ func (e *Engine) lookForSet(ctx context.Context, cfg Config, fsys source.FS, st 
 type candidate struct {
 	path         string // slash path in the folder
 	dir          bool
-	made         time.Time // the newest modified time of its files (its own when it has none)
+	made         time.Time // the newest modified time of its files (its own when it has none) up to the limit; zero: none
+	future       time.Time // the newest time later than the limit, left out of made
 	print        string
 	files, bytes int64
 	err          error // a path in it that can't be read or be an object name
 }
 
 // findSets lists the entries of fsys that match pattern, part by part. Links are never followed, and skipped paths and
-// temporary files of ours are left out.
-func findSets(ctx context.Context, fsys source.FS, pattern string, sk skipper, prefixN int) ([]candidate, error) {
+// temporary files of ours are left out. Times later than limit aren't taken as the sets' times.
+func findSets(ctx context.Context, fsys source.FS, pattern string, sk skipper, prefixN int, limit time.Time) ([]candidate, error) {
 	parts := strings.Split(pattern, "/")
 	var out []candidate
 	var walk func(dir string, i int) error
@@ -304,7 +325,7 @@ func findSets(ctx context.Context, fsys source.FS, pattern string, sk skipper, p
 					}
 				}
 			default:
-				c := setPrint(ctx, fsys, p, en, sk, prefixN)
+				c := setPrint(ctx, fsys, p, en, sk, prefixN, limit)
 				out = append(out, c)
 			}
 		}
@@ -313,10 +334,20 @@ func findSets(ctx context.Context, fsys source.FS, pattern string, sk skipper, p
 	return out, walk("", 0)
 }
 
-// setPrint walks a set: its files, bytes, newest time and fingerprint (of every path, size and time).
-func setPrint(ctx context.Context, fsys source.FS, p string, en source.Entry, sk skipper, prefixN int) candidate {
+// setPrint walks a set: its files, bytes, newest time up to limit and fingerprint (of every path, size and time).
+func setPrint(ctx context.Context, fsys source.FS, p string, en source.Entry, sk skipper, prefixN int, limit time.Time) candidate {
 	c := candidate{path: p, dir: en.Kind == source.Dir}
 	h := sha256.New()
+	addTime := func(t time.Time) {
+		switch {
+		case t.After(limit):
+			if t.After(c.future) {
+				c.future = t
+			}
+		case t.After(c.made):
+			c.made = t
+		}
+	}
 	add := func(it localItem) {
 		switch {
 		case it.Unknown && it.Err != nil:
@@ -332,9 +363,7 @@ func setPrint(ctx context.Context, fsys source.FS, p string, en source.Entry, sk
 			fmt.Fprintf(h, "f %s %d %d\n", it.Path, it.Size, it.MTime.UnixNano())
 			c.files++
 			c.bytes += it.Size
-			if it.MTime.After(c.made) {
-				c.made = it.MTime
-			}
+			addTime(it.MTime)
 		}
 	}
 	items, werr := setItems(ctx, fsys, p, en, sk, prefixN)
@@ -348,7 +377,7 @@ func setPrint(ctx context.Context, fsys source.FS, p string, en source.Entry, sk
 		}
 	}
 	if c.files == 0 {
-		c.made = en.MTime
+		addTime(en.MTime)
 	}
 	c.print = hex.EncodeToString(h.Sum(nil))
 	return c
@@ -410,7 +439,7 @@ func (e *Engine) uploadSet(ctx context.Context, cfg Config, fsys source.FS, st *
 		if err != nil {
 			return err
 		}
-		if c := setPrint(ctx, fsys, set, en, sk, len(prefix)); c.print != st.Print {
+		if c := setPrint(ctx, fsys, set, en, sk, len(prefix), e.now().Add(futureSlack)); c.print != st.Print {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -499,7 +528,11 @@ func (e *Engine) uploadSet(ctx context.Context, cfg Config, fsys source.FS, st *
 	}
 	now := e.now()
 	st.Run.State, st.Run.Finished, st.Run.Message, st.Phase = storage.BackupUploaded, now, "", ""
-	st.LastSet, st.LastMade, st.LastFiles, st.LastBytes = set, st.Run.MadeAt, st.Run.Files, st.Run.Bytes
+	made := st.Made
+	if made.IsZero() { // a run started by a client before Made
+		made = st.Run.MadeAt
+	}
+	st.LastSet, st.LastMade, st.LastFiles, st.LastBytes = set, made, st.Run.Files, st.Run.Bytes
 	e.pendingFiles.Store(0)
 	e.pendingBytes.Store(0)
 	e.log.Infof("backup %s: %s uploaded (%d files, %d bytes)", cfg.Copy.ID, set, st.Run.Files, st.Run.Bytes)

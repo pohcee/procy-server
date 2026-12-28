@@ -92,7 +92,12 @@ which a client that knows it reports (older ones would take it for an ordinary c
   the one with the newest modified time of its files. If it isn't newer than the last set uploaded, the run ends
   `nothing_new` (older sets are never uploaded, also when the server deleted them from the bucket). The set is finished
   when its paths, sizes and times stayed the same for `SettleS`, as seen by looking again over time (a file written on a
-  network share may keep an old time), and its newest time is `SettleS` old.
+  network share may keep an old time), and its newest time is `SettleS` old. Device times aren't trusted ahead of the
+  device's clock: a file time more than 5 minutes later than the clock is left out of its set's time, a set with only
+  such times is never taken (so a set dated, say, 2099 never hides the sets after it), and when every set is like that
+  the run fails with a message naming one and saying the device's clock or the files' times are wrong. A last uploaded
+  time in the future is ignored too. `MadeAt` is never later than the device's clock. With the device's state lost
+  (a new index), the newest set is taken whatever its times; what is in the bucket already counts as uploaded.
 - **Upload.** Objects are `Location.Prefix + Copy.Prefix + <slash path of the file in the source folder>`, with the copy
   engine (resumable uploads, CRC32C, `RateKbps`, `Skip`), always with `ifGenerationMatch=0`: nothing is replaced or
   deleted, so add-only tokens are enough. An object that is there with the same size and CRC32C counts as uploaded; with

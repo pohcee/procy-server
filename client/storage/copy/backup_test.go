@@ -203,7 +203,105 @@ func TestBackupRecentTimeWaits(t *testing.T) {
 	_, err = v.backup()
 	require.ErrorAs(t, err, &w, "the time is in less than a minute ahead: a write, not a wrong clock")
 	v.advance(time.Minute)
+	b := v.mustBackup(storage.BackupUploaded)
+	assert.False(t, b.MadeAt.After(b.Finished), "MadeAt is never later than the clock")
+	v.request()
+	assert.Equal(t, "set1", v.mustBackup(storage.BackupNothingNew).Set, "not taken as newer than itself")
+}
+
+var year2099 = time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// a set dated in the future (a wrong clock) is never taken, and never holds back the sets after it.
+func TestBackupFutureSetIgnored(t *testing.T) {
+	v := newBackup(t, "*")
+	v.write("set1/a", "a1")
+	v.write("set2/a", "a2")
+	v.writeAt("set9/a", "from 2099", year2099)
+	v.request()
+	b := v.mustBackup(storage.BackupUploaded)
+	assert.Equal(t, "set2", b.Set)
+	assert.Equal(t, map[string]string{"set2/a": "a2"}, v.remote())
+
+	v.advance(24 * time.Hour)
+	v.write("set3/a", "a3")
+	v.request()
+	b = v.mustBackup(storage.BackupUploaded)
+	assert.Equal(t, "set3", b.Set)
+	assert.False(t, b.MadeAt.After(v.now()))
+
+	// a last time in the future, as an older client may have kept: later sets still go
+	var st backupState
+	require.NoError(t, v.e.ix.metaJSON(keyBackup, &st))
+	st.LastMade = year2099
+	require.NoError(t, v.e.ix.setMetaJSON(keyBackup, st))
+	v.advance(24 * time.Hour)
+	v.write("set4/a", "a4")
+	v.request()
+	assert.Equal(t, "set4", v.mustBackup(storage.BackupUploaded).Set)
+}
+
+// one future file in a set of old ones: the set's time is that of the old ones.
+func TestBackupFutureFileInSet(t *testing.T) {
+	v := newBackup(t, "*")
+	old := v.now().Add(-48 * time.Hour)
+	v.writeAt("old/a", "old a", old)
+	v.writeAt("old/b", "from 2099", year2099)
+	v.write("new/a", "new a")
+	v.request()
+	assert.Equal(t, "new", v.mustBackup(storage.BackupUploaded).Set)
+
+	v.remove("new")
+	v.request()
+	b := v.mustBackup(storage.BackupNothingNew)
+	assert.Equal(t, "old", b.Set)
+	assert.Equal(t, old, b.MadeAt.Local())
+
+	// alone, it is uploaded whole, with its time from the old files
+	w := newBackup(t, "*")
+	w.writeAt("old/a", "old a", old)
+	w.writeAt("old/b", "from 2099", year2099)
+	w.request()
+	b = w.mustBackup(storage.BackupUploaded)
+	assert.Equal(t, old, b.MadeAt.Local())
+	assert.Equal(t, map[string]string{"old/a": "old a", "old/b": "from 2099"}, w.remote())
+}
+
+func TestBackupOnlyFutureSets(t *testing.T) {
+	v := newBackup(t, "*")
+	v.writeAt("set1/a", "a", year2099)
+	v.writeAt("set2.tar", "b", v.now().Add(time.Hour))
+	v.request()
+	b := v.mustBackup(storage.BackupFailed)
+	assert.Contains(t, b.Message, "every set is dated in the future (set1 is dated 2099-01-01T00:00:00Z")
+	assert.Contains(t, b.Message, "the device's clock or the files' times are wrong")
+	assert.Empty(t, v.remote())
+}
+
+// the index is lost (a new data folder) and the sets keep old times (copied with their times): the newest set is
+// still found, the one already in the bucket counts as uploaded and the older one isn't sent again.
+func TestBackupLostIndexOldTimes(t *testing.T) {
+	v := newBackup(t, "*")
+	v.writeAt("set1/a", "a1", v.now().Add(-72*time.Hour))
+	v.request()
 	v.mustBackup(storage.BackupUploaded)
+	lose := func() {
+		require.NoError(t, v.e.Close())
+		require.NoError(t, os.RemoveAll(v.data))
+		v.open()
+	}
+	lose()
+	v.request()
+	puts := v.fake.Calls(gcstest.OpPut)
+	b := v.mustBackup(storage.BackupUploaded)
+	assert.Equal(t, "set1", b.Set)
+	assert.Equal(t, puts, v.fake.Calls(gcstest.OpPut), "found in the bucket")
+
+	lose()
+	v.writeAt("set2/a", "a2", v.now().Add(-24*time.Hour))
+	v.request()
+	b = v.mustBackup(storage.BackupUploaded)
+	assert.Equal(t, "set2", b.Set)
+	assert.Equal(t, map[string]string{"set1/a": "a1", "set2/a": "a2"}, v.remote())
 }
 
 func TestBackupNoSet(t *testing.T) {
