@@ -72,3 +72,7 @@ func (s *source) Prefix(tid tenant.ID) string { return s.cfg.OrgPrefix(tid) }
 type tokenSource struct{ s Source }
 
 func (t tokenSource) Token(ctx context.Context) (string, error) { return t.s.Token(ctx) }
+
+// Credentials returns the server's own Google credentials as NewSource finds them (path: [cloud_storage]
+// procy_credentials), of scope cloud-platform.
+func Credentials(path string) (gcs.TokenSource, error) { return credentials(path) }

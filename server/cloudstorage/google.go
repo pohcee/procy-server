@@ -31,6 +31,12 @@ type CheckResult struct {
 	// SoftDeleteDays is how long deleted objects can be recovered (the bucket's soft delete policy, 0 = off); nil when
 	// it couldn't be read.
 	SoftDeleteDays *int `json:"soft_delete_days"`
+	// AddOnly: the location is add-only; DeviceDelete is whether a device's token could delete the check object
+	// (false is good; nil when not tried).
+	AddOnly      bool  `json:"add_only"`
+	DeviceDelete *bool `json:"device_delete"`
+	// Marked: the bucket has the organization's label (locations without a key; nil otherwise or not read).
+	Marked *bool `json:"marked"`
 	// Error is the first thing that failed, in words; "" when all worked.
 	Error string `json:"error,omitempty"`
 }
