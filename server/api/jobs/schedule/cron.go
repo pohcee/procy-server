@@ -3,8 +3,11 @@ package schedule
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
+	// zone data of "CRON_TZ=<zone> …" schedules, the same on every machine
+	_ "time/tzdata"
 
 	cron "github.com/robfig/cron/v3"
 
@@ -46,9 +49,28 @@ func (c *CronImplementation) Stop() {
 	c.cron.Stop()
 }
 
+// Validate checks a schedule: a cron spec or descriptor, optionally with a time zone first ("CRON_TZ=America/Chicago
+// 30 4 * * 2,4,6" or "TZ=…"; without one the server's zone).
 func (c *CronImplementation) Validate(schedule string) error {
+	if zone, ok := scheduleZone(schedule); ok {
+		if _, err := time.LoadLocation(zone); err != nil || zone == "" {
+			return fmt.Errorf("unknown time zone %q: use an IANA name such as America/Chicago", zone)
+		}
+	}
 	_, err := c.cronParser.Parse(schedule)
 	return err
+}
+
+// scheduleZone is the time zone a schedule starts with, if it has one.
+func scheduleZone(schedule string) (string, bool) {
+	s := strings.TrimSpace(schedule)
+	for _, p := range []string{"CRON_TZ=", "TZ="} {
+		if strings.HasPrefix(s, p) {
+			zone, _, _ := strings.Cut(s[len(p):], " ")
+			return zone, true
+		}
+	}
+	return "", false
 }
 
 // Add schedules f for the schedule id of ctx's tenant. f is called with the cron's base context

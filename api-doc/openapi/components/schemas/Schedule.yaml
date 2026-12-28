@@ -19,8 +19,12 @@ properties:
     description: Name of the schedule
   schedule:
     type: string
-    description: Schedule in the cron format
-    example: '* * * * *'
+    description: >-
+      Schedule in the cron format (minute, hour, day of month, month, day of week) or a descriptor such as
+      `@daily` or `@every 1h`. It may start with a time zone, `CRON_TZ=<IANA zone> ` (or `TZ=`), to run at that
+      zone's local time, daylight saving included; without one, the server's zone. An unknown zone, or a schedule
+      that can't be read, is 400 "Invalid schedule." with the reason in `detail`.
+    example: 'CRON_TZ=America/Chicago 30 4 * * 2,4,6'
   type:
     type: string
     description: >-
