@@ -68,6 +68,7 @@ type walker struct {
 	skip    skipper
 	since   time.Time // files modified after this are Unknown (still being written)
 	prefixN int       // length of the object prefix, for the name length check
+	start   string    // "" (the whole folder) or a folder in it to walk, "a/b/"; paths stay relative to the folder
 	stack   []frame
 	started bool
 	err     error // fatal: the root can't be listed
@@ -125,12 +126,12 @@ func (w *walker) list(dir string) ([]source.Entry, error) {
 func (w *walker) next() (localItem, bool) {
 	if !w.started {
 		w.started = true
-		entries, err := w.list("")
+		entries, err := w.list(w.start)
 		if err != nil {
 			w.err = err
 			return localItem{}, false
 		}
-		w.stack = append(w.stack, frame{entries: entries})
+		w.stack = append(w.stack, frame{dir: w.start, entries: entries})
 	}
 	for len(w.stack) > 0 {
 		if w.ctx.Err() != nil {

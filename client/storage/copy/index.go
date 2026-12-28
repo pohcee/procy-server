@@ -28,7 +28,8 @@ var (
 	keyIdentity = []byte("identity")  // bucket, prefix and device folder the records are about
 	keySeenRun  = []byte("seen_run")  // the last Copy.RunRequested acted on
 	keySeenCont = []byte("seen_continue")
-	keyHeld     = []byte("held") // "reason deletes" of the last run, if it was held
+	keyHeld     = []byte("held")   // "reason deletes" of the last run, if it was held
+	keyBackup   = []byte("backup") // a backup's state (backupState, JSON)
 )
 
 // record is one agreed path: the device file had Size, MTime (unix ns, as the device reports it) and content CRC, and
@@ -368,6 +369,58 @@ func (ix *index) reset(id string) error {
 		}
 		return meta.Put(keyIdentity, []byte(id))
 	})
+}
+
+// get reads the record of path, committed or staged.
+func (ix *index) get(path string) (record, bool) {
+	ix.mu.Lock()
+	for i := len(ix.staged) - 1; i >= 0; i-- {
+		if op := ix.staged[i]; op.path == path {
+			ix.mu.Unlock()
+			if op.rec == nil {
+				return record{}, false
+			}
+			return *op.rec, true
+		}
+	}
+	ix.mu.Unlock()
+	var r record
+	var ok bool
+	_ = ix.view(func(tx *bolt.Tx) error {
+		if v := tx.Bucket(bucketFiles).Get([]byte(path)); v != nil {
+			var err error
+			r, err = decodeRecord(v)
+			ok = err == nil
+		}
+		return nil
+	})
+	return r, ok
+}
+
+// metaJSON reads a JSON value of the meta bucket into v; false if there is none.
+func (ix *index) metaJSON(key []byte, v any) (bool, error) {
+	var found bool
+	err := ix.view(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bucketMeta).Get(key)
+		if b == nil {
+			return nil
+		}
+		found = true
+		if err := json.Unmarshal(b, v); err != nil {
+			return fmt.Errorf("%w: %s: %v", errRecord, key, err)
+		}
+		return nil
+	})
+	return found, err
+}
+
+// setMetaJSON saves v as JSON in the meta bucket, at once.
+func (ix *index) setMetaJSON(key []byte, v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return ix.update(func(tx *bolt.Tx) error { return tx.Bucket(bucketMeta).Put(key, b) })
 }
 
 func (ix *index) held() (heldPlan, bool) {

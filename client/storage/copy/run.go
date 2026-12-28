@@ -31,6 +31,9 @@ func (e *Engine) Run(ctx context.Context) error {
 	e.runMu.Lock()
 	defer e.runMu.Unlock()
 	cfg := e.config()
+	if cfg.Copy.Backup != nil {
+		return e.runBackup(ctx, cfg)
+	}
 	start := e.now()
 	win, err := parseWindow(cfg.Copy.WindowFrom, cfg.Copy.WindowTo)
 	if err != nil {
