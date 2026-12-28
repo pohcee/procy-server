@@ -9,12 +9,13 @@ A device profile sets things on many devices at once. You keep it in Procy inste
 choose which [device groups](/docs/devices/client-groups/) it is for, and Procy sends it to their devices within
 seconds, without a restart. A device that joins a group later gets the same. Profiles set how devices are
 [monitored](/docs/devices/monitoring/), and which [tunnels between
-devices](/docs/remote-access/tunnels-between-devices/), copies and [cloud
-drives](/docs/remote-access/cloud-storage/) they have.
+devices](/docs/remote-access/tunnels-between-devices/), copies, [cloud
+drives](/docs/remote-access/cloud-storage/) and [backups](/docs/devices/backups/) they have.
 
 Devices need the Procy client 0.47.0, and you need server 0.47.0 if you host it yourself. Devices with older clients keep
 working with their `rport.conf`. Tunnels in profiles need server 0.48.0, and no newer client. Copies and cloud
-drives in profiles need server 0.49.0, and the client 0.44.0.
+drives in profiles need server 0.49.0, and the client 0.44.0. Backups in profiles need server 0.50.0, and the client
+0.50.0.
 
 ## Create a profile
 
@@ -23,7 +24,8 @@ Administrators find the profiles under **Settings → Device profiles**.
 1. Click **Add profile** and give it a name.
 2. Choose the device groups it is for. You can add single devices too.
 3. Tick what the profile sets. What you don't tick is left to the next profile and to each device's `rport.conf`.
-4. Add [tunnels](#tunnels), and [copies and cloud drives](#cloud-storage), if the devices need them.
+4. Add [tunnels](#tunnels), [copies and cloud drives](#cloud-storage), and [backups](#backups), if the devices need
+   them.
 5. Click **Create profile**. Open it from the list to see how it stands on each of its
    devices.
 
@@ -125,6 +127,28 @@ The profile's page shows how each device's copy or drive is doing, or why it has
 - **The Procy client on this device doesn't take cloud storage**: update it, or remove `enabled = false` under
   [`[storage]`](/docs/devices/cloud-storage/) in its `rport.conf`.
 
+## Backups
+
+A profile can give each of its devices a [backup](/docs/devices/backups/). For example, every branch office copies the
+newest backup in `D:\Backups` to the same bucket, each into a folder of its own. Click **Add backup** in the profile.
+The settings are those of a single device's backup, except for these:
+
+- **Folder in the location**: `{device}` stands for each device's own folder, and must be one of the folders, such as
+  `{device}/Nightly/`.
+- **Folder on each device**: a Windows folder such as `D:\Backups`, or one such as `/srv/backups` for the other devices.
+
+The profile doesn't say when the backups run. Once the profile is saved, add a schedule of type **Backup** for it on the
+**Schedules** page: choose the profile's backup under **What to run**. It runs on all devices of the profile.
+
+Each device whose Procy client is 0.50.0 or later gets one backup. These are ordinary backups: each is on the
+**Backups** page and its device's **Cloud storage** tab, where you can also run and pause it. You change and delete
+them in the profile only.
+
+{{< hint type=important >}}
+When a device leaves the profile, or you delete the backup or the profile, Procy deletes the device's backup setting. The
+backups copied so far stay in the bucket.
+{{< /hint >}}
+
 ## Which setting counts
 
 A device can be in several profiles. For each setting, the first of these that sets it counts:
@@ -189,7 +213,7 @@ curl -s -u admin@example.com:$TOKEN -X POST https://procy.sh/api/v1/device-profi
   }'
 ```
 
-`PUT /api/v1/device-profiles/{id}` replaces a profile (send the `id` of each tunnel, copy and cloud drive back, or
-the devices get new ones), `PUT /api/v1/device-profiles-order` changes the order, and
+`PUT /api/v1/device-profiles/{id}` replaces a profile (send the `id` of each tunnel, copy, cloud drive and backup back,
+or the devices get new ones), `PUT /api/v1/device-profiles-order` changes the order, and
 `/api/v1/clients/{client_id}/settings` has the settings of one device. See the [API reference](/docs/api/). Changes are
 in the audit log.
