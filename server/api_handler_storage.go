@@ -453,7 +453,7 @@ func (al *APIListener) handlePostLocation(w http.ResponseWriter, req *http.Reque
 	now := time.Now().UTC()
 	l.CreatedAt, l.UpdatedAt, l.CreatedBy, l.UpdatedBy = now, now, user.Username, user.Username
 	if err := al.storage.store.InsertLocation(ctx, l); err != nil {
-		al.jsonError(w, err)
+		al.writeLocationError(w, err)
 		return
 	}
 	al.auditStorage(req, auditlog.ApplicationStorageLocation, auditlog.ActionCreate, l.ID, "",
@@ -485,7 +485,9 @@ func (al *APIListener) handlePutLocation(w http.ResponseWriter, req *http.Reques
 	}
 	l.ID, l.CreatedAt, l.CreatedBy = old.ID, old.CreatedAt, old.CreatedBy
 	l.UpdatedAt, l.UpdatedBy = time.Now().UTC(), user.Username
-	if (l.Bucket != old.Bucket || l.Prefix != old.Prefix || l.Access != old.Access) && al.sharedBlocksLocation(ctx, w, *old) {
+	// shared storage writes and deletes everywhere in its folder: never in an add-only location
+	if (l.Bucket != old.Bucket || l.Prefix != old.Prefix || l.Access != old.Access || l.AddOnly && !old.AddOnly) &&
+		al.sharedBlocksLocation(ctx, w, *old) {
 		return
 	}
 	if al.shared != nil {
@@ -515,7 +517,7 @@ func (al *APIListener) handlePutLocation(w http.ResponseWriter, req *http.Reques
 		return
 	}
 	if err != nil {
-		al.jsonError(w, err)
+		al.writeLocationError(w, err)
 		return
 	}
 	if !found {
@@ -536,6 +538,20 @@ func (al *APIListener) handlePutLocation(w http.ResponseWriter, req *http.Reques
 		return
 	}
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(v))
+}
+
+// writeLocationError answers an error of writing a location: 409 location_overlap with the other location, or as
+// jsonError does.
+func (al *APIListener) writeLocationError(w http.ResponseWriter, err error) {
+	var overlap *cloudstorage.LocationOverlapError
+	if !errors.As(err, &overlap) {
+		al.jsonError(w, err)
+		return
+	}
+	al.writeJSONResponse(w, http.StatusConflict, usedByPayload{
+		ErrorPayload: api.NewErrAPIPayloadFromMessage(cloudstorage.ErrCodeLocationOverlap, overlap.Error(),
+			"choose another bucket or folder for one of the two"),
+		UsedBy: []locationUse{{Use: cloudstorage.Use{Kind: "location", ID: overlap.ID}}}})
 }
 
 // usedByPayload is the answer of a 409 location_in_use or prefix_overlap: the usual error, and the copies and drives

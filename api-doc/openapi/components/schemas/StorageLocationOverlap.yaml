@@ -1,0 +1,26 @@
+type: object
+description: >-
+  The answer (409) to a storage location that would share its folder with another location of the organization in
+  the same bucket (the same folder, one inside it or one around it; `""` overlaps everything) where one of the two is
+  add-only: devices with the other location could replace or delete what the add-only one's backups rely on.
+  Checked on POST, on a PUT that changes `bucket`, `prefix` or `add_only`, in the same transaction as the write.
+  `errors` has code `location_overlap` (the title names the other location and its id); `used_by` has the other
+  location (kind `location`).
+properties:
+  errors:
+    type: array
+    items:
+      $ref: ./ErrorPayloadItem.yaml
+    example:
+      - code: location_overlap
+        title: >-
+          an add-only storage location can't share its folder with another location in the same bucket: storage
+          location "Backups" (id 4c0b…) is in the same bucket at this folder, one inside it or one around it
+        detail: choose another bucket or folder for one of the two
+  used_by:
+    type: array
+    items:
+      $ref: ./StorageLocationUse.yaml
+    example:
+      - kind: location
+        id: 4c0b…

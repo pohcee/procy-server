@@ -193,9 +193,16 @@ func (s *SQLiteStore) InsertLocation(ctx context.Context, l *Location) error {
 		in.ID = uuid.NewString()
 	}
 	in.TenantID = tid
-	if _, err := s.db.NamedExecContext(ctx, `INSERT INTO storage_locations (tenant_id, `+LocationColumns+`) VALUES (:tenant_id,
-		:id, :name, :kind, :bucket, :prefix, :access, :secret, :key_email, :created_at, :created_by, :updated_at, :updated_by,
-		:add_only, :keyless)`, in.Stored()); err != nil {
+	// the insert takes the write lock first: the check of the other locations and the write are one at a time
+	err = s.inTx(ctx, "insert storage location", func(tx *sqlx.Tx) error {
+		if _, err := tx.NamedExecContext(ctx, `INSERT INTO storage_locations (tenant_id, `+LocationColumns+`) VALUES (:tenant_id,
+			:id, :name, :kind, :bucket, :prefix, :access, :secret, :key_email, :created_at, :created_by, :updated_at, :updated_by,
+			:add_only, :keyless)`, in.Stored()); err != nil {
+			return err
+		}
+		return checkLocationOverlap(ctx, tx, tid, &in)
+	})
+	if err != nil {
 		return err
 	}
 	*l = UTCLocation(in.Stored())
@@ -242,6 +249,11 @@ func (s *SQLiteStore) UpdateLocation(ctx context.Context, l *Location) (bool, er
 				return err
 			}
 		}
+		if LocationMoves(&old, &in) {
+			if err := checkLocationOverlap(ctx, tx, tid, &in); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.NamedExecContext(ctx, `UPDATE storage_locations SET name = :name, kind = :kind, bucket = :bucket,
 			prefix = :prefix, access = :access, secret = :secret, key_email = :key_email, updated_at = :updated_at,
 			updated_by = :updated_by, add_only = :add_only, keyless = :keyless WHERE tenant_id = :tenant_id AND id = :id`, in.Stored()); err != nil {
@@ -279,6 +291,17 @@ func locationUsed(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, id string) (b
 		OR EXISTS (SELECT 1 FROM storage_drives WHERE tenant_id = ?1 AND location_id = ?2)
 		OR EXISTS (SELECT 1 FROM storage_backups WHERE tenant_id = ?1 AND location_id = ?2)`, tid, id)
 	return used, err
+}
+
+// checkLocationOverlap returns a *LocationOverlapError when l and another location of the tenant in its bucket
+// overlap and one is add-only (CheckLocationOverlap).
+func checkLocationOverlap(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, l *Location) error {
+	var others []Location
+	if err := tx.SelectContext(ctx, &others, "SELECT tenant_id, "+LocationColumns+` FROM storage_locations
+		WHERE tenant_id = ? AND bucket = ? AND id <> ? ORDER BY name, id`, tid, l.Bucket, l.ID); err != nil {
+		return err
+	}
+	return CheckLocationOverlap(l, others)
 }
 
 // sqliteUsages lists the items of location ?2 with what decides whether an add-only location allows them (Usage).

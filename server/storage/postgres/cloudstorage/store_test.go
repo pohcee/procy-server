@@ -29,6 +29,7 @@ func TestMain(m *testing.M) { pgtest.Main(m) }
 func TestStore(t *testing.T) {
 	storetest.Contract(t, repos)
 	storetest.Overlaps(t, repos)
+	storetest.LocationOverlaps(t, repos)
 	storetest.Shared(t, repos)
 	storetest.Backups(t, repos)
 }

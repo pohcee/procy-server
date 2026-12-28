@@ -117,6 +117,9 @@ func (s *Store) InsertLocation(ctx context.Context, l *cloudstorage.Location) er
 	}
 	in.TenantID = tid
 	err = postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
+		if err := checkLocationOverlap(ctx, tx, tid, &in); err != nil {
+			return err
+		}
 		_, err := tx.NamedExecContext(ctx, `INSERT INTO storage_locations (tenant_id, `+cloudstorage.LocationColumns+`)
 			VALUES (:tenant_id, :id, :name, :kind, :bucket, :prefix, :access, :secret, :key_email, :created_at, :created_by,
 			:updated_at, :updated_by, :add_only, :keyless)`, in.Stored())
@@ -164,6 +167,11 @@ func (s *Store) UpdateLocation(ctx context.Context, l *cloudstorage.Location) (b
 				return err
 			}
 		}
+		if cloudstorage.LocationMoves(old, &in) {
+			if err := checkLocationOverlap(ctx, tx, tid, &in); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.NamedExecContext(ctx, `UPDATE storage_locations SET name = :name, kind = :kind, bucket = :bucket,
 			prefix = :prefix, access = :access, secret = :secret, key_email = :key_email, updated_at = :updated_at,
 			updated_by = :updated_by, add_only = :add_only, keyless = :keyless WHERE tenant_id = :tenant_id AND id = :id`, in.Stored()); err != nil {
@@ -193,6 +201,22 @@ func lockLocation(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, id string) (*
 	}
 	l = cloudstorage.UTCLocation(l)
 	return &l, nil
+}
+
+// checkLocationOverlap returns a *cloudstorage.LocationOverlapError when l and another location of the tenant in its
+// bucket overlap and one is add-only. A lock of the tenant's bucket until the end of tx makes the checks and writes
+// of locations in one bucket one at a time.
+func checkLocationOverlap(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, l *cloudstorage.Location) error {
+	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('storage_locations/' || $1 || '/' || $2, 0))",
+		string(tid), l.Bucket); err != nil {
+		return err
+	}
+	var others []cloudstorage.Location
+	if err := tx.SelectContext(ctx, &others, selectLocation+"WHERE tenant_id = $1 AND bucket = $2 AND id <> $3 ORDER BY name, id",
+		string(tid), l.Bucket, l.ID); err != nil {
+		return err
+	}
+	return cloudstorage.CheckLocationOverlap(l, others)
 }
 
 // locationUsed reports whether a copy, drive or backup uses the location.

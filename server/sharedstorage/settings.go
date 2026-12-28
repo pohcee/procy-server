@@ -164,6 +164,10 @@ func (s *Service) validate(ctx context.Context, tid tenant.ID, u Update, old Set
 			return Settings{}, invalid("location_id: shared storage needs a location with a service account key: " +
 				"people's computers can't use a device's own Google access")
 		}
+		if l.AddOnly {
+			return Settings{}, invalid("location_id: shared storage can't be in an add-only location: people replace " +
+				"and delete files there")
+		}
 		next.LocationID = l.ID
 		if err := s.checkLocationOverlap(ctx, l, next.Folder); err != nil {
 			return Settings{}, err
