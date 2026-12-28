@@ -9,10 +9,12 @@ properties:
   made_at:
     type: string
     format: date-time
+    description: When the device says the set was made, never later than `completed_at`. Shown only.
   completed_at:
     type: string
     format: date-time
     nullable: true
+    description: When the server found the set complete. It orders sets and decides their ISO week.
   files:
     type: integer
     format: int64
@@ -29,8 +31,9 @@ properties:
       - deleting
       - deleted
     description: >-
-      `smaller`: less than half the bytes of the set before it. `deleting`: the server deletes its objects; a deletion
-      that fails is tried again (`message` says why).
+      `smaller`: less than half the bytes of the largest set kept since the last accepted one. `deleting`: the server
+      deletes its objects; a deletion that fails is tried again (`message` says why), and a set of which an object was
+      deleted is deleted to the end.
   kept_as:
     type: string
     enum:

@@ -84,8 +84,8 @@ properties:
     description: >-
       The first that applies, in this order. `unsupported`: the device's client is older than 0.50.0 and is never sent
       the backup. `running`: a run is going and the device is connected. `waiting_device`: a run is going and the
-      device isn't connected (it starts when it connects). `smaller`: the newest set is smaller than half the set
-      before it and wasn't accepted; nothing is deleted. `error`: the last run failed (`message`). `late`: no complete
+      device isn't connected (it starts when it connects). `smaller`: the newest set is smaller than half the largest
+      set kept since the last accepted one and wasn't accepted; nothing is deleted. `error`: the last run failed (`message`). `late`: no complete
       set for `alert_after_h`, counted from the last complete set, else from `resumed_at` or `created_at`.
   message:
     type: string

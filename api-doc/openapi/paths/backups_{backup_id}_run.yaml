@@ -43,8 +43,8 @@ post:
             $ref: ../components/schemas/ErrorPayload.yaml
     '409':
       description: >-
-        `backup_running`: a run of the backup is going. `client_too_old`: the device's client is older than
-        0.50.0
+        `backup_running`: a run of the backup is going. `backup_paused`: the backup is paused. `client_too_old`: the
+        device's client is older than 0.50.0
       content:
         application/json:
           schema:

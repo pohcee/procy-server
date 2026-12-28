@@ -3,7 +3,7 @@ post:
     - Cloud Storage
   summary: Pause a backup
   description: |-
-    Sets `paused`. A paused backup sends no alerts and starts no runs (a schedule's run records it as failed: "the
+    Sets `paused` and ends a run that is going as failed. A paused backup sends no alerts and starts no runs (a schedule's run records it as failed: "the
     backup is paused"). No body. Answers the backup. Administrators only. Written to the audit log
     (`storage.backup`, `pause`).
   operationId: BackupPause

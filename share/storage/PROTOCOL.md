@@ -111,6 +111,10 @@ which a client that knows it reports (older ones would take it for an ordinary c
   objects below the set's folder whose names don't end in `/`: an empty folder in the set gets a 0-byte `folder/`
   object, which isn't counted. `CopyStatus.State` is `up_to_date` after `uploaded` or `nothing_new`, `error` with the
   message after `failed`, else `waiting`, `scanning` or `copying`; `Files`/`Bytes` are those of the last set uploaded.
+- **What the server does with it.** It takes `MadeAt` for display only and orders sets by when it recorded them. A set
+  name that doesn't match the pattern, or isn't clean, fails the run. A `nothing_new` naming a set the server hasn't
+  recorded is checked like an `uploaded` one. A refusal reported for the copy after the run was asked for ends the run
+  as failed, as does a connected client older than `VersionBackup`.
 
 ### Sealed secrets
 

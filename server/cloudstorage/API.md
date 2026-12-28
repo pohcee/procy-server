@@ -516,7 +516,7 @@ bucket and in the list (they are no longer counted for what is kept, and never d
 - `state`: `unsupported` (the device's client is older than 0.50.0: it is never sent the backup; the website says
   "Update the Procy client to 0.50.0"), `paused`, `running` (a run is going and the device is connected), `waiting_device`
   (a run is going and the device isn't connected: it starts when it connects), `smaller` (the newest set is smaller than
-  half the set before it and wasn't accepted: nothing is deleted), `error` (the last run failed: `message`), `late`
+  half the largest set kept since the last accepted one and wasn't accepted: nothing is deleted), `error` (the last run failed: `message`), `late`
   (no complete set for `alert_after_h`, counted from the last complete set, else from `resumed_at` or `created_at`),
   `never_ran`, `ok`. The first that applies, in this order.
 - `late_since`: when it became late; `null` when not late (or alerts are off, or it's paused).
@@ -548,8 +548,14 @@ bucket and in the list (they are no longer counted for what is kept, and never d
 server lists it in the bucket), `succeeded` (the set is complete and recorded), `nothing_new` (the newest set was
 copied by an earlier run), `failed` (`message`: what the device said, or what the server's check found). `schedule_id`
 and `job_id` (the multi-job of the schedule's run) are `""` for Run now; `requested_by` is the user, or `schedule`.
+`made_at` is when the device says the set was made, never later than when the server recorded it: shown only.
 
-### Set (`GET /backups/{backup_id}/sets` → array, newest first by `made_at`)
+No run stays open: it ends `failed` when the device refuses the backup (`message`: the device's reason), when the
+server refuses it for the device, when the connected device's client is too old for backups (`"the device's Procy
+client is too old for backups: update it to 0.50.0 or later"`), when the backup is paused (`"the backup was paused"`), or when its location, folder,
+source folder or pattern change (`"the backup's location, folder, source folder or pattern changed during the run"`).
+
+### Set (`GET /backups/{backup_id}/sets` → array, newest first by `completed_at`)
 
 ```json
 {
@@ -569,8 +575,12 @@ and `job_id` (the multi-job of the schedule's run) are `""` for Run now; `reques
 }
 ```
 
-- `state`: `complete`, `smaller` (less than half the bytes of the set before it), `deleting` (the server deletes its
-  objects; a deletion that fails is tried again, `message` says why), `deleted`.
+- `made_at`: what the device said, never later than `completed_at` (shown only: a device's clock is not trusted).
+  `completed_at`: when the server found the set complete; it orders sets and decides their week.
+- `state`: `complete`, `smaller` (less than half the bytes of the largest set kept since the last accepted one, see
+  [What is kept](#what-is-kept)), `deleting` (the server deletes its objects; a deletion that fails is tried again,
+  `message` says why; a set of which an object was deleted is deleted to the end, even if it would be kept again),
+  `deleted`.
 - `kept_as`: `weekly` (the newest set of a kept week), `latest` (one of the newest `keep_latest`), `""` (deleted or
   being deleted, or made in another location or folder of the backup than its current one). A set kept for both
   says `weekly`.
@@ -581,9 +591,10 @@ and `job_id` (the multi-job of the schedule's run) are `""` for Run now; `reques
 `POST /backups/{backup_id}/run|pause|resume|accept` (no body), each answers the backup (200):
 
 - `run`: records a run and sets `run_requested_at`; the device gets it at once (or when it connects). 409
-  `backup_running` while a run is going, 409 `client_too_old` for a device whose client is older than 0.50.0.
-- `pause` / `resume`: `paused`; `resume` sets `resumed_at` (the time without a set counts from it). A paused backup
-  sends no alerts and starts no runs (a schedule's run records it as failed: "the backup is paused").
+  `backup_running` while a run is going, 409 `backup_paused` for a paused backup ("the backup is paused: resume it
+  first"), 409 `client_too_old` for a device whose client is older than 0.50.0.
+- `pause` / `resume`: `paused`; `resume` sets `resumed_at` (the time without a set counts from it). `pause` ends a
+  run that is going as failed. A paused backup sends no alerts and starts no runs (a schedule's run records it as failed: "the backup is paused").
 - `accept`: accepts the newest smaller set(s); then what isn't kept is deleted. 409 `nothing_to_accept` without one.
 
 `DELETE /backups/{backup_id}`: 204; the sets stay in the bucket. While a schedule runs it: 409 `backup_scheduled`, with
@@ -592,11 +603,17 @@ and `job_id` (the multi-job of the schedule's run) are `""` for Run now; `reques
 ### What is kept
 
 Decided only right after a new set is complete and the server's check of it succeeded (and after `accept`): of the
-complete sets of the backup's current location and folder, by `made_at`, the newest set of each of the most recent
-`keep_weekly` ISO weeks (UTC) that have a set, the newest set's week included, and the newest `keep_latest`. The newest
-set is always kept. The rest is deleted: only sets the server recorded, each object by the generation it recorded,
-with the location's own access. Objects it didn't record are never touched. While the newest set is smaller than half
-the one before it (and not accepted), nothing is deleted. A failed run, or a set that doesn't check out, deletes
+complete sets of the backup's current location and folder, by `completed_at` (when the server recorded them, never the
+device's times), the newest set of each of the most recent `keep_weekly` ISO weeks (UTC) that have a set, the newest
+set's week included, and the newest `keep_latest`. The newest set, and the set just recorded, are always kept. The
+rest is deleted: only sets the server recorded, each object by the generation it recorded, with the location's own
+access. Objects it didn't record are never touched, nor objects (same bucket, name and generation) that another set
+not deleted recorded too: those are only forgotten. The server deletes at most 500 objects per organization a minute;
+a larger set goes on in the next rounds.
+
+A new set is smaller when it has less than half the bytes of the largest complete set kept since the last accepted
+one (all kept sets when none was accepted), so a set that shrinks slowly over several runs is caught too. While the
+newest set is smaller (and not accepted), nothing is deleted. A failed run, or a set that doesn't check out, deletes
 nothing.
 
 ### How the server checks a set
@@ -606,18 +623,30 @@ prefix><set>` with the location's own access: a file set is the object of that n
 `<set>/`. Objects whose names end with `/` (folder objects) are recorded but not counted. The set is complete only
 when the count and the sum of sizes of the others are the device's `files` and `bytes`; else the run fails (`"the
 bucket has 1530 files of 1532"`) and nothing is recorded or deleted. A set recorded before (the same name in the same
-place) makes the run `succeeded` without a new set.
+place) makes the run `succeeded` without a new set. A run the device ends `nothing_new` with a set the server has not
+recorded in the backup's current place is checked and recorded the same way.
+
+The server refuses a set whose name doesn't match the backup's `pattern` (as many parts, each matching) or isn't clean
+(empty, `.` or `..` parts, control characters, not UTF-8, longer than 1024 bytes): the run fails.
+
+A check that fails for a reason that may pass (the location's vault is locked, an error of Google, the bucket's label
+couldn't be read) keeps the run `verifying` with `message` `"checking the set again soon: …"` and is tried again
+every 2 minutes; after 24 hours the run fails (`"the set couldn't be checked for 24h0m0s: …"`). Only a real
+mismatch fails it at once.
 
 ### Alerts
 
 Emails to the organization's administrators, in their language, once per incident: late (no complete set for
-`alert_after_h`), a smaller set, and complete sets arriving again after a late one. A paused backup sends none.
+`alert_after_h`), a smaller set, and complete sets arriving again after a late one. A paused backup sends none. One
+node of a cluster claims an alert before mailing it. An alert is done when at least one administrator got it (an
+address that fails is logged, the others are not mailed again); when none could be mailed (or the server sends no
+email) it is kept, logged, and tried again later.
 
 ### Errors
 
 400 `invalid_storage` (`"field: …"`), 400 `add_only`, 404 (no such backup, or its device isn't visible), 409
-`prefix_overlap` (with `used_by`), 409 `managed_by_profile`, 409 `backup_running`, 409 `client_too_old`, 409
-`nothing_to_accept`, 409 `backup_scheduled` (with `schedules`).
+`prefix_overlap` (with `used_by`), 409 `managed_by_profile`, 409 `backup_running`, 409 `backup_paused`, 409
+`client_too_old`, 409 `nothing_to_accept`, 409 `backup_scheduled` (with `schedules`).
 
 ## Schedules of type backup
 
@@ -627,8 +656,11 @@ one of the two; `client_ids`, `group_ids`,
 `tags`, `command`, `script` are not used). Only administrators may make or change one. Each run is a multi-job with
 one job per device, in the run history: the job is `running` until the backup's run ends, then `successful` (result
 summary e.g. `"2026-12-28_nightly: 1532 files, 5.4 GB, 14m37s"`, or `"nothing new: 2026-12-28_nightly was copied
-before"`) or `failed` (`error`: why). While a backup's run is going, the schedule's next run skips it (its job says
-so). A device that isn't connected starts when it connects; its job stays `running` until then.
+before"`) or `failed` (`error`: why). While a backup's run is going, the schedule's next run skips it: its job is
+`successful` with summary `"skipped: a run of the backup is still going"`, or `failed` (`"skipped: the run asked for at
+<time> is still going after more than N hours"`) once that run was asked for more than `alert_after_h` hours ago (24
+when alerts are off). A device that isn't connected starts when it connects; its job stays `running` until then. A job
+whose end was lost (the server stopped as the run ended) is closed by the next periodic pass.
 
 `schedule` (every schedule, not only backups) is a cron spec or descriptor that may start with a time zone:
 `"CRON_TZ=America/Chicago 30 4 * * 2,4,6"` runs at 4:30 Chicago time on Tuesdays, Thursdays and Saturdays, daylight

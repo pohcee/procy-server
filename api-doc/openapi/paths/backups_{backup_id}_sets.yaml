@@ -3,7 +3,7 @@ get:
     - Cloud Storage
   summary: List the sets of a backup
   description: |-
-    Newest first by `made_at`, deleted ones included. Whoever can see the backup's device.
+    Newest first by `completed_at`, deleted ones included. Whoever can see the backup's device.
   operationId: BackupSetsList
   parameters:
     - name: backup_id
