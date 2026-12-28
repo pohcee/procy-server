@@ -176,6 +176,15 @@ The key is never shown again. To replace it, upload a new one. With a key or Pro
 access: it lists the folder, writes and deletes a 1-byte file `.procy-check-…` in it, and reads the bucket's soft delete
 setting. It shows which of these worked. **Check access** in the location's menu does it again.
 
+Changing the bucket or the folder of a location, and deleting it, is refused while copies or cloud drives use it. The
+message lists them.
+
+**A storage location is the boundary between sites.** Every device with a copy or cloud drive on a location can read
+and write everything under the location's folder, not only its own copy's folder: the tokens that Procy makes are
+limited to the location's bucket and folder. Devices that only download or have only read-only drives on it get
+read-only access. To keep sites or departments apart, give each its own location, with its own folder (or bucket), such
+as `site-1/` and `site-2/`. In an [add-only location](#add-only-locations), each item reaches only its own folder.
+
 ### Add-only locations
 
 With **Devices can only add files**, devices get access that can add files and read them, but never change or delete
@@ -187,14 +196,13 @@ Download copies and read-only cloud drives. Copies that delete or change files i
 can't use it. **Check access** also tries to delete its test file with a device's access: **Devices can't delete files,
 as it should be** is the good result.
 
-Changing the bucket or the folder of a location, and deleting it, is refused while copies or cloud drives use it. The
-message lists them.
+In an add-only location, each copy, cloud drive or backup gets access to its own folder only, not to the whole
+location. So devices can share the location without reading each other's backups. An item whose folder is the
+location's top still reaches the whole location: give each one a folder of its own.
 
-**A storage location is the boundary between sites.** Every device with a copy or cloud drive on a location can read
-and write everything under the location's folder, not only its own copy's folder: the tokens that Procy makes are
-limited to the location's bucket and folder. Devices that only download or have only read-only drives on it get
-read-only access. To keep sites or departments apart, give each its own location, with its own folder (or bucket), such
-as `site-1/` and `site-2/`.
+An add-only location can't share its folder with another storage location of the organization in the same bucket: not
+the same folder, one inside it or one around it. [Shared storage](/docs/remote-access/shared-storage/) can't be in an
+add-only location.
 
 ## Copies
 
@@ -496,7 +504,8 @@ choose a longer **Check every** for large two-way copies.
   folder: read-only for Download copies and read-only drives.
 * **Procy's Google account** needs no key. It uses only buckets that carry your organization's label, and the server
   limits its tokens to the location's bucket and folder, as with a key.
-* **Add-only locations** give devices tokens that can add and read files, never change or delete one.
+* **Add-only locations** give devices tokens that can add and read files, never change or delete one, and only in
+  their own item's folder.
 * **The storage location is the security boundary.** A device with any copy or cloud drive on a location can read
   and write everything under the location's folder, not only its own copy's or drive's folder (read only, if all it
   has there are Download copies and read-only drives). Use one location per site or folder to keep sites apart.

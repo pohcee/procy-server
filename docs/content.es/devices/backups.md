@@ -2,7 +2,7 @@
 title: "Copias de seguridad"
 weight: 28
 slug: backups
-source_hash: 1c3338e235dbe555047f5c116e32208ba7ad1c52797fe637600990f9892383b4
+source_hash: a934b7ea35c5e79ea2b24e8e45744694c25e590c1d8f20100f17575b028c9f56
 ---
 {{< toc >}}
 
@@ -153,6 +153,15 @@ falla, no puede borrar ni sobrescribir las copias de seguridad que ya están en 
 Las copias antiguas las borra el servidor de Procy, con el acceso propio de la ubicación, nunca un dispositivo. El
 acceso del servidor nunca se envía a un dispositivo.
 
+Cada copia de seguridad, copia o unidad en la nube de una ubicación de solo añadir tiene acceso solo a su propia
+carpeta. Así varios dispositivos pueden compartir una ubicación, y ninguno puede leer las copias de seguridad de otro
+dispositivo ni añadir nada a ellas. Un elemento con la carpeta vacía (la raíz de la ubicación) llega igualmente a toda
+la ubicación: da a cada uno su propia carpeta.
+
+Una ubicación de solo añadir necesita su propia carpeta en el bucket. Otra ubicación de almacenamiento de la
+organización en el mismo bucket no puede tener la misma carpeta, una dentro de ella ni una que la contenga, sea de solo
+añadir o no. El almacenamiento compartido no puede estar en una ubicación de solo añadir.
+
 **Comprobar acceso** en una ubicación de solo añadir comprueba, además de la lectura y la escritura:
 
 * **Los dispositivos no pueden borrar archivos, como debe ser**: Procy intentó borrar su archivo de prueba con el acceso
@@ -180,7 +189,9 @@ Un patrón tiene hasta 4 partes, separadas por `/`. En cada parte, `*` equivale 
 carácter. Los enlaces nunca se toman, y los archivos de **Omitir archivos con el nombre** se dejan fuera. El formulario
 muestra una ruta de ejemplo debajo del campo.
 
-La copia de seguridad más reciente es la que tiene la fecha de modificación más reciente en sus archivos.
+Para encontrar la copia de seguridad más reciente, el dispositivo mira las fechas de modificación de sus archivos. Un
+archivo con fecha de más de 5 minutos en el futuro no cuenta, porque su fecha viene de un reloj equivocado. Si todas las
+copias tienen fecha en el futuro, la ejecución falla con un mensaje sobre el reloj del dispositivo.
 
 ## Cuándo está terminada una copia de seguridad {#when-a-backup-is-finished}
 
@@ -192,7 +203,9 @@ largo.
 Si una copia de seguridad cambia mientras se sube, la ejecución falla, y la siguiente lo vuelve a intentar.
 
 Después de la subida, el servidor de Procy lista él mismo los archivos de la copia en el bucket y compara su número y
-tamaño con lo que subió el dispositivo. Solo si coinciden la copia cuenta como completa.
+tamaño con lo que subió el dispositivo. Solo si coinciden la copia cuenta como completa. Si Procy no puede comprobarlo
+por un motivo pasajero, como un error de Google, lo vuelve a intentar cada 2 minutos, durante 24 horas como máximo. Una
+diferencia real hace fallar la ejecución en el acto.
 
 ## Cuándo se ejecuta {#when-it-runs}
 
@@ -215,7 +228,10 @@ seguridad** en **Qué ejecutar**. Allí escribes la zona horaria en la expresió
 programación puede ejecutar una sola copia de seguridad, o la copia de seguridad de un perfil de dispositivos en todos
 los dispositivos del perfil. Cada ejecución queda en el historial de ejecuciones de la programación.
 
-Mientras una ejecución está en curso, la siguiente ejecución de la programación omite la copia de seguridad.
+Si la ejecución anterior sigue en curso cuando la programación vuelve a dispararse, esa ejecución de la programación se
+omite. La ejecución omitida cuenta como fallida en cuanto la ejecución en curso se pidió hace más tiempo que el indicado
+en **Enviar un correo a los administradores si no llegó ninguna copia en**, o 24 horas si las alertas están
+desactivadas.
 
 ## Dispositivos sin conexión y subidas interrumpidas {#offline-devices-and-interrupted-uploads}
 
@@ -229,7 +245,9 @@ Mientras una ejecución está en curso, la siguiente ejecución de la programaci
 
 ## Qué se conserva {#what-is-kept}
 
-**Qué se conserva** decide cuáles de las copias completas se quedan en el bucket:
+**Qué se conserva** decide cuáles de las copias completas se quedan en el bucket. Procy se guía por la hora a la que
+cada copia llegó completa al bucket, no por las fechas del dispositivo: esa hora decide cuál es la copia más reciente y
+a qué semana pertenece.
 
 * **Una por semana, de las últimas** tantas **semanas**: la copia más reciente de cada semana, para ese número de las
   semanas más recientes que tienen una copia, incluida esta. Las semanas empiezan el lunes, en UTC. El valor
@@ -250,8 +268,9 @@ de llegar, no se borra nada.
 
 ### Más pequeña de lo habitual {#smaller-than-usual}
 
-Si la copia más reciente tiene menos de la mitad del tamaño de la anterior, la copia de seguridad muestra **Más pequeña
-de lo habitual**, y los administradores reciben un correo. Procy conserva la copia nueva, pero no borra nada hasta que
+Si la copia más reciente tiene menos de la mitad del tamaño de la copia más grande conservada desde la última aceptada,
+la copia de seguridad muestra **Más pequeña de lo habitual**, y los administradores reciben un correo. Así se detecta
+también una copia que se encoge un poco en cada ejecución. Procy conserva la copia nueva, pero no borra nada hasta que
 llegue una copia del tamaño habitual.
 
 Comprueba que el dispositivo la hizo bien, por ejemplo que no faltaba nada. Si está bien, haz clic en **Aceptar** en la
@@ -312,6 +331,9 @@ El menú de la copia de seguridad tiene **Ejecutar ahora**, **Pausa** y **Reanud
 **Eliminar** deja de copiar. Las copias ya copiadas se quedan en el bucket. Una copia de seguridad que ejecuta una
 programación no se puede eliminar hasta que la programación se elimine o se cambie.
 
+**Ejecutar ahora** no es posible mientras la copia de seguridad está en pausa. **Pausa** termina una ejecución en curso,
+como fallida.
+
 ## Copias de seguridad en perfiles de dispositivos {#backups-in-device-profiles}
 
 Un [perfil de dispositivos](/docs/devices/device-profiles/#backups) puede dar una copia de seguridad a cada uno de sus
@@ -328,6 +350,7 @@ se ejecuta en todos los dispositivos del perfil.
 | No hay ubicación que elegir | hace falta una ubicación con **Los dispositivos solo pueden añadir archivos** activado. Actívalo, o añade una |
 | "… is in the bucket with other content; it isn't replaced" | ya hay un archivo con ese nombre en esa carpeta. Elige otra **Carpeta en la ubicación** |
 | "nothing in … matches …" | ningún elemento coincide con **Qué elementos son copias de seguridad**. Compara carpeta y patrón con el ejemplo del formulario |
+| "every set is dated in the future …" | el reloj del dispositivo, o las fechas de los archivos de la copia, están mal. Pon el reloj en hora |
 | "the newest set, …, has no files" | el elemento más reciente es una carpeta vacía. Comprueba que las copias de seguridad del dispositivo funcionan |
 | **Necesita actualizar el cliente** | [actualiza el cliente](/docs/devices/client-pairing/#updating-clients) a 0.50.0 o posterior. Hasta entonces, la copia de seguridad se guarda pero no se ejecuta |
 | **Con retraso** | comprueba que el dispositivo sigue escribiendo copias en la carpeta y que la programación se ejecuta |

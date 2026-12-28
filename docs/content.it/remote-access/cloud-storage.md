@@ -2,7 +2,7 @@
 title: "Archiviazione cloud"
 weight: 8
 slug: cloud-storage
-source_hash: 039c45dbeb80207810b45569adde67245373b80276412720a2ff964a5e457c87
+source_hash: 0ad080be4dcff6ff6ccb4ccea79c0e57cad1afed6e6aecdcb2bcd390fdc87e44
 ---
 {{< toc >}}
 
@@ -187,6 +187,16 @@ Procy, Procy verifica poi l’accesso: elenca la cartella, vi scrive ed elimina 
 l’impostazione di eliminazione temporanea del bucket. Mostra quali di queste operazioni sono riuscite. **Verifica
 accesso** nel menu della posizione lo rifà.
 
+Modificare il bucket o la cartella di una posizione, ed eliminarla, viene rifiutato finché copie o unità cloud la
+usano. Il messaggio le elenca.
+
+**Una posizione di archiviazione è il confine tra le sedi.** Ogni dispositivo con una copia o un’unità cloud su una
+posizione può leggere e scrivere tutto ciò che si trova sotto la cartella della posizione, non solo la cartella della
+propria copia: i token creati da Procy sono limitati al bucket e alla cartella della posizione. I dispositivi che vi
+hanno solo copie in download o solo unità di sola lettura ricevono un accesso in sola lettura. Per tenere separate sedi
+o reparti, dai a ciascuno la propria posizione, con la propria cartella (o il proprio bucket), ad esempio `site-1/` e
+`site-2/`. In una [posizione di sola aggiunta](#add-only-locations), ogni elemento raggiunge solo la propria cartella.
+
 ### Posizioni di sola aggiunta {#add-only-locations}
 
 Con **I dispositivi possono solo aggiungere file**, i dispositivi ricevono un accesso che può aggiungere file e
@@ -198,15 +208,13 @@ caricamento con **Mantieni**, copie in download e unità cloud di sola lettura. 
 nel bucket, e le unità che scrivono, non possono usarla. **Verifica accesso** prova anche a eliminare il suo file di test
 con l’accesso di un dispositivo: **I dispositivi non possono eliminare file, come deve essere** è il risultato buono.
 
-Modificare il bucket o la cartella di una posizione, ed eliminarla, viene rifiutato finché copie o unità cloud la
-usano. Il messaggio le elenca.
+In una posizione di sola aggiunta, ogni copia, unità cloud o backup ha accesso solo alla propria cartella, non a tutta
+la posizione. Così i dispositivi possono condividere la posizione senza leggere i backup degli altri. Un elemento la cui
+cartella è la radice della posizione raggiunge comunque tutta la posizione: dai a ciascuno una cartella propria.
 
-**Una posizione di archiviazione è il confine tra le sedi.** Ogni dispositivo con una copia o un’unità cloud su una
-posizione può leggere e scrivere tutto ciò che si trova sotto la cartella della posizione, non solo la cartella della
-propria copia: i token creati da Procy sono limitati al bucket e alla cartella della posizione. I dispositivi che vi
-hanno solo copie in download o solo unità di sola lettura ricevono un accesso in sola lettura. Per tenere separate sedi
-o reparti, dai a ciascuno la propria posizione, con la propria cartella (o il proprio bucket), ad esempio `site-1/` e
-`site-2/`.
+Una posizione di sola aggiunta non può condividere la propria cartella con un’altra posizione di archiviazione
+dell’organizzazione nello stesso bucket: né la stessa cartella, né una al suo interno, né una che la contiene.
+L’[archiviazione condivisa](/docs/remote-access/shared-storage/) non può stare in una posizione di sola aggiunta.
 
 ## Copie {#copies}
 
@@ -529,7 +537,7 @@ più lungo per le grandi copie in entrambe le direzioni.
 * **L’account Google di Procy** non ha bisogno di una chiave. Usa solo i bucket che hanno l’etichetta della tua
   organizzazione, e il server limita i suoi token al bucket e alla cartella della posizione, come con una chiave.
 * **Le posizioni di sola aggiunta** danno ai dispositivi token che possono aggiungere e leggere file, mai modificarli o
-  eliminarli.
+  eliminarli, e solo nella cartella del proprio elemento.
 * **La posizione di archiviazione è il confine di sicurezza.** Un dispositivo con una qualsiasi copia o unità cloud su
   una posizione può leggere e scrivere tutto ciò che si trova sotto la cartella della posizione, non solo la cartella
   della propria copia o unità (in sola lettura, se lì ha soltanto copie in download e unità di sola lettura). Usa una

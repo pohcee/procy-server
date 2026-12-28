@@ -2,7 +2,7 @@
 title: "Backups"
 weight: 28
 slug: backups
-source_hash: 1c3338e235dbe555047f5c116e32208ba7ad1c52797fe637600990f9892383b4
+source_hash: a934b7ea35c5e79ea2b24e8e45744694c25e590c1d8f20100f17575b028c9f56
 ---
 {{< toc >}}
 
@@ -150,6 +150,14 @@ errado, não pode excluir nem sobrescrever os backups que já estão no bucket.
 Os backups antigos são excluídos pelo servidor do Procy, com o acesso do próprio local, nunca por um dispositivo. O acesso
 do servidor nunca é enviado a um dispositivo.
 
+Cada backup, cópia ou unidade na nuvem em um local só de adição tem acesso apenas à própria pasta. Assim, vários
+dispositivos podem compartilhar um local, e nenhum pode ler os backups de outro dispositivo nem adicionar nada a eles.
+Um item com a pasta vazia (o topo do local) ainda alcança o local inteiro: dê a cada um uma pasta própria.
+
+Um local só de adição precisa de uma pasta própria no bucket. Outro local de armazenamento da organização no mesmo
+bucket não pode ter a mesma pasta, uma pasta dentro dela nem uma em volta dela, seja só de adição ou não. O
+armazenamento compartilhado não pode ficar em um local só de adição.
+
 **Verificar acesso** em um local só de adição verifica, além da leitura e da gravação:
 
 * **Os dispositivos não podem excluir arquivos, como deve ser**: o Procy tentou excluir o arquivo de teste com o acesso
@@ -176,7 +184,9 @@ Um padrão tem até 4 partes, separadas por `/`. Em cada parte, `*` representa q
 Links nunca são incluídos, e os arquivos em **Ignorar arquivos com o nome** ficam de fora. O formulário mostra um caminho
 de exemplo abaixo do campo.
 
-O backup mais recente é aquele cujos arquivos têm a data de modificação mais recente.
+Para encontrar o backup mais recente, o dispositivo olha as datas de modificação dos arquivos. Um arquivo com data mais
+de 5 minutos no futuro não conta, porque a data veio de um relógio errado. Se todos os backups tiverem data no futuro, a
+execução falha com uma mensagem sobre o relógio do dispositivo.
 
 ## Quando um backup está concluído {#when-a-backup-is-finished}
 
@@ -187,7 +197,9 @@ lá. Se os seus backups demoram e fazem pausas enquanto são gravados, defina um
 Se um backup mudar enquanto está sendo enviado, a execução falha, e a próxima execução tenta de novo.
 
 Depois do envio, o próprio servidor do Procy lista os arquivos do backup no bucket e compara a quantidade e o tamanho
-deles com o que o dispositivo enviou. Só quando eles batem o backup conta como completo.
+deles com o que o dispositivo enviou. Só quando eles batem o backup conta como completo. Se o Procy não puder verificar
+por um motivo passageiro, como um erro do Google, ele tenta de novo a cada 2 minutos, por até 24 horas. Uma diferença
+real faz a execução falhar na hora.
 
 ## Quando é executado {#when-it-runs}
 
@@ -209,7 +221,10 @@ executar**. Ali você escreve o fuso horário na expressão cron, como `CRON_TZ=
 horários](/docs/automation/schedules/#time-zones)). Um agendamento pode executar um único backup, ou o backup de um
 perfil de dispositivos em todos os dispositivos do perfil. Cada execução fica no histórico de execuções do agendamento.
 
-Enquanto uma execução está em andamento, a próxima execução do agendamento pula o backup.
+Se a execução anterior ainda estiver em andamento quando o agendamento disparar de novo, essa execução do agendamento é
+pulada. A execução pulada conta como falha assim que a execução em andamento tiver sido pedida há mais tempo que o
+definido em **Enviar e-mail aos administradores quando nenhum backup chegar em**, ou 24 horas quando os alertas estão
+desligados.
 
 ## Dispositivos offline e envios interrompidos {#offline-devices-and-interrupted-uploads}
 
@@ -224,7 +239,9 @@ Enquanto uma execução está em andamento, a próxima execução do agendamento
 
 ## O que é mantido {#what-is-kept}
 
-**O que manter** decide quais dos backups completos ficam no bucket:
+**O que manter** decide quais dos backups completos ficam no bucket. O Procy usa a hora em que cada backup chegou
+completo ao bucket, não as datas no dispositivo: essa hora decide qual backup é o mais recente e a qual semana ele
+pertence.
 
 * **Um por semana, das últimas** tantas **semanas**: o backup mais recente de cada semana, para esse número das semanas
   mais recentes que têm um backup, incluindo esta. As semanas começam na segunda-feira, em UTC. O padrão é um por semana,
@@ -245,9 +262,9 @@ chegar, nada é excluído.
 
 ### Menor que o normal {#smaller-than-usual}
 
-Se o backup mais recente tiver menos da metade do tamanho do anterior, o backup mostra **Menor que o normal**, e os
-administradores recebem um e-mail. O Procy mantém o novo backup, mas não exclui nada até chegar um backup do tamanho
-normal.
+Se o backup mais recente tiver menos da metade do tamanho do maior backup mantido desde o último aceito, o backup mostra
+**Menor que o normal**, e os administradores recebem um e-mail. Assim, um backup que encolhe um pouco a cada execução
+também é percebido. O Procy mantém o novo backup, mas não exclui nada até chegar um backup do tamanho normal.
 
 Verifique se o dispositivo o fez certo, por exemplo se nada faltou. Se estiver certo, clique em **Aceitar** na página do
 backup: o Procy então mantém e exclui backups como de costume.
@@ -307,6 +324,9 @@ O menu do backup tem **Executar agora**, **Pausar** e **Retomar**, **Editar** e 
 Os backups copiados até então ficam no bucket. Um backup que um agendamento executa não pode ser excluído até o
 agendamento ser excluído ou alterado.
 
+**Executar agora** não é possível enquanto o backup está pausado. **Pausar** encerra uma execução em andamento, como
+falha.
+
 ## Backups em perfis de dispositivos {#backups-in-device-profiles}
 
 Um [perfil de dispositivos](/docs/devices/device-profiles/#backups) pode dar a cada um dos seus dispositivos um backup.
@@ -323,6 +343,7 @@ dispositivos do perfil.
 | Nenhum local de armazenamento para escolher | é preciso um local com **Os dispositivos só podem adicionar arquivos** ativado. Ative-o, ou adicione um |
 | "… is in the bucket with other content; it isn't replaced" | um arquivo com esse nome já está na pasta do backup. Escolha outra **Pasta no local** |
 | "nothing in … matches …" | nenhum item corresponde a **Quais itens são backups**. Compare a pasta e o padrão com o exemplo do formulário |
+| "every set is dated in the future …" | o relógio do dispositivo, ou as datas dos arquivos do backup, estão errados. Acerte o relógio |
 | "the newest set, …, has no files" | o item mais recente é uma pasta vazia. Verifique se os backups do dispositivo funcionam |
 | **Precisa atualizar o cliente** | [atualize o cliente](/docs/devices/client-pairing/#updating-clients) para 0.50.0 ou mais recente. Até lá, o backup fica salvo, mas não é executado |
 | **Atrasado** | verifique se o dispositivo ainda grava backups na pasta e se o agendamento é executado |

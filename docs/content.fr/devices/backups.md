@@ -2,7 +2,7 @@
 title: "Sauvegardes"
 weight: 28
 slug: backups
-source_hash: 1c3338e235dbe555047f5c116e32208ba7ad1c52797fe637600990f9892383b4
+source_hash: a934b7ea35c5e79ea2b24e8e45744694c25e590c1d8f20100f17575b028c9f56
 ---
 {{< toc >}}
 
@@ -155,6 +155,15 @@ programme qui s’y dérègle, ne peut ni supprimer ni écraser les sauvegardes 
 Les anciennes sauvegardes sont supprimées par le serveur Procy, avec l’accès propre de l’emplacement, jamais par un
 appareil. L’accès du serveur n’est jamais envoyé à un appareil.
 
+Chaque sauvegarde, copie ou lecteur cloud d’un emplacement en ajout seul n’a accès qu’à son propre dossier. Plusieurs
+appareils peuvent donc partager un emplacement, et aucun ne peut lire les sauvegardes d’un autre appareil ni y ajouter
+quoi que ce soit. Un élément dont le dossier est vide (le haut de l’emplacement) atteint tout de même tout l’emplacement
+: donnez à chacun son propre dossier.
+
+Un emplacement en ajout seul a besoin de son propre dossier dans le bucket. Un autre emplacement de stockage de
+l’organisation dans le même bucket ne peut pas avoir le même dossier, un dossier à l’intérieur ou un dossier autour,
+qu’il soit en ajout seul ou non. Le stockage partagé ne peut pas être dans un emplacement en ajout seul.
+
 Sur un emplacement en ajout seul, **Vérifier l’accès** vérifie, en plus de la lecture et de l’écriture :
 
 * **Les appareils ne peuvent pas supprimer de fichiers, comme prévu** : Procy a essayé de supprimer son fichier de test
@@ -182,7 +191,9 @@ Un motif a jusqu’à 4 parties, séparées par `/`. Dans chaque partie, `*` rem
 seul caractère. Les liens ne sont jamais pris, et les fichiers de **Ignorer les fichiers nommés** sont laissés de côté.
 Le formulaire montre un exemple de chemin sous le champ.
 
-La sauvegarde la plus récente est celle dont les fichiers ont la date de modification la plus récente.
+Pour trouver la sauvegarde la plus récente, l’appareil regarde les dates de modification de ses fichiers. Un fichier
+daté de plus de 5 minutes dans le futur n’est pas pris en compte, car sa date vient d’une horloge fausse. Si toutes les
+sauvegardes sont datées dans le futur, l’exécution échoue avec un message sur l’horloge de l’appareil.
 
 ## Quand une sauvegarde est terminée {#when-a-backup-is-finished}
 
@@ -194,7 +205,9 @@ une durée plus longue.
 Si une sauvegarde change pendant son envoi, l’exécution échoue, et l’exécution suivante réessaie.
 
 Après l’envoi, le serveur Procy liste lui-même les fichiers de la sauvegarde dans le bucket, et compare leur nombre et
-leur taille avec ce que l’appareil a envoyé. La sauvegarde ne compte comme complète que s’ils correspondent.
+leur taille avec ce que l’appareil a envoyé. La sauvegarde ne compte comme complète que s’ils correspondent. Si Procy ne
+peut pas vérifier pour une raison passagère, comme une erreur chez Google, il réessaie toutes les 2 minutes, pendant 24
+heures au plus. Une vraie différence fait échouer l’exécution tout de suite.
 
 ## Quand elle s’exécute {#when-it-runs}
 
@@ -219,7 +232,10 @@ Vous pouvez aussi créer la planification sur la page **Planifications** : **No
 planification peut exécuter une seule sauvegarde, ou la sauvegarde d’un profil d’appareils sur tous les appareils du
 profil. Chaque exécution figure dans l’historique des exécutions de la planification.
 
-Tant qu’une exécution est en cours, l’exécution suivante de la planification ignore la sauvegarde.
+Si l’exécution précédente est encore en cours quand la planification se déclenche de nouveau, cette exécution de la
+planification est sautée. L’exécution sautée compte comme un échec dès que l’exécution en cours a été demandée depuis
+plus longtemps que la durée de **Envoyer un e-mail aux administrateurs si aucune sauvegarde n’est arrivée depuis**, ou
+24 heures quand les alertes sont désactivées.
 
 ## Appareils hors ligne et envois interrompus {#offline-devices-and-interrupted-uploads}
 
@@ -234,7 +250,9 @@ Tant qu’une exécution est en cours, l’exécution suivante de la planificati
 
 ## Ce qui est conservé {#what-is-kept}
 
-**Ce qui est conservé** décide quelles sauvegardes complètes restent dans le bucket :
+**Ce qui est conservé** décide quelles sauvegardes complètes restent dans le bucket. Procy se fie à l’heure où chaque
+sauvegarde est arrivée complète dans le bucket, pas aux dates sur l’appareil : cette heure décide quelle sauvegarde est
+la plus récente, et à quelle semaine elle appartient.
 
 * **Une par semaine, sur les dernières** tant de **semaines** : la sauvegarde la plus récente de chaque semaine, pour ce
   nombre de semaines les plus récentes qui ont une sauvegarde, semaine en cours comprise. Les semaines commencent le
@@ -256,9 +274,10 @@ les sauvegardes n’arrivent plus, rien n’est supprimé.
 
 ### Plus petite que d’habitude {#smaller-than-usual}
 
-Si la sauvegarde la plus récente fait moins de la moitié de la taille de la précédente, la sauvegarde affiche **Plus
-petite que d’habitude**, et les administrateurs reçoivent un e-mail. Procy conserve la nouvelle sauvegarde, mais ne
-supprime rien jusqu’à l’arrivée d’une sauvegarde de taille habituelle.
+Si la sauvegarde la plus récente fait moins de la moitié de la plus grande sauvegarde conservée depuis la dernière
+acceptée, la sauvegarde affiche **Plus petite que d’habitude**, et les administrateurs reçoivent un e-mail. Une
+sauvegarde qui rétrécit un peu à chaque exécution est donc repérée aussi. Procy garde la nouvelle sauvegarde, mais ne
+supprime rien jusqu’à ce qu’une sauvegarde de taille habituelle arrive.
 
 Vérifiez que l’appareil l’a bien faite, par exemple que rien ne manquait. Si elle est correcte, cliquez sur
 **Accepter** sur la page de la sauvegarde : Procy conserve et supprime alors les sauvegardes comme d’habitude.
@@ -320,6 +339,9 @@ Le menu de la sauvegarde contient **Exécuter maintenant**, **Pause** et **Repre
 **Supprimer** arrête la copie. Les sauvegardes déjà copiées restent dans le bucket. Une sauvegarde qu’exécute une
 planification ne peut pas être supprimée tant que la planification n’est pas supprimée ou modifiée.
 
+**Exécuter maintenant** n’est pas possible tant que la sauvegarde est en pause. **Pause** termine une exécution en
+cours, comme un échec.
+
 ## Sauvegardes dans les profils d’appareils {#backups-in-device-profiles}
 
 Un [profil d’appareils](/docs/devices/device-profiles/#backups) peut donner une sauvegarde à chacun de ses appareils.
@@ -336,6 +358,7 @@ tous les appareils du profil.
 | Aucun emplacement à choisir | il faut un emplacement avec **Les appareils peuvent seulement ajouter des fichiers** activé. Activez-le, ou ajoutez-en un |
 | « … is in the bucket with other content; it isn't replaced » | ce fichier est déjà dans le dossier. Choisissez un autre **Dossier dans l’emplacement** |
 | « nothing in … matches … » | aucune entrée ne correspond à **Quelles entrées sont des sauvegardes**. Comparez dossier et motif à l’exemple du formulaire |
+| « every set is dated in the future … » | l’horloge de l’appareil, ou les dates des fichiers de la sauvegarde, sont fausses. Remettez l’horloge à l’heure |
 | « the newest set, …, has no files » | l’entrée la plus récente est un dossier vide. Vérifiez que les sauvegardes de l’appareil fonctionnent |
 | **Mise à jour du client requise** | [mettez à jour le client](/docs/devices/client-pairing/#updating-clients) vers la 0.50.0 ou plus récente. D’ici là, la sauvegarde est enregistrée mais ne s’exécute pas |
 | **En retard** | vérifiez que l’appareil écrit toujours des sauvegardes dans le dossier, et que la planification s’exécute |

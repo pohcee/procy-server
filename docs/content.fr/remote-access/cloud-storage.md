@@ -2,7 +2,7 @@
 title: "Stockage cloud"
 weight: 8
 slug: cloud-storage
-source_hash: 039c45dbeb80207810b45569adde67245373b80276412720a2ff964a5e457c87
+source_hash: 0ad080be4dcff6ff6ccb4ccea79c0e57cad1afed6e6aecdcb2bcd390fdc87e44
 ---
 {{< toc >}}
 
@@ -187,6 +187,16 @@ Procy vérifie ensuite l’accès : il liste le dossier, y écrit puis supprime
 suppression réversible du bucket. Il indique lesquelles de ces opérations ont réussi. **Vérifier l’accès**, dans le menu
 de l’emplacement, recommence la vérification.
 
+Modifier le bucket ou le dossier d’un emplacement, ou le supprimer, est refusé tant que des copies ou des lecteurs cloud l’utilisent. Le message les liste.
+
+**Un emplacement de stockage est la frontière entre les sites.** Chaque appareil ayant une copie ou un lecteur cloud sur
+un emplacement peut lire et écrire tout ce qui se trouve sous le dossier de l’emplacement, pas seulement le dossier de
+sa propre copie : les jetons que crée Procy sont limités au bucket et au dossier de l’emplacement. Les appareils qui ne
+font que télécharger ou qui n’y ont que des lecteurs en lecture seule reçoivent un accès en lecture seule. Pour séparer
+des sites ou des services, donnez à chacun son propre emplacement, avec son propre dossier (ou bucket), par exemple
+`site-1/` et `site-2/`. Dans un [emplacement en ajout seul](#add-only-locations), chaque élément n’atteint que son
+propre dossier.
+
 ### Emplacements en ajout seul {#add-only-locations}
 
 Avec **Les appareils peuvent seulement ajouter des fichiers**, les appareils reçoivent un accès qui peut ajouter des
@@ -200,14 +210,14 @@ suppriment ou modifient des fichiers dans le bucket, et les lecteurs qui écrive
 l’accès** essaie aussi de supprimer son fichier de test avec l’accès d’un appareil : **Les appareils ne peuvent pas
 supprimer de fichiers, comme prévu** est le bon résultat.
 
-Modifier le bucket ou le dossier d’un emplacement, ou le supprimer, est refusé tant que des copies ou des lecteurs cloud l’utilisent. Le message les liste.
+Dans un emplacement en ajout seul, chaque copie, lecteur cloud ou sauvegarde n’a accès qu’à son propre dossier, pas à
+tout l’emplacement. Les appareils peuvent donc partager l’emplacement sans lire les sauvegardes des autres. Un élément
+dont le dossier est le haut de l’emplacement atteint tout de même tout l’emplacement : donnez à chacun son propre
+dossier.
 
-**Un emplacement de stockage est la frontière entre les sites.** Chaque appareil ayant une copie ou un lecteur cloud sur
-un emplacement peut lire et écrire tout ce qui se trouve sous le dossier de l’emplacement, pas seulement le dossier de
-sa propre copie : les jetons que crée Procy sont limités au bucket et au dossier de l’emplacement. Les appareils qui ne
-font que télécharger ou qui n’y ont que des lecteurs en lecture seule reçoivent un accès en lecture seule. Pour séparer
-des sites ou des services, donnez à chacun son propre emplacement, avec son propre dossier (ou bucket), par exemple
-`site-1/` et `site-2/`.
+Un emplacement en ajout seul ne peut pas partager son dossier avec un autre emplacement de stockage de l’organisation
+dans le même bucket : ni le même dossier, ni un dossier à l’intérieur, ni un dossier autour. Le [stockage
+partagé](/docs/remote-access/shared-storage/) ne peut pas être dans un emplacement en ajout seul.
 
 ## Copies {#copies}
 
@@ -532,7 +542,7 @@ dossier du bucket à chaque exécution, à raison d’une requête par tranche d
 * **Le compte Google de Procy** n’a besoin d’aucune clé. Il n’utilise que les buckets qui portent l’étiquette de votre
   organisation, et le serveur limite ses jetons au bucket et au dossier de l’emplacement, comme avec une clé.
 * **Les emplacements en ajout seul** donnent aux appareils des jetons qui peuvent ajouter et lire des fichiers, jamais en
-  modifier ni en supprimer un.
+  modifier ni en supprimer un, et seulement dans le dossier de leur propre élément.
 * **L’emplacement de stockage est la frontière de sécurité.** Un appareil ayant une copie ou un lecteur cloud quelconque
   sur un emplacement peut lire et écrire tout ce qui se trouve sous le dossier de l’emplacement, pas seulement le
   dossier de sa propre copie ou de son propre lecteur (en lecture seule, s’il n’y a que des copies Télécharger et des

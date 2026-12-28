@@ -2,7 +2,7 @@
 title: "Backups"
 weight: 28
 slug: backups
-source_hash: 1c3338e235dbe555047f5c116e32208ba7ad1c52797fe637600990f9892383b4
+source_hash: a934b7ea35c5e79ea2b24e8e45744694c25e590c1d8f20100f17575b028c9f56
 ---
 {{< toc >}}
 
@@ -152,6 +152,15 @@ schiefläuft, die Backups, die schon im Bucket liegen, weder löschen noch über
 Alte Backups löscht der Procy-Server, mit dem eigenen Zugriff des Speicherorts, nie ein Gerät. Der Zugriff des Servers
 wird nie an ein Gerät geschickt.
 
+Jedes Backup, jede Kopie und jedes Cloud-Laufwerk an einem solchen Speicherort bekommt Zugriff nur auf seinen eigenen
+Ordner. So können mehrere Geräte einen Speicherort teilen, und keines kann die Backups eines anderen Geräts lesen oder
+dort etwas hinzufügen. Ein Eintrag mit leerem Ordner (der oberste Ordner des Speicherorts) erreicht trotzdem den ganzen
+Speicherort: Geben Sie jedem einen eigenen Ordner.
+
+Ein solcher Speicherort braucht einen eigenen Ordner im Bucket. Ein anderer Speicherort der Organisation im selben
+Bucket darf nicht denselben Ordner haben, keinen darin und keinen darum herum, ob er nur hinzufügen lässt oder nicht.
+Freigegebener Speicher kann nicht an einem solchen Speicherort liegen.
+
 **Zugriff prüfen** prüft an einem solchen Speicherort außer Lesen und Schreiben:
 
 * **Geräte können keine Dateien löschen, wie es sein soll**: Procy hat versucht, seine Testdatei mit dem Zugriff eines
@@ -178,7 +187,9 @@ Ein Muster hat bis zu 4 Teile, getrennt durch `/`. In jedem Teil steht `*` für 
 Links werden nie genommen, und Dateien in **Dateien auslassen mit dem Namen** bleiben außen vor. Das Formular zeigt unter
 dem Feld einen Beispielpfad.
 
-Das neueste Backup ist das mit der neuesten Änderungszeit seiner Dateien.
+Um das neueste Backup zu finden, schaut das Gerät auf die Änderungszeiten seiner Dateien. Eine Datei, die mehr als 5
+Minuten in der Zukunft datiert ist, zählt dabei nicht, denn ihre Zeit stammt von einer falschen Uhr. Sind alle Backups
+in der Zukunft datiert, schlägt der Lauf mit einer Meldung über die Uhr des Geräts fehl.
 
 ## Wann ein Backup fertig ist {#when-a-backup-is-finished}
 
@@ -189,7 +200,9 @@ wartet so lange. Brauchen Ihre Backups lange und pausieren sie beim Schreiben, s
 Ändert sich ein Backup während des Hochladens, schlägt der Lauf fehl, und der nächste Lauf versucht es erneut.
 
 Nach dem Hochladen listet der Procy-Server die Dateien des Backups selbst im Bucket auf und vergleicht ihre Anzahl und
-Größe mit dem, was das Gerät hochgeladen hat. Erst wenn sie übereinstimmen, gilt das Backup als vollständig.
+Größe mit dem, was das Gerät hochgeladen hat. Erst wenn sie übereinstimmen, gilt das Backup als vollständig. Kann Procy
+aus einem Grund nicht prüfen, der vorübergehen kann, etwa wegen eines Fehlers bei Google, versucht es alle 2 Minuten
+erneut, bis zu 24 Stunden lang. Ein echter Unterschied lässt den Lauf sofort fehlschlagen.
 
 ## Wann es läuft {#when-it-runs}
 
@@ -212,7 +225,10 @@ ausgeführt wird**. Dort schreiben Sie die Zeitzone in den Cron-Ausdruck, als `C
 (siehe [Zeitzonen](/docs/automation/schedules/#time-zones)). Ein Zeitplan kann ein einzelnes Backup ausführen oder das
 Backup eines Geräteprofils auf allen Geräten des Profils. Jeder Lauf steht im Ausführungsverlauf des Zeitplans.
 
-Solange ein Lauf noch geht, überspringt der nächste Lauf des Zeitplans das Backup.
+Läuft der vorige Lauf noch, wenn der Zeitplan wieder auslöst, wird dieser Lauf des Zeitplans übersprungen. Der
+übersprungene Lauf zählt als fehlgeschlagen, sobald der laufende Lauf länger zurück angefordert wurde als die Zeit bei
+**Die Administratoren per E-Mail benachrichtigen, wenn kein Backup ankam seit**, oder 24 Stunden, wenn Warnungen aus
+sind.
 
 ## Geräte offline und unterbrochenes Hochladen {#offline-devices-and-interrupted-uploads}
 
@@ -226,7 +242,9 @@ Solange ein Lauf noch geht, überspringt der nächste Lauf des Zeitplans das Bac
 
 ## Was behalten wird {#what-is-kept}
 
-**Was behalten wird** entscheidet, welche der vollständigen Backups im Bucket bleiben:
+**Was behalten wird** entscheidet, welche der vollständigen Backups im Bucket bleiben. Procy richtet sich nach der Zeit,
+zu der jedes Backup vollständig im Bucket angekommen ist, nicht nach den Zeiten auf dem Gerät: Diese Zeit entscheidet,
+welches Backup das neueste ist und zu welcher Woche es gehört.
 
 * **Eines pro Woche, für die letzten** so viele **Wochen**: das neueste Backup jeder Woche, für so viele der letzten
   Wochen, die ein Backup haben, diese Woche eingeschlossen. Wochen beginnen am Montag, in UTC. Die Voreinstellung ist
@@ -247,8 +265,9 @@ wird nichts gelöscht.
 
 ### Kleiner als üblich {#smaller-than-usual}
 
-Ist das neueste Backup weniger als halb so groß wie das vorherige, zeigt das Backup **Kleiner als üblich**, und die
-Administratoren erhalten eine E-Mail. Procy behält das neue Backup, löscht aber nichts, bis ein Backup der üblichen Größe
+Ist das neueste Backup weniger als halb so groß wie das größte Backup, das seit dem zuletzt akzeptierten behalten wird,
+zeigt das Backup **Kleiner als üblich**, und die Administratoren bekommen eine E-Mail. So fällt auch ein Backup auf, das
+bei jedem Lauf etwas kleiner wird. Procy behält das neue Backup, löscht aber nichts, bis ein Backup der üblichen Größe
 ankommt.
 
 Prüfen Sie, ob das Gerät es richtig erstellt hat, zum Beispiel ob nichts fehlte. Stimmt es, klicken Sie auf der Seite
@@ -310,6 +329,9 @@ Das Menü des Backups hat **Jetzt ausführen**, **Pause** und **Fortsetzen**, **
 beendet das Kopieren. Die bisher kopierten Backups bleiben im Bucket. Ein Backup, das ein Zeitplan ausführt, lässt sich
 erst löschen, wenn der Zeitplan gelöscht oder geändert ist.
 
+**Jetzt ausführen** ist nicht möglich, solange das Backup pausiert ist. **Pause** beendet einen laufenden Lauf als
+fehlgeschlagen.
+
 ## Backups in Geräteprofilen {#backups-in-device-profiles}
 
 Ein [Geräteprofil](/docs/devices/device-profiles/#backups) kann jedem seiner Geräte ein Backup geben. Fügen Sie dann auf
@@ -325,6 +347,7 @@ der Seite **Zeitpläne** einen Zeitplan vom Typ **Backup** dafür hinzu: Er läu
 | Kein Speicherort zur Auswahl | Backups brauchen einen mit **Geräte können nur Dateien hinzufügen**. Schalten Sie es ein, oder fügen Sie einen hinzu |
 | "… is in the bucket with other content; it isn't replaced" | die Datei liegt schon im Ordner des Backups. Anderen **Ordner im Speicherort** wählen |
 | "nothing in … matches …" | kein Eintrag passt zu **Welche Einträge Backups sind**. Vergleichen Sie den Ordner und das Muster mit dem Beispiel im Formular |
+| "every set is dated in the future …" | die Uhr des Geräts oder die Zeiten der Dateien des Backups sind falsch. Stellen Sie die Uhr richtig |
 | "the newest set, …, has no files" | der neueste Eintrag ist ein leerer Ordner. Prüfen Sie, ob die Backups des Geräts funktionieren |
 | **Client-Update nötig** | [Aktualisieren Sie den Client](/docs/devices/client-pairing/#updating-clients) auf 0.50.0 oder neuer. Bis dahin ist das Backup gespeichert, läuft aber nicht |
 | **Verspätet** | Prüfen Sie, ob das Gerät noch Backups in den Ordner schreibt und ob der Zeitplan läuft |

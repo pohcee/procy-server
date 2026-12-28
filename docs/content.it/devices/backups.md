@@ -2,7 +2,7 @@
 title: "Backup"
 weight: 28
 slug: backups
-source_hash: 1c3338e235dbe555047f5c116e32208ba7ad1c52797fe637600990f9892383b4
+source_hash: a934b7ea35c5e79ea2b24e8e45744694c25e590c1d8f20100f17575b028c9f56
 ---
 {{< toc >}}
 
@@ -152,6 +152,15 @@ bene, non può eliminare né sovrascrivere i backup che sono già nel bucket.
 I backup vecchi li elimina il server Procy, con l’accesso della posizione stessa, mai un dispositivo. L’accesso del
 server non viene mai inviato a un dispositivo.
 
+Ogni backup, copia o unità cloud in una posizione di sola aggiunta ha accesso solo alla propria cartella. Così più
+dispositivi possono condividere una posizione, e nessuno può leggere i backup di un altro dispositivo né aggiungervi
+nulla. Un elemento con la cartella vuota (la radice della posizione) raggiunge comunque tutta la posizione: dai a
+ciascuno una cartella propria.
+
+Una posizione di sola aggiunta ha bisogno di una cartella propria nel bucket. Un’altra posizione di archiviazione
+dell’organizzazione nello stesso bucket non può avere la stessa cartella, una cartella al suo interno o una che la
+contiene, che sia di sola aggiunta o no. L’archiviazione condivisa non può stare in una posizione di sola aggiunta.
+
 **Verifica accesso** su una posizione di sola aggiunta controlla, oltre alla lettura e alla scrittura:
 
 * **I dispositivi non possono eliminare file, come deve essere**: Procy ha provato a eliminare il suo file di test con
@@ -178,7 +187,9 @@ Un modello ha fino a 4 parti, separate da `/`. In ogni parte, `*` sta per qualsi
 I link non vengono mai presi, e i file in **Salta i file con nome** restano fuori. Il modulo mostra un percorso di
 esempio sotto il campo.
 
-Il backup più recente è quello con la data di modifica più recente tra i suoi file.
+Per trovare il backup più recente, il dispositivo guarda le date di modifica dei suoi file. Un file datato più di 5
+minuti nel futuro non conta, perché la sua data viene da un orologio sbagliato. Se tutti i backup sono datati nel
+futuro, l’esecuzione non riesce con un messaggio sull’orologio del dispositivo.
 
 ## Quando un backup è completato {#when-a-backup-is-finished}
 
@@ -190,7 +201,9 @@ imposta un tempo più lungo.
 Se un backup cambia mentre viene caricato, l’esecuzione non riesce, e l’esecuzione successiva riprova.
 
 Dopo il caricamento, il server Procy elenca da sé i file del backup nel bucket e ne confronta numero e dimensione con
-ciò che ha caricato il dispositivo. Solo quando corrispondono il backup conta come completo.
+ciò che ha caricato il dispositivo. Solo quando corrispondono il backup conta come completo. Se Procy non riesce a
+controllare per un motivo passeggero, come un errore di Google, riprova ogni 2 minuti, per al massimo 24 ore. Una
+differenza vera fa fallire subito l’esecuzione.
 
 ## Quando viene eseguito {#when-it-runs}
 
@@ -213,7 +226,10 @@ orari](/docs/automation/schedules/#time-zones)). Una pianificazione può eseguir
 profilo dei dispositivi su tutti i dispositivi del profilo. Ogni esecuzione è nella cronologia delle esecuzioni della
 pianificazione.
 
-Mentre un’esecuzione è in corso, l’esecuzione successiva della pianificazione salta il backup.
+Se l’esecuzione precedente è ancora in corso quando la pianificazione scatta di nuovo, quell’esecuzione della
+pianificazione viene saltata. L’esecuzione saltata conta come non riuscita appena l’esecuzione in corso è stata
+richiesta da più tempo di quello indicato in **Invia un’email agli amministratori se nessun backup è arrivato da**, o 24
+ore se gli avvisi sono disattivati.
 
 ## Dispositivi offline e caricamenti interrotti {#offline-devices-and-interrupted-uploads}
 
@@ -228,7 +244,9 @@ Mentre un’esecuzione è in corso, l’esecuzione successiva della pianificazio
 
 ## Cosa si conserva {#what-is-kept}
 
-**Cosa conservare** decide quali dei backup completi restano nel bucket:
+**Cosa conservare** decide quali dei backup completi restano nel bucket. Procy si basa sull’ora in cui ogni backup è
+arrivato completo nel bucket, non sulle date del dispositivo: quell’ora decide qual è il backup più recente e a quale
+settimana appartiene.
 
 * **Uno a settimana, per le ultime** tot **settimane**: il backup più recente di ogni settimana, per quel numero di
   settimane più recenti che hanno un backup, compresa questa. Le settimane iniziano il lunedì, in UTC. Il valore
@@ -248,9 +266,10 @@ arrivare, non si elimina nulla.
 
 ### Più piccolo del solito {#smaller-than-usual}
 
-Se il backup più recente è meno della metà del precedente, il backup mostra **Più piccolo del solito**, e gli
-amministratori ricevono un’email. Procy conserva il nuovo backup, ma non elimina nulla finché non arriva un backup della
-dimensione solita.
+Se il backup più recente è meno della metà del backup più grande conservato dall’ultimo accettato, il backup mostra
+**Più piccolo del solito**, e gli amministratori ricevono un’email. Così si nota anche un backup che si riduce un po’ a
+ogni esecuzione. Procy conserva il nuovo backup, ma non elimina nulla finché non arriva un backup della dimensione
+solita.
 
 Controlla che il dispositivo l’abbia fatto bene, per esempio che non mancasse nulla. Se è corretto, fai clic su
 **Accetta** nella pagina del backup: Procy poi conserva ed elimina i backup come al solito.
@@ -309,6 +328,8 @@ Il menu del backup contiene **Esegui ora**, **Pausa** e **Riprendi**, **Modifica
 copia. I backup già copiati restano nel bucket. Un backup eseguito da una pianificazione non si può eliminare finché la
 pianificazione non viene eliminata o modificata.
 
+**Esegui ora** non è possibile mentre il backup è in pausa. **Pausa** termina un’esecuzione in corso, come non riuscita.
+
 ## Backup nei profili dei dispositivi {#backups-in-device-profiles}
 
 Un [profilo dei dispositivi](/docs/devices/device-profiles/#backups) può dare a ciascuno dei suoi dispositivi un backup.
@@ -325,6 +346,7 @@ dispositivi del profilo.
 | Nessuna posizione da scegliere | serve una posizione con **I dispositivi possono solo aggiungere file**. Attivalo, o aggiungine una |
 | "… is in the bucket with other content; it isn't replaced" | quel file è già nella cartella del backup. Scegli un’altra **Cartella nella posizione** |
 | "nothing in … matches …" | nessun elemento corrisponde a **Quali elementi sono backup**. Confronta la cartella e il modello con l’esempio nel modulo |
+| "every set is dated in the future …" | l’orologio del dispositivo, o le date dei file del backup, sono sbagliati. Rimetti l’orologio all’ora giusta |
 | "the newest set, …, has no files" | l’elemento più recente è una cartella vuota. Controlla che i backup del dispositivo funzionino |
 | **Serve aggiornare il client** | [aggiorna il client](/docs/devices/client-pairing/#updating-clients) alla 0.50.0 o successiva. Fino ad allora il backup è salvato ma non viene eseguito |
 | **In ritardo** | controlla che il dispositivo scriva ancora backup nella cartella, e che la pianificazione venga eseguita |

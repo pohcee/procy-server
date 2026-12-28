@@ -142,6 +142,14 @@ backups that are already in the bucket.
 Old backups are deleted by the Procy server, with the location's own access, never by a device. The server's access is
 never sent to a device.
 
+Each backup, copy or cloud drive in an add-only location gets access to its own folder only. So several devices can
+share one location, and none of them can read or add to another device's backups. An item whose folder is empty (the
+location's top) still reaches the whole location: give each one a folder of its own.
+
+An add-only location needs a folder of its own in the bucket. Another storage location of the organization in the same
+bucket may not have the same folder, one inside it or one around it, whether it is add-only or not. Shared storage
+can't be in an add-only location.
+
 **Check access** on an add-only location checks, besides reading and writing:
 
 * **Devices can't delete files, as it should be**: Procy tried to delete its test file with a device's access, and Google
@@ -166,7 +174,9 @@ backup. Each run copies only the newest one, once it is finished. Older ones are
 A pattern has up to 4 parts, separated by `/`. In each part, `*` stands for any characters and `?` for one character.
 Links are never taken, and files in **Skip files named** are left out. The form shows an example path under the field.
 
-The newest backup is the one with the newest modified time of its files.
+To find the newest backup, the device looks at the modified times of its files. A file dated more than 5 minutes in the
+future is left out of that, since a wrong clock made its time. If every backup is dated in the future, the run fails
+with a message about the device's clock.
 
 ## When a backup is finished
 
@@ -177,7 +187,9 @@ long and pause while they are written, set a longer time.
 If a backup changes while it is being uploaded, the run fails, and the next run tries again.
 
 After the upload, the Procy server lists the backup's files in the bucket itself and compares their number and size with
-what the device uploaded. Only when they match does the backup count as complete.
+what the device uploaded. Only when they match does the backup count as complete. If Procy can't check for a reason
+that may pass, such as an error at Google, it tries again every 2 minutes, for up to 24 hours. A real difference fails
+the run at once.
 
 ## When it runs
 
@@ -199,7 +211,9 @@ There you write the time zone into the cron expression, as `CRON_TZ=America/Chic
 zones](/docs/automation/schedules/#time-zones)). A schedule can run a single backup, or the backup of a device profile
 on all of the profile's devices. Each run is in the schedule's run history.
 
-While a run is going, the next run of the schedule skips the backup.
+If the previous run is still going when the schedule fires again, that run of the schedule is skipped. The skipped run
+counts as failed once the run that is going was asked for longer ago than **Email the administrators when no backup
+arrived for**, or 24 hours when alerts are off.
 
 ## Offline devices and interrupted uploads
 
@@ -213,7 +227,9 @@ While a run is going, the next run of the schedule skips the backup.
 
 ## What is kept
 
-**What to keep** decides which of the complete backups stay in the bucket:
+**What to keep** decides which of the complete backups stay in the bucket. Procy goes by the time each backup arrived
+completely in the bucket, not by the times on the device: that time decides which backup is the newest, and which
+week it belongs to.
 
 * **One per week, for the last** so many **weeks**: the newest backup of each week, for that many of the most recent
   weeks that have a backup, this week included. Weeks start on Monday, in UTC. The default is one per week, for the last
@@ -233,8 +249,9 @@ deleted.
 
 ### Smaller than usual
 
-If the newest backup is less than half the size of the one before, the backup shows **Smaller than usual**, and the
-administrators get an email. Procy keeps the new backup, but deletes nothing until a backup of the usual size arrives.
+If the newest backup is less than half the size of the largest backup kept since the last one that was accepted, the
+backup shows **Smaller than usual**, and the administrators get an email. So a backup that shrinks a little at each
+run is caught too. Procy keeps the new backup, but deletes nothing until a backup of the usual size arrives.
 
 Check that the device made it right, for example that nothing was missing. If it is right, click **Accept** on the
 backup's page: Procy then keeps and deletes backups as usual.
@@ -289,7 +306,8 @@ check that the program that made it can read it.
 | **Needs a client update** | the device's Procy client is older than 0.50.0 |
 | **Never ran** | no backup has arrived yet |
 
-The backup's menu has **Run now**, **Pause** and **Resume**, **Edit** and **Delete**. **Delete** stops copying. The
+The backup's menu has **Run now**, **Pause** and **Resume**, **Edit** and **Delete**. **Run now** isn't possible while
+the backup is paused. **Pause** ends a run that is going, as failed. **Delete** stops copying. The
 backups copied so far stay in the bucket. A backup that a schedule runs can't be deleted until the schedule is deleted
 or changed.
 
@@ -308,6 +326,7 @@ type **Backup** for it on the **Schedules** page: it runs on all devices of the 
 | No storage location to choose | backups need a location with **Devices can only add files** on. Turn it on, or add one |
 | "… is in the bucket with other content; it isn't replaced" | a file of that name is in the backup's folder already. Pick another **Folder in the location** |
 | "nothing in … matches …" | no entry matches **Which entries are backups**. Compare the folder and the pattern with the example in the form |
+| "every set is dated in the future …" | the device's clock, or the times of the backup's files, are wrong. Set the clock right |
 | "the newest set, …, has no files" | the newest entry is an empty folder. Check that the device's backups work |
 | **Needs a client update** | [update the client](/docs/devices/client-pairing/#updating-clients) to 0.50.0 or newer. Until then the backup is saved but doesn't run |
 | **Late** | check that the device still writes backups into the folder, and that the schedule runs |

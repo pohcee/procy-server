@@ -2,7 +2,7 @@
 title: "Armazenamento em nuvem"
 weight: 8
 slug: cloud-storage
-source_hash: 039c45dbeb80207810b45569adde67245373b80276412720a2ff964a5e457c87
+source_hash: 0ad080be4dcff6ff6ccb4ccea79c0e57cad1afed6e6aecdcb2bcd390fdc87e44
 ---
 {{< toc >}}
 
@@ -184,6 +184,16 @@ então verifica o acesso: ele lista a pasta, grava e exclui nela um arquivo de 1
 configuração de exclusão reversível do bucket. Ele mostra quais dessas operações funcionaram. **Verificar acesso**, no
 menu do local, faz isso de novo.
 
+Alterar o bucket ou a pasta de um local, e excluí-lo, é recusado enquanto cópias ou unidades na nuvem o usarem. A
+mensagem as lista.
+
+**Um local de armazenamento é a fronteira entre locais físicos.** Todo dispositivo com uma cópia ou unidade na nuvem em
+um local de armazenamento pode ler e gravar tudo o que está na pasta do local, não só a pasta da própria cópia: os
+tokens que o Procy cria são limitados ao bucket e à pasta do local. Dispositivos que só baixam arquivos ou só têm
+unidades somente leitura nele recebem acesso somente leitura. Para manter locais físicos ou departamentos separados, dê
+a cada um o próprio local de armazenamento, com a própria pasta (ou bucket), como `site-1/` e `site-2/`. Em um [local só
+de adição](#add-only-locations), cada item alcança apenas a própria pasta.
+
 ### Locais só de adição {#add-only-locations}
 
 Com **Os dispositivos só podem adicionar arquivos**, os dispositivos recebem um acesso que pode adicionar arquivos e
@@ -195,14 +205,13 @@ Os [backups](/docs/devices/backups/) precisam de um local assim. Além dos backu
 que gravam, não podem usá-lo. **Verificar acesso** também tenta excluir o arquivo de teste com o acesso de um
 dispositivo: **Os dispositivos não podem excluir arquivos, como deve ser** é o resultado bom.
 
-Alterar o bucket ou a pasta de um local, e excluí-lo, é recusado enquanto cópias ou unidades na nuvem o usarem. A
-mensagem as lista.
+Em um local só de adição, cada cópia, unidade na nuvem ou backup tem acesso apenas à própria pasta, não ao local
+inteiro. Assim, os dispositivos podem compartilhar o local sem ler os backups uns dos outros. Um item cuja pasta é o
+topo do local ainda alcança o local inteiro: dê a cada um uma pasta própria.
 
-**Um local de armazenamento é a fronteira entre locais físicos.** Todo dispositivo com uma cópia ou unidade na nuvem em
-um local de armazenamento pode ler e gravar tudo o que está na pasta do local, não só a pasta da própria cópia: os
-tokens que o Procy cria são limitados ao bucket e à pasta do local. Dispositivos que só baixam arquivos ou só têm
-unidades somente leitura nele recebem acesso somente leitura. Para manter locais físicos ou departamentos separados, dê
-a cada um o próprio local de armazenamento, com a própria pasta (ou bucket), como `site-1/` e `site-2/`.
+Um local só de adição não pode compartilhar a pasta com outro local de armazenamento da organização no mesmo bucket: nem
+a mesma pasta, nem uma dentro dela, nem uma em volta dela. O [armazenamento
+compartilhado](/docs/remote-access/shared-storage/) não pode ficar em um local só de adição.
 
 ## Cópias {#copies}
 
@@ -522,7 +531,7 @@ cópias grandes nos dois sentidos.
 * **A conta Google do Procy** não precisa de chave. Ela só usa buckets que têm o rótulo da sua organização, e o servidor
   limita os tokens dela ao bucket e à pasta do local, como com uma chave.
 * **Os locais só de adição** dão aos dispositivos tokens que podem adicionar e ler arquivos, nunca alterar nem excluir um
-  arquivo.
+  arquivo, e apenas na pasta do próprio item.
 * **O local de armazenamento é a fronteira de segurança.** Um dispositivo com qualquer cópia ou unidade na nuvem em um
   local pode ler e gravar tudo o que está na pasta do local, não só a pasta da própria cópia ou unidade (somente
   leitura, se tudo o que ele tem ali são cópias de download e unidades somente leitura). Use um local por local físico

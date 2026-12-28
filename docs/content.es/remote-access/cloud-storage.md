@@ -2,7 +2,7 @@
 title: "Almacenamiento en la nube"
 weight: 8
 slug: cloud-storage
-source_hash: 039c45dbeb80207810b45569adde67245373b80276412720a2ff964a5e457c87
+source_hash: 0ad080be4dcff6ff6ccb4ccea79c0e57cad1afed6e6aecdcb2bcd390fdc87e44
 ---
 {{< toc >}}
 
@@ -182,6 +182,15 @@ Procy, Procy comprueba entonces el acceso: lista la carpeta, escribe y elimina e
 `.procy-check-…` y lee el ajuste de eliminación temporal del bucket. Muestra cuáles de estas operaciones funcionaron.
 **Comprobar acceso**, en el menú de la ubicación, lo vuelve a hacer.
 
+Cambiar el bucket o la carpeta de una ubicación, y eliminarla, se rechaza mientras haya copias o unidades en la nube que la usen. El mensaje las enumera.
+
+**Una ubicación de almacenamiento es la frontera entre sitios.** Cada dispositivo con una copia o unidad en la nube en
+una ubicación puede leer y escribir todo lo que hay bajo la carpeta de la ubicación, no solo la carpeta de su propia
+copia: los tokens que crea Procy se limitan al bucket y la carpeta de la ubicación. Los dispositivos que solo descargan
+o que solo tienen unidades de solo lectura en ella reciben acceso de solo lectura. Para mantener separados sitios o
+departamentos, da a cada uno su propia ubicación, con su propia carpeta (o bucket), como `site-1/` y `site-2/`. En una
+[ubicación de solo añadir](#add-only-locations), cada elemento llega solo a su propia carpeta.
+
 ### Ubicaciones de solo añadir {#add-only-locations}
 
 Con **Los dispositivos solo pueden añadir archivos**, los dispositivos reciben un acceso que puede añadir y leer
@@ -194,13 +203,14 @@ borran o cambian archivos en el bucket, y las unidades que escriben, no pueden u
 intenta borrar su archivo de prueba con el acceso de un dispositivo: **Los dispositivos no pueden borrar archivos, como
 debe ser** es el buen resultado.
 
-Cambiar el bucket o la carpeta de una ubicación, y eliminarla, se rechaza mientras haya copias o unidades en la nube que la usen. El mensaje las enumera.
+En una ubicación de solo añadir, cada copia, unidad en la nube o copia de seguridad tiene acceso solo a su propia
+carpeta, no a toda la ubicación. Así los dispositivos pueden compartir la ubicación sin leer las copias de seguridad de
+los demás. Un elemento cuya carpeta es la raíz de la ubicación llega igualmente a toda la ubicación: da a cada uno su
+propia carpeta.
 
-**Una ubicación de almacenamiento es la frontera entre sitios.** Cada dispositivo con una copia o unidad en la nube en
-una ubicación puede leer y escribir todo lo que hay bajo la carpeta de la ubicación, no solo la carpeta de su propia
-copia: los tokens que crea Procy se limitan al bucket y la carpeta de la ubicación. Los dispositivos que solo descargan
-o que solo tienen unidades de solo lectura en ella reciben acceso de solo lectura. Para mantener separados sitios o
-departamentos, da a cada uno su propia ubicación, con su propia carpeta (o bucket), como `site-1/` y `site-2/`.
+Una ubicación de solo añadir no puede compartir su carpeta con otra ubicación de almacenamiento de la organización en el
+mismo bucket: ni la misma carpeta, ni una dentro de ella, ni una que la contenga. El [almacenamiento
+compartido](/docs/remote-access/shared-storage/) no puede estar en una ubicación de solo añadir.
 
 ## Copias {#copies}
 
@@ -517,7 +527,7 @@ largo para las copias grandes en ambos sentidos.
 * **La cuenta de Google de Procy** no necesita clave. Solo usa buckets que llevan la etiqueta de tu organización, y el
   servidor limita sus tokens al bucket y la carpeta de la ubicación, como con una clave.
 * **Las ubicaciones de solo añadir** dan a los dispositivos tokens que pueden añadir y leer archivos, nunca cambiarlos
-  ni borrarlos.
+  ni borrarlos, y solo en la carpeta de su propio elemento.
 * **La ubicación de almacenamiento es la frontera de seguridad.** Un dispositivo con cualquier copia o unidad en la nube
   en una ubicación puede leer y escribir todo lo que hay bajo la carpeta de la ubicación, no solo la carpeta de su
   propia copia o unidad (solo leer, si todo lo que tiene allí son copias de descarga y unidades de solo lectura). Usa

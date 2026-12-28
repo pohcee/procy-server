@@ -2,7 +2,7 @@
 title: "Cloud-Speicher"
 weight: 8
 slug: cloud-storage
-source_hash: 039c45dbeb80207810b45569adde67245373b80276412720a2ff964a5e457c87
+source_hash: 0ad080be4dcff6ff6ccb4ccea79c0e57cad1afed6e6aecdcb2bcd390fdc87e44
 ---
 {{< toc >}}
 
@@ -186,6 +186,17 @@ Google-Konto von Procy prüft Procy danach den Zugriff: Es listet den Ordner auf
 1-Byte-Datei `.procy-check-…` und liest die Einstellung des Buckets für vorläufiges Löschen. Es zeigt, was davon
 funktioniert hat. **Zugriff prüfen** im Menü des Speicherorts tut das erneut.
 
+Den Bucket oder den Ordner eines Speicherorts zu ändern oder ihn zu löschen, wird abgelehnt, solange Kopien oder
+Cloud-Laufwerke ihn verwenden. Die Meldung führt sie auf.
+
+**Ein Speicherort ist die Grenze zwischen Standorten.** Jedes Gerät mit einer Kopie oder einem Cloud-Laufwerk auf einem
+Speicherort kann alles unter dem Ordner des Speicherorts lesen und schreiben, nicht nur den Ordner seiner eigenen Kopie:
+Die Tokens, die Procy erstellt, sind auf den Bucket und den Ordner des Speicherorts beschränkt. Geräte, die dort nur
+herunterladen oder nur schreibgeschützte Laufwerke haben, erhalten Lesezugriff. Um Standorte oder Abteilungen zu
+trennen, geben Sie jedem einen eigenen Speicherort mit eigenem Ordner (oder Bucket), etwa `site-1/` und `site-2/`. An
+einem [Speicherort, an dem Geräte nur hinzufügen können](#add-only-locations), erreicht jeder Eintrag nur seinen eigenen
+Ordner.
+
 ### Speicherorte, an denen Geräte nur hinzufügen können {#add-only-locations}
 
 Mit **Geräte können nur Dateien hinzufügen** erhalten Geräte einen Zugriff, mit dem sie Dateien hinzufügen und lesen,
@@ -198,14 +209,14 @@ oder ändern, und Laufwerke, die schreiben, können ihn nicht nutzen. **Zugriff 
 Testdatei mit dem Zugriff eines Geräts zu löschen: **Geräte können keine Dateien löschen, wie es sein soll** ist das
 gute Ergebnis.
 
-Den Bucket oder den Ordner eines Speicherorts zu ändern oder ihn zu löschen, wird abgelehnt, solange Kopien oder
-Cloud-Laufwerke ihn verwenden. Die Meldung führt sie auf.
+An einem solchen Speicherort bekommt jede Kopie, jedes Cloud-Laufwerk und jedes Backup Zugriff nur auf seinen eigenen
+Ordner, nicht auf den ganzen Speicherort. So können Geräte den Speicherort teilen, ohne die Backups der anderen zu
+lesen. Ein Eintrag, dessen Ordner der oberste Ordner des Speicherorts ist, erreicht trotzdem den ganzen Speicherort:
+Geben Sie jedem einen eigenen Ordner.
 
-**Ein Speicherort ist die Grenze zwischen Standorten.** Jedes Gerät mit einer Kopie oder einem Cloud-Laufwerk auf einem
-Speicherort kann alles unter dem Ordner des Speicherorts lesen und schreiben, nicht nur den Ordner seiner eigenen Kopie:
-Die Tokens, die Procy erstellt, sind auf den Bucket und den Ordner des Speicherorts beschränkt. Geräte, die dort nur
-herunterladen oder nur schreibgeschützte Laufwerke haben, erhalten Lesezugriff. Um Standorte oder Abteilungen zu
-trennen, geben Sie jedem einen eigenen Speicherort mit eigenem Ordner (oder Bucket), etwa `site-1/` und `site-2/`.
+Ein solcher Speicherort kann seinen Ordner nicht mit einem anderen Speicherort der Organisation im selben Bucket teilen:
+nicht denselben Ordner, keinen darin und keinen darum herum. [Freigegebener
+Speicher](/docs/remote-access/shared-storage/) kann nicht an einem solchen Speicherort liegen.
 
 ## Kopien {#copies}
 
@@ -529,7 +540,7 @@ Kopien in beide Richtungen ein längeres **Prüfintervall**.
 * **Das Google-Konto von Procy** braucht keinen Schlüssel. Es nutzt nur Buckets, die das Label Ihrer Organisation tragen,
   und der Server beschränkt seine Tokens auf den Bucket und den Ordner des Speicherorts, wie bei einem Schlüssel.
 * **Speicherorte, an denen Geräte nur hinzufügen können,** geben Geräten Tokens, die Dateien hinzufügen und lesen, aber
-  nie ändern oder löschen können.
+  nie ändern oder löschen können, und nur im Ordner ihres eigenen Eintrags.
 * **Der Speicherort ist die Sicherheitsgrenze.** Ein Gerät mit irgendeiner Kopie oder einem Cloud-Laufwerk auf einem
   Speicherort kann alles unter dem Ordner des Speicherorts lesen und schreiben, nicht nur den Ordner seiner eigenen
   Kopie oder seines eigenen Laufwerks (nur lesen, wenn es dort ausschließlich Kopien mit „Herunterladen“ und
