@@ -99,6 +99,9 @@ func (m *memStore) Update(_ context.Context, d *Door) (bool, error) {
 	m.put(*d)
 	return true, nil
 }
+func (m *memStore) UpdateFrom(ctx context.Context, d *Door, _ time.Time) (bool, error) {
+	return m.Update(ctx, d)
+}
 func (m *memStore) Delete(_ context.Context, id string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

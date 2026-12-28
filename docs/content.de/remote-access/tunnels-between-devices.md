@@ -2,7 +2,7 @@
 title: "Tunnel zwischen Geräten: Standorte ohne VPN verbinden"
 weight: 11
 slug: tunnels-between-devices
-source_hash: d4f45ead1ed8a90d1d6d07551469c7dc6d46a6a6328c698ea5ce27337f89d54e
+source_hash: 099dca580fe7928eb28b8512d59315a2141121dfbc7d45aa85a42fcd266dd339
 ---
 {{< toc >}}
 
@@ -108,6 +108,8 @@ Die Beispiele verwenden ein Eingangsgerät `warehouse-gateway` mit der Adresse `
 In der API und in `rport.conf` sind Adresse und Port ein Wert, mit IPv6-Adressen in eckigen Klammern: `[2001:db8::20]:11112`.
 
 Die Geräte übernehmen den Tunnel innerhalb von Sekunden. Sie können ihn auch [über die API](#api) anlegen.
+
+Brauchen viele Geräte denselben Tunnel, richten Sie ihn einmal in einem [Geräteprofil](/docs/devices/device-profiles/#tunnels) ein: Procy legt dann für jedes seiner Geräte einen an, auch für die, die später dazukommen.
 
 ### 3. Das Eingangsgerät lauschen lassen {#3-let-the-entry-device-listen}
 
@@ -329,11 +331,13 @@ Der Rechner im LAN sieht nur, dass die Verbindung geschlossen oder abgelehnt wir
 * **Das Entfernen einer erlaubten Quelle** beendet die Verbindungen dieser Quelle.
 * **Auf einem Gerät mit [Zeilen](#lines-in-rportconf)** ändern Sie auch die Zeilen und starten dessen Client neu: für eine andere Adresse oder ein anderes Ziel und für eine neue erlaubte Quelle, wenn die Zeilen `sources` enthalten. Entfernen Sie die Zeilen eines gelöschten Tunnels.
 * **Unter Windows** ändern Sie die Firewallregel des Eingangsgeräts für einen anderen Port oder eine neue erlaubte Quelle.
-* **Ein Gerät in eine andere Organisation verschieben** ist nicht möglich, solange ein Tunnel zwischen Geräten es verwendet. Löschen Sie diese Tunnel zuerst.
+* **Ein Gerät in eine andere Organisation verschieben** ist nicht möglich, solange ein Tunnel zwischen Geräten es verwendet. Löschen Sie diese Tunnel zuerst oder nehmen Sie das Gerät aus dem [Geräteprofil](/docs/devices/device-profiles/#tunnels), aus dem sie stammen.
 
 Änderungen stehen im Audit-Protokoll als `client.door`, mit den alten und neuen Werten. Das Löschen eines Geräts aus Procy löscht die Tunnel zwischen Geräten, deren einziges Eingangs- oder einziges Ausgangsgerät es ist. Aus einem Tunnel, der weitere Geräte in seiner Rolle hat, wird es nur entfernt; war es das erste, tritt das nächste an seine Stelle. Der Dialog listet beides auf, bevor Sie bestätigen, und das Audit-Protokoll enthält jede Änderung.
 
 Ist `purge_disconnected_clients` eingeschaltet, wird ein Gerät, das Eingangs- oder Ausgangsgerät eines Tunnels ist, nie entfernt, weil es länger als `keep_disconnected_clients` offline war: Es bleibt in der Geräteliste, bis Sie es löschen. Solange es so lange offline ist, zählt es in einem Postgres-Cluster nicht zum Gerätelimit einer Organisation, und wenn es sich wieder verbindet, wird es als neues Gerät aufgenommen: Eine Organisation an ihrem Gerätelimit lehnt es ab. Beachten Sie das bei einem Ausgangsgerät in Bereitschaft, das lange ausgeschaltet ist: Lassen Sie unter dem Limit Platz dafür oder löschen Sie Geräte, die Sie nicht mehr verwenden.
+
+Ein Tunnel, der aus einem [Geräteprofil](/docs/devices/device-profiles/#tunnels) stammt, zeigt das auf seiner Seite an. Ändern oder entfernen Sie ihn im Profil.
 
 ## Failover: mehrere Eingangs- oder Ausgangsgeräte {#failover-several-entry-or-exit-devices}
 

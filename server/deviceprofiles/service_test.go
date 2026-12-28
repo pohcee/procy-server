@@ -31,6 +31,7 @@ type world struct {
 	sent    map[string][]devicesettings.Put
 	err     error
 	onSend  func()
+	onList  func()        // when all devices are read
 	hold    chan struct{} // sends wait until it is closed
 }
 
@@ -45,6 +46,9 @@ func (w *world) Device(_ context.Context, id string) (*deviceprofiles.Device, er
 }
 
 func (w *world) Devices(context.Context) ([]deviceprofiles.Device, error) {
+	if w.onList != nil {
+		w.onList()
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	out := []deviceprofiles.Device{}
@@ -55,7 +59,8 @@ func (w *world) Devices(context.Context) ([]deviceprofiles.Device, error) {
 }
 
 func (w *world) GetAll(context.Context) ([]*cgroups.ClientGroup, error) {
-	return []*cgroups.ClientGroup{{ID: "linux", Params: &cgroups.ClientParams{OSKernel: &cgroups.ParamValues{"linux"}}}}, nil
+	return []*cgroups.ClientGroup{{ID: "linux", Params: &cgroups.ClientParams{OSKernel: &cgroups.ParamValues{"linux"}}},
+		{ID: "online", Params: &cgroups.ClientParams{ConnectionState: &cgroups.ParamValues{"connected"}}}}, nil
 }
 
 func (w *world) PutSettings(_ context.Context, id string, put devicesettings.Put) (*devicesettings.Reply, error) {

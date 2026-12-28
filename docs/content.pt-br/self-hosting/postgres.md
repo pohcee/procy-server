@@ -2,7 +2,7 @@
 title: "Postgres e clusters (prévia)"
 weight: 60
 slug: postgres
-source_hash: 676f1fea01e5f318a41ffca7677f771cb81ccb500dab7836e86767c3bcd7962e
+source_hash: decc73235a49b396dd9021f9105ff1c1a00660b6411744c778b6322b5fadbd5f
 ---
 {{< toc >}}
 
@@ -128,6 +128,20 @@ As [solicitações de acesso](/docs/remote-access/access-requests/) precisam de 
 concede: por meio delas, os processos de dispositivos leem quais dispositivos precisam de aprovação, para recusar portas públicas a eles, e registram a quais
 grupos de clientes que exigem aprovação cada dispositivo corresponde quando se conecta. Até lá, o servidor se recusa a ativar as solicitações
 de acesso.
+
+### Atualizar para a 0.48 {#upgrading-to-048}
+
+A 0.48 adiciona os [túneis em perfis de dispositivos](/docs/devices/device-profiles/#tunnels). O `rportd migrate` adiciona a
+coluna `tunnels` a `device_profiles`, e `profile_id`, `profile_tunnel_id` e `profile_client_id` a `doors`. Nada de novo para a
+função de dispositivos.
+
+Nós da 0.47 ao lado de nós da 0.48 não causam problemas: eles repassam os túneis como qualquer outro, e não mexem nos túneis
+de um perfil quando o alteram.
+
+### Voltar da 0.48 para a 0.47 {#going-back-from-048-to-047}
+
+A 0.47 inicia no banco de dados da 0.48 sem SQL: volte um nó após o outro para a versão antiga. Os túneis que os perfis
+criaram ficam e funcionam, mas não acompanham mais o perfil deles até você voltar à 0.48.
 
 ### Atualizar para a 0.47 {#upgrading-to-047}
 

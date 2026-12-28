@@ -2,7 +2,7 @@
 title: "Túneles entre dispositivos"
 weight: 11
 slug: tunnels-between-devices
-source_hash: d4f45ead1ed8a90d1d6d07551469c7dc6d46a6a6328c698ea5ce27337f89d54e
+source_hash: 099dca580fe7928eb28b8512d59315a2141121dfbc7d45aa85a42fcd266dd339
 ---
 {{< toc >}}
 
@@ -138,6 +138,10 @@ Abre **Túneles**, elige **Nuevo túnel** y haz que empiece en una dirección de
 En la API y en `rport.conf`, la dirección y el puerto son un único valor, con las direcciones IPv6 entre corchetes: `[2001:db8::20]:11112`.
 
 Los dispositivos reciben el túnel en pocos segundos. También puedes crearlo [a través de la API](#api).
+
+Si muchos dispositivos necesitan el mismo túnel, configúralo una vez en un [perfil de
+dispositivos](/docs/devices/device-profiles/#tunnels): Procy crea entonces uno para cada uno de sus dispositivos, también para
+los que se añadan más tarde.
 
 ### 3. Dejar que el dispositivo de entrada escuche {#3-let-the-entry-device-listen}
 
@@ -390,7 +394,8 @@ Los cambios en Procy surten efecto en pocos segundos, sin reiniciar:
   túnel eliminado.
 * **En Windows**, cambia la regla del cortafuegos del dispositivo de entrada para otro puerto o un origen permitido
   nuevo.
-* **Mover un dispositivo a otra organización** no es posible mientras lo use un túnel entre dispositivos. Elimina primero esos túneles.
+* **Mover un dispositivo a otra organización** no es posible mientras lo use un túnel entre dispositivos. Elimina primero esos túneles,
+  o saca el dispositivo del [perfil de dispositivos](/docs/devices/device-profiles/#tunnels) del que vienen.
 
 Los cambios quedan en el registro de auditoría como `client.door`, con los valores antiguos y nuevos. Eliminar un
 dispositivo de Procy elimina los túneles entre dispositivos de los que es el único dispositivo de entrada o el único
@@ -404,6 +409,9 @@ lo eliminas. Mientras está desconectado tanto tiempo, no cuenta para el límite
 clúster de Postgres, y cuando vuelve a conectarse se admite como un dispositivo nuevo: una organización que está en su
 límite de dispositivos lo rechaza. Tenlo en cuenta con un dispositivo de salida de reserva que esté apagado mucho
 tiempo: deja sitio para él por debajo del límite, o elimina los dispositivos que ya no uses.
+
+Un túnel que viene de un [perfil de dispositivos](/docs/devices/device-profiles/#tunnels) lo indica en su página. Cámbialo o
+quítalo en el perfil.
 
 ## Conmutación por error: varios dispositivos de entrada o de salida {#failover-several-entry-or-exit-devices}
 

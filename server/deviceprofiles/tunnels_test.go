@@ -17,6 +17,7 @@ import (
 	"github.com/pohcee/procy-server/db/sqlite"
 	"github.com/pohcee/procy-server/server/cgroups"
 	"github.com/pohcee/procy-server/server/clients"
+	"github.com/pohcee/procy-server/server/cluster"
 	"github.com/pohcee/procy-server/server/deviceprofiles"
 	"github.com/pohcee/procy-server/server/deviceprofiles/storetest"
 	"github.com/pohcee/procy-server/server/doors"
@@ -35,7 +36,9 @@ type sites struct {
 
 const perEntry = 5
 
-func newSites(t *testing.T) *sites {
+func newSites(t *testing.T) *sites { return newSitesIn(t, nil) }
+
+func newSitesIn(t *testing.T, c cluster.Coordinator) *sites {
 	t.Helper()
 	db, err := sqlite.New(filepath.Join(t.TempDir(), "clients.db"), migration.FS, sqlite.DataSourceOptions{WALEnabled: true, MaxOpenConnections: 10})
 	require.NoError(t, err)
@@ -55,7 +58,7 @@ func newSites(t *testing.T) *sites {
 	}
 	life, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	w.s, err = deviceprofiles.NewService(life, deviceprofiles.Options{Store: profiles, Devices: w, Groups: w, Pusher: w, Log: quiet,
+	w.s, err = deviceprofiles.NewService(life, deviceprofiles.Options{Store: profiles, Devices: w, Groups: w, Pusher: w, Log: quiet, Cluster: c,
 		Tunnels: &deviceprofiles.Tunnels{Store: s.store, PerEntry: perEntry,
 			Changed: func(_ context.Context, id string) {
 				s.mu.Lock()
@@ -257,6 +260,74 @@ func TestTunnelsConcurrently(t *testing.T) {
 	wg.Wait()
 	assert.Len(t, s.doors(), 3)
 	assert.Len(t, s.done, 3)
+}
+
+// What another process did between this one's plan and its writes stays, and this one looks again.
+func TestTunnelsAfterAnotherProcess(t *testing.T) {
+	s := newSites(t)
+	p := s.profile("Sites", inward())
+	other := func() {
+		s.onList = nil
+		list, err := s.store.List(s.ctx)
+		require.NoError(t, err)
+		for _, d := range list {
+			d.Target, d.UpdatedAt = "127.0.0.1:9999", d.UpdatedAt.Add(time.Second)
+			ok, err := s.store.Update(s.ctx, &d)
+			require.NoError(t, err)
+			require.True(t, ok)
+		}
+	}
+	require.Len(t, s.sync(), 2)
+	p.Tunnels[0].Name = "Label printer"
+	s.onList = other
+	s.update(p)
+	assert.Empty(t, s.done)
+	assert.Contains(t, s.doors(), "Printer (name of s1)")
+	require.Eventually(t, func() bool { return s.doors()["Label printer (name of s1)"] != "" }, 10*time.Second, 50*time.Millisecond)
+
+	// the same for a new one
+	s = newSites(t)
+	s.profile("Sites", inward())
+	s.onList = func() {
+		s.onList = nil
+		require.NoError(t, s.s.SyncTunnels(s.ctx))
+	}
+	assert.Len(t, s.sync(), 2, "each once")
+	assert.Len(t, s.doors(), 2)
+}
+
+type clustered struct{ cluster.Standalone }
+
+func (clustered) Clustered() bool { return true }
+
+// In a cluster a tunnel that was just made isn't taken away because of what this process knows of its device.
+func TestTunnelsOfADeviceThatChangedElsewhere(t *testing.T) {
+	s := newSitesIn(t, clustered{})
+	p := s.profile("Sites", inward(), outward())
+	require.Len(t, s.sync(), 4)
+	s.set("s1", func(d *deviceprofiles.Device) { d.Subject.OSKernel = "windows" })
+	assert.Empty(t, s.sync())
+	assert.Len(t, s.doors(), 4)
+
+	p.Tunnels = p.Tunnels[:1]
+	s.update(p)
+	assert.Equal(t, []string{"delete ERP (name of s1)", "delete ERP (name of s2)"}, s.done, "the profile doesn't have it any more")
+
+	require.Eventually(t, func() bool { return s.doors()["Printer (name of s1)"] == "" }, 20*time.Second, 100*time.Millisecond)
+	assert.Contains(t, s.doors(), "Printer (name of s2)")
+}
+
+// Whether a device is connected doesn't count, also when its group says so.
+func TestTunnelsOfADeviceThatIsAway(t *testing.T) {
+	s := newSites(t)
+	p := storetest.NewProfile("Online", []string{"online"}, nil)
+	p.Tunnels = []deviceprofiles.Tunnel{inward()}
+	require.NoError(t, s.Profiles.Insert(s.ctx, p))
+	n := len(s.sync())
+	require.NotZero(t, n)
+	s.set("s1", func(d *deviceprofiles.Device) { d.Connected, d.Subject.ConnectionState = false, "disconnected" })
+	assert.Empty(t, s.sync())
+	assert.Len(t, s.doors(), n)
 }
 
 func TestTunnelsSoonAfterAChange(t *testing.T) {

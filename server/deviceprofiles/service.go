@@ -105,9 +105,9 @@ type Service struct {
 
 	slots chan struct{}
 
-	// tunnelsDue are the tenants whose tunnels are compared soon; tunnelsRun has one of a tenant at a time
-	tunnelsDue map[tenant.ID]bool
-	tunnelsRun map[tenant.ID]*sync.Mutex
+	// tunnelsDue are the tenants whose tunnels are compared soon; tunnelsLocks has one of a tenant at a time
+	tunnelsDue   map[tenant.ID]*tunnelsRun
+	tunnelsLocks map[tenant.ID]*sync.Mutex
 }
 
 // deviceKey is a device; with id "" every device of the tenant.
@@ -156,7 +156,7 @@ func NewService(life context.Context, o Options) (*Service, error) {
 	}
 	return &Service{o: o, life: life, dirty: map[tenant.ID]*batch{}, waiting: map[deviceKey]job{},
 		retried: map[deviceKey]int{}, seen: map[deviceKey]string{}, slots: make(chan struct{}, pushParallel),
-		tunnelsDue: map[tenant.ID]bool{}, tunnelsRun: map[tenant.ID]*sync.Mutex{}}, nil
+		tunnelsDue: map[tenant.ID]*tunnelsRun{}, tunnelsLocks: map[tenant.ID]*sync.Mutex{}}, nil
 }
 
 // Store is the service's store.

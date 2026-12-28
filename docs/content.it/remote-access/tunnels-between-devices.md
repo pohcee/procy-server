@@ -2,7 +2,7 @@
 title: "Tunnel tra dispositivi"
 weight: 11
 slug: tunnels-between-devices
-source_hash: d4f45ead1ed8a90d1d6d07551469c7dc6d46a6a6328c698ea5ce27337f89d54e
+source_hash: 099dca580fe7928eb28b8512d59315a2141121dfbc7d45aa85a42fcd266dd339
 ---
 {{< toc >}}
 
@@ -108,6 +108,8 @@ Apri **Tunnel**, scegli **Nuovo tunnel** e fallo partire da un indirizzo su un d
 Nell’API e in `rport.conf`, indirizzo e porta sono un unico valore, con gli indirizzi IPv6 tra parentesi quadre: `[2001:db8::20]:11112`.
 
 I dispositivi ricevono il tunnel entro pochi secondi. Puoi crearlo anche [tramite l’API](#api).
+
+Se molti dispositivi hanno bisogno dello stesso tunnel, configuralo una volta sola in un [profilo dei dispositivi](/docs/devices/device-profiles/#tunnels): Procy ne crea poi uno per ciascuno dei suoi dispositivi, anche per quelli che si aggiungono dopo.
 
 ### 3. Mettere in ascolto il dispositivo di ingresso {#3-let-the-entry-device-listen}
 
@@ -329,11 +331,13 @@ Le modifiche in Procy hanno effetto entro pochi secondi, senza riavvio:
 * **Rimuovere un’origine consentita** chiude le connessioni di quell’origine.
 * **Su un dispositivo con [righe](#lines-in-rportconf)**, modifica anche le righe e riavvia il suo client: per un altro indirizzo o un’altra destinazione, e per una nuova origine consentita se le righe hanno `sources`. Rimuovi le righe di un tunnel eliminato.
 * **Su Windows**, modifica la regola del firewall del dispositivo di ingresso per un’altra porta o una nuova origine consentita.
-* **Spostare un dispositivo in un’altra organizzazione** non è possibile mentre un tunnel tra dispositivi lo usa. Elimina prima quei tunnel.
+* **Spostare un dispositivo in un’altra organizzazione** non è possibile mentre un tunnel tra dispositivi lo usa. Elimina prima quei tunnel, o togli il dispositivo dal [profilo dei dispositivi](/docs/devices/device-profiles/#tunnels) da cui provengono.
 
 Le modifiche compaiono nel registro di audit come `client.door`, con i valori vecchi e nuovi. Eliminare un dispositivo da Procy elimina i tunnel tra dispositivi di cui è l’unico dispositivo di ingresso o l’unico dispositivo di uscita. Da un tunnel che ha altri dispositivi con lo stesso ruolo viene solo rimosso; se era il primo, il successivo prende il suo posto. La finestra di dialogo elenca entrambi i casi prima della conferma e il registro di audit contiene ogni modifica.
 
 Con `purge_disconnected_clients` attivo, un dispositivo che è dispositivo di ingresso o di uscita di un tunnel non viene mai eliminato per essere rimasto offline più a lungo di `keep_disconnected_clients`: resta nell’elenco dei dispositivi finché non lo elimini. Mentre resta offline così a lungo, su un cluster Postgres non conta ai fini del limite di dispositivi di un’organizzazione e, quando si riconnette, viene ammesso come nuovo dispositivo: un’organizzazione che ha raggiunto il limite di dispositivi lo rifiuta. Tienine conto per un dispositivo di uscita di riserva che resta spento a lungo: lascia spazio sotto il limite oppure elimina i dispositivi che non usi più.
+
+Un tunnel che proviene da un [profilo dei dispositivi](/docs/devices/device-profiles/#tunnels) lo indica nella sua pagina. Modificalo o rimuovilo nel profilo.
 
 ## Failover: più dispositivi di ingresso o di uscita {#failover-several-entry-or-exit-devices}
 

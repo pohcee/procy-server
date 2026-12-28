@@ -4,6 +4,7 @@ package doors
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -235,6 +236,16 @@ func (s *store) Insert(ctx context.Context, d *doors.Door) error {
 		if err := lockDevices(ctx, tx, tid, &in); err != nil {
 			return err
 		}
+		if in.ProfileID != "" { // before its own address counts as taken
+			var has bool
+			if err := tx.GetContext(ctx, &has, `SELECT EXISTS (SELECT 1 FROM doors WHERE tenant_id = $1 AND profile_id = $2
+				AND profile_tunnel_id = $3 AND profile_client_id = $4)`, string(tid), in.ProfileID, in.ProfileTunnelID, in.ProfileClientID); err != nil {
+				return fmt.Errorf("doors: %w", err)
+			}
+			if has {
+				return doors.ErrProfileHas
+			}
+		}
 		if err := s.checkEntry(ctx, tx, tid, &in); err != nil {
 			return err
 		}
@@ -254,7 +265,15 @@ func (s *store) Insert(ctx context.Context, d *doors.Door) error {
 }
 
 // Update validates d and stores it over the door of its ID; CreatedAt and CreatedBy stay.
-func (s *store) Update(ctx context.Context, d *doors.Door) (found bool, err error) {
+func (s *store) Update(ctx context.Context, d *doors.Door) (bool, error) {
+	return s.update(ctx, d, nil)
+}
+
+func (s *store) UpdateFrom(ctx context.Context, d *doors.Door, was time.Time) (bool, error) {
+	return s.update(ctx, d, &was)
+}
+
+func (s *store) update(ctx context.Context, d *doors.Door, was *time.Time) (found bool, err error) {
 	tid, err := postgres.TenantOf(ctx)
 	if err != nil {
 		return false, err
@@ -278,6 +297,17 @@ func (s *store) Update(ctx context.Context, d *doors.Door) (found bool, err erro
 		}
 		if err := lockDevices(ctx, tx, tid, &in); err != nil {
 			return err
+		}
+		if was != nil {
+			var same bool
+			err := tx.GetContext(ctx, &same, "SELECT updated_at = $3 FROM doors WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
+				string(tid), in.ID, *was)
+			if errors.Is(err, sql.ErrNoRows) || err == nil && !same {
+				return nil
+			}
+			if err != nil {
+				return fmt.Errorf("doors: %w", err)
+			}
 		}
 		if err := s.checkEntry(ctx, tx, tid, &in); err != nil {
 			return err

@@ -2,7 +2,7 @@
 title: "Nouveautés"
 weight: 5
 slug: whats-new
-source_hash: 2ba904aefe5996afdc5f5df7858c70b0d38d31ed74cca1fdc268fb72c9e31909
+source_hash: 7396c59b5045e9614167496b46e0d3a4af18bc0d1a68ef9791675ac678a8c492
 ---
 {{< toc >}}
 
@@ -10,6 +10,14 @@ Les principaux changements de Procy, du plus récent au plus ancien. Chacun renv
 de fonctionner avec chacun des changements listés ici : lorsqu’une fonctionnalité nécessite un client plus récent, c’est indiqué.
 
 ## Décembre 2026 {#december-2026}
+
+### Profils d’appareils : un tunnel pour chaque appareil {#device-profiles-a-tunnel-for-each-device}
+
+Un [profil d’appareils](/docs/devices/device-profiles/#tunnels) peut désormais donner à chacun de ses appareils un tunnel entre
+appareils : depuis chaque appareil vers un service situé ailleurs, ou depuis un site vers un service sur chaque appareil ou
+derrière lui. Procy crée les tunnels, attribue à chacun son adresse et son port, suit les changements, et fait de même pour les
+appareils qui rejoignent un groupe plus tard. Cela nécessite le serveur 0.48.0 si vous l’hébergez vous-même, et le client
+Procy 0.46.0 sur les appareils (0.47.0 pour écouter sur l’adresse réseau propre à chaque appareil).
 
 ### Profils d’appareils : des paramètres pour de nombreux appareils à la fois {#device-profiles-settings-for-many-devices-at-once}
 

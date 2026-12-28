@@ -2,7 +2,7 @@
 title: "Postgresとクラスター（プレビュー）：複数ノードでのセルフホスト"
 weight: 60
 slug: postgres
-source_hash: 676f1fea01e5f318a41ffca7677f771cb81ccb500dab7836e86767c3bcd7962e
+source_hash: decc73235a49b396dd9021f9105ff1c1a00660b6411744c778b6322b5fadbd5f
 ---
 {{< toc >}}
 
@@ -104,6 +104,16 @@ rportd -c /etc/rport/rportd.conf
 
 [アクセス申請](/docs/remote-access/access-requests/)には、すべてのノードが新しいリリースであることと、`device_access_policies(text)` と `device_access_gating(text, text, text[])`
 に対するデバイスロールの権限が必要です。権限は同じ `rportd migrate` コマンドで付与されます。デバイスプロセスはこれらを通じて、どのデバイスに承認が必要かを読み取って公開ポートを拒否し、各デバイスが接続時に、承認が必要などのクライアントグループに一致するかを記録します。それまでは、サーバーはアクセス申請を有効にすることを拒否します。
+
+### 0.48へのアップグレード {#upgrading-to-048}
+
+0.48では、[デバイスプロファイルのトンネル](/docs/devices/device-profiles/#tunnels)が追加されます。`rportd migrate` は、`device_profiles` に列 `tunnels` を、`doors` に `profile_id`、`profile_tunnel_id`、`profile_client_id` を追加します。デバイスロールには新しいものはありません。
+
+0.47のノードが0.48のノードと並んでいても問題ありません。0.47のノードはほかのトンネルと同じようにこれらのトンネルを中継し、プロファイルを変更するときもプロファイルのトンネルには手を加えません。
+
+### 0.48から0.47に戻す {#going-back-from-048-to-047}
+
+0.47は、0.48のデータベースでSQLなしに起動します。ノードを1つずつ古いバージョンに戻してください。プロファイルが作成したトンネルは残って動作しますが、0.48に戻るまではプロファイルの変更に追従しません。
 
 ### 0.47へのアップグレード {#upgrading-to-047}
 

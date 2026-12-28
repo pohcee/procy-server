@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
@@ -216,6 +217,16 @@ func (s *SQLiteStore) Insert(ctx context.Context, d *Door) error {
 		return err
 	}
 	err = sqlite.InTx(ctx, s.db, "insert door", s.log, func(tx *sqlx.Tx) error {
+		if in.ProfileID != "" { // before its own address counts as taken
+			var has bool
+			if err := tx.GetContext(ctx, &has, `SELECT EXISTS (SELECT 1 FROM doors WHERE tenant_id = ? AND profile_id = ?
+				AND profile_tunnel_id = ? AND profile_client_id = ?)`, tid, in.ProfileID, in.ProfileTunnelID, in.ProfileClientID); err != nil {
+				return err
+			}
+			if has {
+				return ErrProfileHas
+			}
+		}
 		if err := s.checkEntry(ctx, tx, tid, &in); err != nil {
 			return err
 		}
@@ -236,6 +247,14 @@ func (s *SQLiteStore) Insert(ctx context.Context, d *Door) error {
 
 // Update validates d and stores it over the door of its ID; CreatedAt and CreatedBy stay.
 func (s *SQLiteStore) Update(ctx context.Context, d *Door) (bool, error) {
+	return s.update(ctx, d, nil)
+}
+
+func (s *SQLiteStore) UpdateFrom(ctx context.Context, d *Door, was time.Time) (bool, error) {
+	return s.update(ctx, d, &was)
+}
+
+func (s *SQLiteStore) update(ctx context.Context, d *Door, was *time.Time) (bool, error) {
 	tid, err := tenantOf(ctx)
 	if err != nil {
 		return false, err
@@ -252,11 +271,11 @@ func (s *SQLiteStore) Update(ctx context.Context, d *Door) (bool, error) {
 	found := false
 	err = sqlite.InTx(ctx, s.db, "update door", s.log, func(tx *sqlx.Tx) error {
 		found = false
-		var exists bool
-		if err := tx.GetContext(ctx, &exists, "SELECT EXISTS (SELECT 1 FROM doors WHERE tenant_id = ? AND id = ?)", tid, in.ID); err != nil {
+		var at []time.Time
+		if err := tx.SelectContext(ctx, &at, "SELECT updated_at FROM doors WHERE tenant_id = ? AND id = ?", tid, in.ID); err != nil {
 			return err
 		}
-		if !exists {
+		if len(at) == 0 || was != nil && !at[0].Equal(*was) {
 			return nil
 		}
 		if err := s.checkEntry(ctx, tx, tid, &in); err != nil {

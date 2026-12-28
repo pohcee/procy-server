@@ -62,7 +62,8 @@ networks differ. Enter narrower ones if you can.
 These are ordinary tunnels: they are on the **Tunnels** page with their status and activity, and named after the
 profile's tunnel and the device, such as "Orders (branch-12)". You change them in the profile only. Tunnels of several
 profiles add up, and tunnels that you created yourself stay as they are. Like every device with a tunnel between devices,
-these devices stay in the device list while they are offline, however long, until you delete them.
+these devices stay in the device list while they are offline, however long, until you delete them. They keep their
+tunnels too, even if the profile's group is one of connected devices only.
 
 {{< hint type=important >}}
 When a device leaves the profile, or you delete the tunnel or the profile, Procy deletes the device's tunnel and its

@@ -2,7 +2,7 @@
 title: "Neuigkeiten in Procy"
 weight: 5
 slug: whats-new
-source_hash: 2ba904aefe5996afdc5f5df7858c70b0d38d31ed74cca1fdc268fb72c9e31909
+source_hash: 7396c59b5045e9614167496b46e0d3a4af18bc0d1a68ef9791675ac678a8c492
 ---
 {{< toc >}}
 
@@ -11,6 +11,14 @@ Clients und Geräte funktionieren mit jeder hier aufgeführten Änderung weiter:
 steht das dabei.
 
 ## Dezember 2026 {#december-2026}
+
+### Geräteprofile: ein Tunnel für jedes Gerät {#device-profiles-a-tunnel-for-each-device}
+
+Ein [Geräteprofil](/docs/devices/device-profiles/#tunnels) kann jetzt jedem seiner Geräte einen Tunnel zwischen Geräten geben:
+von jedem Gerät zu einem Dienst an einem anderen Ort oder von einem Ort zu einem Dienst auf oder hinter jedem Gerät. Procy legt
+die Tunnel an, gibt jedem seine Adresse und seinen Port, folgt Änderungen und tut dasselbe für Geräte, die später in eine Gruppe
+kommen. Nötig sind Server 0.48.0, wenn Sie ihn selbst hosten, und der Procy-Client 0.46.0 auf den Geräten (0.47.0, um auf der
+eigenen Netzwerkadresse jedes Geräts zu lauschen).
 
 ### Geräteprofile: Einstellungen für viele Geräte auf einmal {#device-profiles-settings-for-many-devices-at-once}
 

@@ -2,7 +2,7 @@
 title: "Tunnels entre appareils : relier deux sites sans VPN"
 weight: 11
 slug: tunnels-between-devices
-source_hash: d4f45ead1ed8a90d1d6d07551469c7dc6d46a6a6328c698ea5ce27337f89d54e
+source_hash: 099dca580fe7928eb28b8512d59315a2141121dfbc7d45aa85a42fcd266dd339
 ---
 {{< toc >}}
 
@@ -108,6 +108,8 @@ Ouvrez **Tunnels**, choisissez **Nouveau tunnel**, et faites-le partir d’une a
 Dans l’API et dans `rport.conf`, l’adresse et le port forment une seule valeur, avec les adresses IPv6 entre crochets : `[2001:db8::20]:11112`.
 
 Les appareils prennent en compte le tunnel en quelques secondes. Vous pouvez aussi le créer [via l’API](#api).
+
+Si de nombreux appareils ont besoin du même tunnel, configurez-le une seule fois dans un [profil d’appareils](/docs/devices/device-profiles/#tunnels) : Procy en crée alors un pour chacun de ses appareils, y compris ceux qui le rejoignent plus tard.
 
 ### 3. Laisser l’appareil d’entrée écouter {#3-let-the-entry-device-listen}
 
@@ -329,11 +331,13 @@ Les modifications dans Procy prennent effet en quelques secondes, sans redémarr
 * **Retirer une source autorisée** met fin aux connexions de cette source.
 * **Sur un appareil doté de [lignes](#lines-in-rportconf)**, modifiez aussi les lignes, et redémarrez son client : pour une autre adresse ou une autre cible, et pour une nouvelle source autorisée si les lignes contiennent `sources`. Retirez les lignes d’un tunnel supprimé.
 * **Sous Windows**, modifiez la règle de pare-feu de l’appareil d’entrée pour un autre port ou une nouvelle source autorisée.
-* **Déplacer un appareil vers une autre organisation** n’est pas possible tant qu’un tunnel entre appareils l’utilise. Supprimez d’abord ces tunnels.
+* **Déplacer un appareil vers une autre organisation** n’est pas possible tant qu’un tunnel entre appareils l’utilise. Supprimez d’abord ces tunnels, ou retirez l’appareil du [profil d’appareils](/docs/devices/device-profiles/#tunnels) dont ils proviennent.
 
 Les modifications figurent dans le journal d’audit sous `client.door`, avec les anciennes et les nouvelles valeurs. Supprimer un appareil de Procy supprime les tunnels entre appareils dont il est le seul appareil d’entrée ou le seul appareil de sortie. D’un tunnel qui a d’autres appareils dans le même rôle, il est seulement retiré ; s’il était le premier, le suivant prend sa place. La boîte de dialogue liste les deux cas avant que vous ne confirmiez, et le journal d’audit consigne chaque modification.
 
 Avec `purge_disconnected_clients` activé, un appareil qui est appareil d’entrée ou de sortie d’un tunnel n’est jamais purgé pour être resté hors ligne plus longtemps que `keep_disconnected_clients` : il reste dans la liste des appareils jusqu’à ce que vous le supprimiez. Tant qu’il est hors ligne depuis aussi longtemps, il ne compte pas dans la limite d’appareils d’une organisation sur un cluster Postgres et, lorsqu’il se reconnecte, il est admis comme un nouvel appareil : une organisation qui a atteint sa limite d’appareils le refuse. Pensez-y pour un appareil de sortie de secours éteint pendant longtemps : laissez-lui de la place sous la limite, ou supprimez les appareils que vous n’utilisez plus.
+
+Un tunnel qui provient d’un [profil d’appareils](/docs/devices/device-profiles/#tunnels) l’indique sur sa page. Modifiez-le ou supprimez-le dans le profil.
 
 ## Basculement : plusieurs appareils d’entrée ou de sortie {#failover-several-entry-or-exit-devices}
 

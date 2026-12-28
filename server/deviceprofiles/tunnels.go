@@ -19,6 +19,7 @@ import (
 
 	errors2 "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/cgroups"
+	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/doors"
 	"github.com/pohcee/procy-server/share/devicesettings"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -172,6 +173,8 @@ func keyOfDoor(d *doors.Door) tunnelKey {
 // tunnelPlan is what has to be done so that the devices have the tunnels of their profiles.
 type tunnelPlan struct {
 	remove, change, add []doors.Door
+	before              map[string]*doors.Door // what the tunnels of change are, by id
+	later               bool                   // one is left for a later look: see tunnelsInput.settled
 	devices             []TunnelDevice
 }
 
@@ -182,13 +185,16 @@ type tunnelsInput struct {
 	devices  []Device
 	statuses map[string]*Status
 	perEntry int // the most tunnels of an entry device
+	// settled: a tunnel that changed after it isn't taken away because its device isn't of the profile. This process
+	// may not know yet what made another one think it is.
+	settled time.Time
 }
 
 // planTunnels compares the tunnels there are with those of the profiles. A tunnel is only taken away when its device
 // is known and isn't of the profile (any more), or the profile doesn't have it: never because something couldn't be
 // read. The database takes away those of deleted devices.
 func planTunnels(in tunnelsInput) tunnelPlan {
-	var p tunnelPlan
+	p := tunnelPlan{before: map[string]*doors.Door{}}
 	devices := slices.Clone(in.devices)
 	slices.SortFunc(devices, func(a, b Device) int { return strings.Compare(a.ID, b.ID) })
 	known := make(map[string]*Device, len(devices))
@@ -204,7 +210,9 @@ func planTunnels(in tunnelsInput) tunnelPlan {
 		}
 		for j := range devices {
 			d := &devices[j]
-			if !pr.isFor(&d.Subject, in.groups) {
+			subject := d.Subject
+			subject.ConnectionState = string(clientdata.Connected) // a device keeps its tunnels while it is away
+			if !pr.isFor(&subject, in.groups) {
 				continue
 			}
 			for k := range pr.Tunnels {
@@ -240,9 +248,12 @@ func planTunnels(in tunnelsInput) tunnelPlan {
 		d := &in.have[i]
 		if d.ProfileID != "" {
 			key := keyOfDoor(d)
-			if !wants[key] && (known[d.ProfileClientID] != nil || !hasTunnel(in.profiles, key)) {
-				p.remove = append(p.remove, *d)
-				continue
+			if gone := !hasTunnel(in.profiles, key); gone || !wants[key] && known[d.ProfileClientID] != nil {
+				if gone || !d.UpdatedAt.After(in.settled) {
+					p.remove = append(p.remove, *d)
+					continue
+				}
+				p.later = true
 			}
 			mine[key] = d
 		}
@@ -267,6 +278,7 @@ func planTunnels(in tunnelsInput) tunnelPlan {
 			occupy(&next)
 		case !sameTunnel(old, &next):
 			next.ID, next.CreatedAt, next.CreatedBy = old.ID, old.CreatedAt, old.CreatedBy
+			p.before[old.ID] = old
 			p.change = append(p.change, next)
 			info.Listen, info.Problem = next.Listen, ProblemPending
 			occupy(&next)
@@ -302,7 +314,9 @@ type wantedTunnel struct {
 func (w wantedTunnel) next(old *doors.Door, known map[string]*Device, used map[string]string, count map[string]int, in tunnelsInput) (doors.Door, string) {
 	t := *w.t
 	// a device that the tunnel has exists, also when it isn't known here (yet): the database takes out deleted ones
-	has := func(id string) bool { return old != nil && slices.Contains(append(old.Entries(), old.Exits()...), id) }
+	has := func(id string) bool {
+		return old != nil && (slices.Contains(old.Entries(), id) || slices.Contains(old.Exits(), id))
+	}
 	t.ClientIDs = slices.DeleteFunc(slices.Clone(t.ClientIDs), func(id string) bool { return known[id] == nil && !has(id) })
 	if len(t.ClientIDs) == 0 {
 		return doors.Door{}, ProblemOtherEnd
@@ -407,6 +421,15 @@ type Tunnels struct {
 // tunnelsDelay is how long the tunnels wait for further changes: many devices may connect or change at once.
 const tunnelsDelay = 2 * time.Second
 
+// tunnelsGrace is how long after a change of a tunnel, in a cluster, what this process knows of the devices may be older.
+const tunnelsGrace = 10 * time.Second
+
+// tunnelsRun is a comparison of a tenant's tunnels that is due.
+type tunnelsRun struct {
+	at    time.Time
+	timer *time.Timer
+}
+
 // TunnelsOn reports whether profiles can have tunnels here.
 func (s *Service) TunnelsOn() bool { return s.o.Tunnels != nil }
 
@@ -417,11 +440,13 @@ func (s *Service) tunnelsSoon(tid tenant.ID, delay time.Duration) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.tunnelsDue[tid] {
-		return
+	at := time.Now().Add(delay)
+	if due := s.tunnelsDue[tid]; due != nil {
+		if !at.Before(due.at) || !due.timer.Stop() {
+			return // that one is sooner, or about to run
+		}
 	}
-	s.tunnelsDue[tid] = true
-	time.AfterFunc(delay, func() {
+	s.tunnelsDue[tid] = &tunnelsRun{at: at, timer: time.AfterFunc(delay, func() {
 		lock := s.tunnelsLock(tid)
 		lock.Lock()
 		defer lock.Unlock()
@@ -435,16 +460,16 @@ func (s *Service) tunnelsSoon(tid tenant.ID, delay time.Duration) {
 			s.o.Log.Infof("tunnels of the device profiles of %s: %v; trying again", tid, err)
 			s.tunnelsSoon(tid, 10*tunnelsDelay)
 		}
-	})
+	})}
 }
 
 func (s *Service) tunnelsLock(tid tenant.ID) *sync.Mutex {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.tunnelsRun[tid] == nil {
-		s.tunnelsRun[tid] = &sync.Mutex{}
+	if s.tunnelsLocks[tid] == nil {
+		s.tunnelsLocks[tid] = &sync.Mutex{}
 	}
-	return s.tunnelsRun[tid]
+	return s.tunnelsLocks[tid]
 }
 
 func (s *Service) planTunnels(ctx context.Context) (tunnelPlan, []Profile, error) {
@@ -462,7 +487,10 @@ func (s *Service) planTunnels(ctx context.Context) (tunnelPlan, []Profile, error
 		return tunnelPlan{}, profiles, nil
 	}
 	in := tunnelsInput{have: have, profiles: profiles, groups: map[string]*cgroups.ClientGroup{}, statuses: map[string]*Status{},
-		perEntry: s.o.Tunnels.PerEntry}
+		perEntry: s.o.Tunnels.PerEntry, settled: s.o.Now()}
+	if s.o.Cluster.Clustered() {
+		in.settled = in.settled.Add(-tunnelsGrace)
+	}
 	groups, err := s.o.Groups.GetAll(ctx)
 	if err != nil {
 		return tunnelPlan{}, nil, err
@@ -484,7 +512,8 @@ func (s *Service) planTunnels(ctx context.Context) (tunnelPlan, []Profile, error
 }
 
 // SyncTunnels makes, changes and takes away tunnels between devices of the tenant of ctx as the profiles say. Of
-// several processes that do it at once, one makes each tunnel (the store refuses a second).
+// several processes that do it at once, one makes or changes each tunnel (the store refuses the others), and the others
+// look again.
 func (s *Service) SyncTunnels(ctx context.Context) error {
 	p, profiles, err := s.planTunnels(ctx)
 	if err != nil {
@@ -520,12 +549,7 @@ func (s *Service) SyncTunnels(ctx context.Context) error {
 		}
 	}
 	defer wg.Wait()
-	before := map[string]*doors.Door{}
-	for _, d := range p.change {
-		if before[d.ID], err = t.Store.Get(ctx, d.ID); err != nil {
-			return err
-		}
-	}
+	raced := false
 	each(p.remove, func(d *doors.Door) (bool, error) {
 		ok, err := t.Store.Delete(ctx, d.ID)
 		if ok && err == nil {
@@ -535,26 +559,32 @@ func (s *Service) SyncTunnels(ctx context.Context) error {
 	})
 	each(p.change, func(d *doors.Door) (bool, error) {
 		d.UpdatedAt, d.UpdatedBy = now, by[d.ProfileID]
-		if b := before[d.ID]; b == nil || sameTunnel(b, d) {
-			return false, nil // another process did
-		}
-		ok, err := t.Store.Update(ctx, d)
+		ok, err := t.Store.UpdateFrom(ctx, d, p.before[d.ID].UpdatedAt)
 		if ok && err == nil {
-			t.Audit(ctx, before[d.ID], d)
+			t.Audit(ctx, p.before[d.ID], d)
 		}
+		raced = raced || !ok && err == nil // another process did, perhaps from an older profile than this one's
 		return ok, err
 	})
 	each(p.add, func(d *doors.Door) (bool, error) {
 		d.CreatedAt, d.UpdatedAt, d.CreatedBy, d.UpdatedBy = now, now, by[d.ProfileID], by[d.ProfileID]
 		err := t.Store.Insert(ctx, d)
 		if errors.Is(err, doors.ErrProfileHas) {
-			return false, nil // another process did
+			raced = true
+			return false, nil
 		}
 		if err == nil {
 			t.Audit(ctx, nil, d)
 		}
 		return err == nil, err
 	})
+	if tid, err := tenant.FromContext(ctx); err == nil && (raced || p.later) {
+		delay := tunnelsDelay
+		if !raced {
+			delay = tunnelsGrace
+		}
+		s.tunnelsSoon(tid, delay)
+	}
 	return failed
 }
 

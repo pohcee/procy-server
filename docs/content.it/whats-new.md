@@ -2,7 +2,7 @@
 title: "Novità di Procy"
 weight: 5
 slug: whats-new
-source_hash: 2ba904aefe5996afdc5f5df7858c70b0d38d31ed74cca1fdc268fb72c9e31909
+source_hash: 7396c59b5045e9614167496b46e0d3a4af18bc0d1a68ef9791675ac678a8c492
 ---
 {{< toc >}}
 
@@ -11,6 +11,14 @@ i dispositivi più vecchi continuano a funzionare con ogni modifica elencata qui
 client più recente, viene indicato.
 
 ## Dicembre 2026 {#december-2026}
+
+### Profili dei dispositivi: un tunnel per ogni dispositivo {#device-profiles-a-tunnel-for-each-device}
+
+Un [profilo dei dispositivi](/docs/devices/device-profiles/#tunnels) ora può dare a ciascuno dei suoi dispositivi un tunnel
+tra dispositivi: da ogni dispositivo verso un servizio altrove, o da un unico luogo verso un servizio su ogni dispositivo
+o dietro di esso. Procy crea i tunnel, assegna a ciascuno indirizzo e porta, segue le modifiche e fa lo stesso per i
+dispositivi che entrano più tardi in un gruppo. Richiede il server 0.48.0 se lo ospiti tu e il client Procy 0.46.0 sui
+dispositivi (0.47.0 per mettersi in ascolto sull’indirizzo di rete di ogni dispositivo).
 
 ### Profili dei dispositivi: impostazioni per molti dispositivi in una volta {#device-profiles-settings-for-many-devices-at-once}
 

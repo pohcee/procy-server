@@ -262,6 +262,8 @@ type Store interface {
 	Get(ctx context.Context, id string) (*Door, error)                 // nil, nil when unknown
 	Insert(ctx context.Context, d *Door) error                         // ErrListenTaken, ErrTooMany
 	Update(ctx context.Context, d *Door) (found bool, err error)
+	// UpdateFrom is Update of the door as it was at was (its UpdatedAt): not found when it changed since.
+	UpdateFrom(ctx context.Context, d *Door, was time.Time) (found bool, err error)
 	Delete(ctx context.Context, id string) (found bool, err error)
 }
 

@@ -2,7 +2,7 @@
 title: "Postgres e cluster (anteprima)"
 weight: 60
 slug: postgres
-source_hash: 676f1fea01e5f318a41ffca7677f771cb81ccb500dab7836e86767c3bcd7962e
+source_hash: decc73235a49b396dd9021f9105ff1c1a00660b6411744c778b6322b5fadbd5f
 ---
 {{< toc >}}
 
@@ -137,6 +137,20 @@ e i diritti del ruolo dei dispositivi su `device_access_policies(text)` e
 leggono tramite queste funzioni quali dispositivi richiedono approvazione, per rifiutare loro le porte pubbliche, e
 registrano a quali gruppi di client che richiedono approvazione corrisponde ogni dispositivo quando si connette. Fino
 ad allora il server si rifiuta di attivare le richieste di accesso.
+
+### Aggiornare alla 0.48 {#upgrading-to-048}
+
+La 0.48 aggiunge i [tunnel nei profili dei dispositivi](/docs/devices/device-profiles/#tunnels). `rportd migrate` aggiunge
+la colonna `tunnels` a `device_profiles`, e `profile_id`, `profile_tunnel_id` e `profile_client_id` a `doors`. Niente di
+nuovo per il ruolo dei dispositivi.
+
+Nodi della 0.47 accanto a nodi della 0.48 non creano problemi: inoltrano questi tunnel come tutti gli altri e, quando
+modificano un profilo, lasciano invariati i suoi tunnel.
+
+### Tornare dalla 0.48 alla 0.47 {#going-back-from-048-to-047}
+
+La 0.47 si avvia sul database della 0.48 senza SQL: imposta la vecchia versione su un nodo dopo l’altro. I tunnel creati
+dai profili restano e funzionano, ma non seguono più il loro profilo finché non torni alla 0.48.
 
 ### Aggiornare alla 0.47 {#upgrading-to-047}
 
