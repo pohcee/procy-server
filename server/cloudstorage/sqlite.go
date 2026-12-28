@@ -43,7 +43,8 @@ func tenantOf(ctx context.Context) (tenant.ID, error) {
 
 // Columns, the same in SQLite and Postgres.
 const (
-	LocationColumns = `id, name, kind, bucket, prefix, access, secret, key_email, created_at, created_by, updated_at, updated_by`
+	LocationColumns = `id, name, kind, bucket, prefix, access, secret, key_email, created_at, created_by, updated_at, updated_by,
+		add_only, keyless`
 	CopyColumns     = `id, client_id, location_id, source_kind, source_path, credential_id, prefix, direction, deletions,
 		conflicts, interval_s, window_from, window_to, rate_kbps, skip, max_delete_pct, paused, run_requested_at,
 		continue_requested_at, created_at, created_by, updated_at, updated_by, profile_id, profile_item_id, profile_folder`
@@ -120,9 +121,12 @@ func utcPtr(t *time.Time) *time.Time {
 	return &u
 }
 
-// UTCLocation returns l with its times in UTC.
+// UTCLocation returns l as read from a store: its times in UTC, a Keyless one as AccessProcy.
 func UTCLocation(l Location) Location {
 	l.CreatedAt, l.UpdatedAt = l.CreatedAt.UTC(), l.UpdatedAt.UTC()
+	if l.Keyless {
+		l.Access, l.Keyless = AccessProcy, false
+	}
 	return l
 }
 

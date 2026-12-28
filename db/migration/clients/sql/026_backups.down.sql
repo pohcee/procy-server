@@ -1,0 +1,10 @@
+DROP TRIGGER storage_backup_sets_delete;
+DROP TRIGGER storage_backups_delete;
+DROP TRIGGER clients_delete_backups;
+DROP TABLE storage_backup_alerts;
+DROP TABLE storage_backup_objects;
+DROP TABLE storage_backup_sets;
+DROP TABLE storage_backup_runs;
+DROP TABLE storage_backups;
+ALTER TABLE storage_locations DROP COLUMN keyless;
+ALTER TABLE storage_locations DROP COLUMN add_only;
