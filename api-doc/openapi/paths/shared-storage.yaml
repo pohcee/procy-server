@@ -65,7 +65,9 @@ put:
               data:
                 $ref: ../components/schemas/SharedStorage.yaml
     '400':
-      description: '`invalid_shared_storage`: invalid settings (the title starts with the field: `name`, `folder`, `place`, `location_id`)'
+      description: >-
+        `invalid_shared_storage`: invalid settings (the title starts with the field: `name`, `folder`, `place`,
+        `location_id`); also for a location that isn't `key` access, or is add-only
       content:
         application/json:
           schema:

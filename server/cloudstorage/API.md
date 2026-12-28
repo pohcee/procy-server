@@ -385,7 +385,23 @@ one. The server deletes there only for backups, with the location's own access, 
 - Turning `add_only` on while something that may not use it uses the location, or off while a backup uses it, is 409
   `location_in_use` with `used_by` (only the items in the way), title `"the storage location is used by items that an
   add-only location doesn't allow"` or `"backups use this storage location: it must stay add-only"`. Changing `access`
-  of a location that backups use to `"device"` is refused the same way (it can't be add-only).
+  of a location that backups use to `"device"` is refused the same way (it can't be add-only). Turning it on while
+  shared storage is in the location is 409 `location_in_use` (`used_by` kind `shared_storage`), and shared storage
+  can't be put in an add-only location (400 `invalid_shared_storage`): people replace and delete files there.
+- An add-only location shares its folder with no other location of the organization in the same bucket: not the same
+  folder, one inside it or one around it (`""` is around everything), whether the other is add-only or not (devices
+  with the other one could replace or delete what the backups rely on). A POST, or a PUT that changes `bucket`,
+  `prefix` or `add_only` of either one, is refused in the same transaction as the write:
+
+  ```json
+  409
+  {"errors": [{"code": "location_overlap",
+               "title": "an add-only storage location can't share its folder with another location in the same bucket: storage location \"Backups\" (id 4c0b…) is in the same bucket at this folder, one inside it or one around it",
+               "detail": "choose another bucket or folder for one of the two"}],
+   "used_by": [{"kind": "location", "id": "4c0b…", "client_id": "", "client_name": ""}]}
+  ```
+
+  Two locations that aren't add-only may still overlap.
 
 ## Locations without a key
 
@@ -408,6 +424,10 @@ every new token (cached tokens are used until they are near their end). Devices 
 - A bucket of this Procy server itself (Procy storage, its usage logs, desktop recordings) is refused (400
   `invalid_storage`, `"bucket: …"`).
 - When `customer_account` isn't set: 400 `procy_unavailable`; existing `"procy"` locations get no tokens (`push_error`).
+- The label value is the organization id itself, so an id that isn't a label value as it is (1 to 63 lower-case
+  letters, digits, `-` or `_`; ids made with upper-case letters, e.g. by `rportd tenant add`) can't use `"procy"`:
+  `"Acme"` would match the label of `"acme"`. 400 `organization_id_not_label` on POST and PUT; the check answers it as
+  `error`, and existing locations get no tokens.
 
 ## Backups
 

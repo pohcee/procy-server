@@ -68,7 +68,8 @@ post:
         `invalid_storage`: invalid location; the title starts with the field (`bucket: …`). Also for `add_only` with
         `device` access, and for a `procy` location in a bucket of this Procy server itself (Procy storage, its usage
         logs, desktop recordings). `procy_unavailable`: `access` `procy`, but the server has no account for customers
-        (`[cloud_storage] customer_account`)
+        (`[cloud_storage] customer_account`). `organization_id_not_label`: `access` `procy`, but the organization's id isn't a
+        Google label value as it is (1 to 63 lower-case letters, digits, `-` or `_`)
       content:
         application/json:
           schema:
@@ -96,10 +97,13 @@ post:
     '409':
       description: >-
         The vault is locked or not set up, and the request needs it; or `prefix_overlap`: the location is in the
-        bucket of shared storage at its folder, inside it or around it (`used_by` kind `shared_storage`)
+        bucket of shared storage at its folder, inside it or around it (`used_by` kind `shared_storage`); or
+        `location_overlap`: the location is add-only and another location of the organization is in the same bucket
+        at its folder, inside it or around it, or the other way round (`used_by` kind `location`)
       content:
         application/json:
           schema:
             oneOf:
               - $ref: ../components/schemas/ErrorPayload.yaml
               - $ref: ../components/schemas/StoragePrefixOverlap.yaml
+              - $ref: ../components/schemas/StorageLocationOverlap.yaml

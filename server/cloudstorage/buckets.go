@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -190,7 +191,15 @@ var (
 	// ErrOwnBucket: a bucket of the server itself (400 invalid_storage).
 	ErrOwnBucket = errors2.APIError{Message: "bucket: a bucket of this Procy server can't be used", HTTPStatus: http.StatusBadRequest,
 		ErrCode: ErrCodeInvalid}
+	// ErrNoLabelValue: the organization's id isn't a label value as it is (400 organization_id_not_label): its
+	// lower-case form could be another organization's id.
+	ErrNoLabelValue = errors2.APIError{Message: `access: "procy" needs an organization id of 1 to 63 lower-case ` +
+		`letters, digits, '-' or '_' (a Google label value); this organization's id isn't one`,
+		HTTPStatus: http.StatusBadRequest, ErrCode: "organization_id_not_label"}
 )
+
+// labelValue is a label value that LabelValue gives only for the id itself.
+var labelValue = regexp.MustCompile(`^[a-z0-9_-]{1,63}$`)
 
 // NotMarkedError is 403 bucket_not_marked: the bucket lacks the organization's label.
 type NotMarkedError struct {
@@ -205,7 +214,8 @@ func (e *NotMarkedError) Command() string {
 	return "gcloud storage buckets update gs://" + e.Bucket + " --update-labels=" + LabelOrganization + "=" + LabelValue(e.Tenant)
 }
 
-// LabelValue is the value of LabelOrganization for tid (label values are in lower case).
+// LabelValue is the value of LabelOrganization for tid (label values are in lower case). checkProcyBucket refuses
+// ids that aren't their own label value: "Acme" would match the label of "acme".
 func LabelValue(tid tenant.ID) string { return strings.ToLower(string(tid)) }
 
 // checkProcyBucket refuses a bucket of the server itself, and one without the label of tid (read with src).
@@ -213,6 +223,9 @@ func (s *Service) checkProcyBucket(ctx context.Context, tid tenant.ID, bucket st
 	p := s.o.Procy
 	if p == nil || p.Tokens == nil {
 		return ErrProcyUnavailable
+	}
+	if !labelValue.MatchString(string(tid)) {
+		return ErrNoLabelValue
 	}
 	if slices.Contains(p.Own, bucket) {
 		return ErrOwnBucket
