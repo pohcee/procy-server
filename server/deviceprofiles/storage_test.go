@@ -107,10 +107,14 @@ func (s *offices) profile(targets []string, st deviceprofiles.Storage) *devicepr
 
 func (s *offices) sync() []string {
 	s.t.Helper()
+	s.mu.Lock()
 	s.done, s.told = nil, map[string]int{}
+	s.mu.Unlock()
 	require.NoError(s.t, s.s.SyncStorage(s.ctx))
+	s.mu.Lock() // what is done by itself may still be at it
+	defer s.mu.Unlock()
 	slices.Sort(s.done)
-	return s.done
+	return slices.Clone(s.done)
 }
 
 func (s *offices) update(p *deviceprofiles.Profile) []string {
