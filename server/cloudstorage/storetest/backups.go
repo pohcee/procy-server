@@ -437,9 +437,17 @@ func Backups(t *testing.T, newRepos func(t *testing.T) Repos) {
 		assert.Equal(t, "checking the set again soon", got.Message)
 		require.NotNil(t, got.ClaimUntil)
 		assert.True(t, got.ClaimUntil.Equal(t0.Add(time.Hour)))
+		require.NotNil(t, got.VerifyingSince)
+		assert.True(t, got.VerifyingSince.Equal(t0), "the server's time the check began")
 		ok, err = bs.ClaimRun(a, run.ID, []string{cloudstorage.RunVerifying}, t0.Add(2*time.Hour), t0.Add(30*time.Minute))
 		require.NoError(t, err)
 		assert.False(t, ok, "not before the retry")
+		ok, err = bs.ClaimRun(a, run.ID, []string{cloudstorage.RunVerifying}, t0.Add(2*time.Hour), t0.Add(61*time.Minute))
+		require.NoError(t, err)
+		require.True(t, ok)
+		got, err = bs.GetRun(a, run.ID)
+		require.NoError(t, err)
+		assert.True(t, got.VerifyingSince.Equal(t0), "kept when checked again")
 		jobs, err := bs.EndedJobs(a)
 		require.NoError(t, err)
 		assert.Empty(t, jobs, "still open")
@@ -543,9 +551,19 @@ func Backups(t *testing.T, newRepos func(t *testing.T) Repos) {
 		ret, err := bs.ApplyRetention(a, bk.ID, "", now)
 		require.NoError(t, err)
 		require.Equal(t, []string{setA.ID}, ret.Delete)
+		got, err = bs.SharedObjects(a, setFull.ID)
+		require.NoError(t, err)
+		assert.Empty(t, got, "a set being deleted doesn't keep objects")
+		got, err = bs.SharedObjects(a, setA.ID)
+		require.NoError(t, err)
+		assert.Equal(t, []cloudstorage.BackupObject{shared}, got)
+		page, err := bs.SetObjectsPage(a, setFull.ID, 1)
+		require.NoError(t, err)
+		assert.Equal(t, []cloudstorage.BackupObject{shared}, page, "by name")
 		s, err := bs.ClaimSetDeletion(a, setA.ID, now.Add(time.Minute), now)
 		require.NoError(t, err)
 		require.NotNil(t, s)
+		assert.False(t, s.Partial)
 		require.NoError(t, bs.ObjectDeleted(a, setA.ID, own))
 		_, err = bs.EndSetDeletion(a, setA.ID, now.Add(time.Minute), "gcs: 403", now.Add(time.Minute), now)
 		require.NoError(t, err)
@@ -557,6 +575,7 @@ func Backups(t *testing.T, newRepos func(t *testing.T) Repos) {
 		s, err = bs.ClaimSetDeletion(a, setA.ID, now.Add(time.Hour), now.Add(30*time.Minute))
 		require.NoError(t, err)
 		require.NotNil(t, s, "not complete again")
+		assert.True(t, s.Partial)
 		assert.Equal(t, cloudstorage.SetDeleting, states(t, bs, bk.ID)["A"][:len(cloudstorage.SetDeleting)])
 		// the shared object is only forgotten; then A/full has it alone
 		require.NoError(t, bs.ObjectDeleted(a, setA.ID, shared))
@@ -566,6 +585,65 @@ func Backups(t *testing.T, newRepos func(t *testing.T) Repos) {
 		got, err = bs.SharedObjects(a, setFull.ID)
 		require.NoError(t, err)
 		assert.Empty(t, got)
+	})
+
+	t.Run("objects gone and sets being deleted", func(t *testing.T) {
+		r, l := setup(t)
+		bs := r.Backups
+		bk := NewBackup("c1", l.ID, "b/", 1)
+		require.NoError(t, bs.InsertBackup(a, bk))
+		p := l.Prefix + bk.Prefix
+		shared := cloudstorage.BackupObject{Name: p + "X/o", Generation: 1, Size: 1}
+		rec := func(name string, at time.Time, objs ...cloudstorage.BackupObject) (*cloudstorage.BackupRun, *cloudstorage.BackupSet, bool, bool) {
+			t.Helper()
+			run := &cloudstorage.BackupRun{BackupID: bk.ID, RequestedAt: at}
+			require.NoError(t, bs.RequestRun(a, run))
+			ok, err := bs.ClaimRun(a, run.ID, []string{cloudstorage.RunRequested}, at.Add(time.Hour), at)
+			require.NoError(t, err)
+			require.True(t, ok)
+			set := &cloudstorage.BackupSet{Name: name, Bucket: l.Bucket, Prefix: p, MadeAt: at, CompletedAt: at, Files: int64(len(objs)), Bytes: 1}
+			ok, dup, err := bs.RecordSet(a, run.ID, at.Add(time.Hour), set, objs)
+			require.NoError(t, err)
+			return run, set, ok, dup
+		}
+		_, x, _, _ := rec("X", t0, shared)
+		_, y, _, _ := rec("X/full", t0.Add(time.Hour), shared, cloudstorage.BackupObject{Name: p + "X/full/z", Generation: 2, Size: 1})
+		_, z, _, _ := rec("Z", t0.Add(2*time.Hour), cloudstorage.BackupObject{Name: p + "Z/z", Generation: 3, Size: 1})
+		now := t0.Add(3 * time.Hour)
+		ret, err := bs.ApplyRetention(a, bk.ID, "", now)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []string{x.ID, y.ID}, ret.Delete)
+
+		// deleted with X: forgotten in X/full too, which is partial then
+		require.NoError(t, bs.ObjectGone(a, x.ID, shared))
+		for _, id := range []string{x.ID, y.ID} {
+			objs, err := bs.SetObjects(a, id)
+			require.NoError(t, err)
+			for _, o := range objs {
+				assert.NotEqual(t, shared, o)
+			}
+		}
+		bk.KeepLatest = 5
+		bk.UpdatedAt = now
+		ok, err := bs.UpdateBackup(a, bk)
+		require.NoError(t, err)
+		require.True(t, ok)
+		s, err := bs.ClaimSetDeletion(a, y.ID, now.Add(time.Hour), now)
+		require.NoError(t, err)
+		require.NotNil(t, s, "partial: deleted to the end")
+		assert.True(t, s.Partial)
+		zo, err := bs.SetObjects(a, z.ID)
+		require.NoError(t, err)
+		assert.Len(t, zo, 1)
+
+		// a set being deleted isn't recorded again
+		run, _, ok, dup := rec("X/full", now.Add(time.Minute), shared)
+		assert.True(t, ok)
+		assert.True(t, dup)
+		got, err := bs.GetRun(a, run.ID)
+		require.NoError(t, err)
+		assert.Equal(t, cloudstorage.RunFailed, got.State)
+		assert.Equal(t, cloudstorage.MsgSetDeleting, got.Message)
 	})
 
 	t.Run("a setting changed after the decision keeps the set", func(t *testing.T) {

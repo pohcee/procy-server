@@ -247,6 +247,8 @@ type BackupRun struct {
 	ClaimUntil *time.Time `json:"-" db:"claim_until"`
 	// JobDone: the schedule's job was told how the run ended (BackupHooks.RunEnded).
 	JobDone bool `json:"-" db:"job_done"`
+	// VerifyingSince: when the server began to check the set (its own clock): checks put off give up a day later.
+	VerifyingSince *time.Time `json:"-" db:"verifying_since"`
 }
 
 // States of a BackupSet.
@@ -291,6 +293,8 @@ type BackupSet struct {
 	RetryAt    *time.Time `json:"-" db:"retry_at"`
 	ClaimUntil *time.Time `json:"-" db:"claim_until"`
 	Attempts   int        `json:"-" db:"attempts"`
+	// Partial: some of its files were deleted (ClaimSetDeletion), so it is deleted to the end.
+	Partial bool `json:"-" db:"-"`
 }
 
 // Objects are the names of the set's objects: Name, or the objects below Name/ for a folder.
@@ -324,6 +328,13 @@ type BackupAlert struct {
 }
 
 // Errors of backups.
+// MsgSetDeleting ends a run whose set the server deletes (the backup doesn't keep it): it isn't recorded again.
+const MsgSetDeleting = "the server is deleting this set (the backup doesn't keep it): it isn't recorded again"
+
+// MsgNotHere ends a nothing_new run whose set isn't in the backup's location and folder (they changed, or the set
+// was deleted): nothing is copied again; the next new set is.
+const MsgNotHere = "nothing new: the newest set was copied before, but isn't in the backup's current location or folder; the next new set is copied there"
+
 var (
 	// ErrBackupNeedsAddOnly: a backup's location must be add-only (400 add_only).
 	ErrBackupNeedsAddOnly = errors2.APIError{Message: "location_id: a backup needs an add-only storage location",

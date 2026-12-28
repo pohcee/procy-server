@@ -58,6 +58,7 @@ CREATE TABLE storage_backup_runs (
     message TEXT NOT NULL DEFAULT '',
     claim_until DATETIME,
     job_done BOOLEAN NOT NULL DEFAULT 0,
+    verifying_since DATETIME,
     PRIMARY KEY (tenant_id, id),
     FOREIGN KEY (tenant_id, backup_id) REFERENCES storage_backups (tenant_id, id) ON DELETE CASCADE
 );

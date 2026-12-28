@@ -65,8 +65,9 @@ type BackupStore interface {
 	RecordSet(ctx context.Context, runID string, claim time.Time, s *BackupSet, objects []BackupObject) (ok, dup bool, err error)
 	// ListSets lists the sets of a backup, newest first.
 	ListSets(ctx context.Context, backupID string) ([]BackupSet, error)
-	// SetObjects lists what was recorded of a set.
+	// SetObjects lists what was recorded of a set; SetObjectsPage the first limit of them (by name, generation).
 	SetObjects(ctx context.Context, setID string) ([]BackupObject, error)
+	SetObjectsPage(ctx context.Context, setID string, limit int) ([]BackupObject, error)
 	// ApplyRetention decides what of the backup's sets in its current location and folder is kept (Retain, with its
 	// settings as they are in the same transaction; set pin, the one just recorded, is kept) and marks the rest
 	// SetDeleting, due at now. It returns what it decided.
@@ -77,14 +78,17 @@ type BackupStore interface {
 	SetsToDelete(ctx context.Context, now time.Time) ([]BackupSet, error)
 	// ClaimSetDeletion claims a deleting set until until. It decides again first (ApplyRetention's rule with the
 	// backup's settings and sets now): a set that would be kept now, or whose place isn't the backup's any more, is
-	// made complete again (nil), unless files of it were deleted already: its deletion is finished then. Nil when
-	// another process holds it, or it isn't deleting.
+	// made complete again (nil), unless files of it were deleted already (Partial): its deletion is finished then.
+	// Nil when another process holds it, or it isn't deleting.
 	ClaimSetDeletion(ctx context.Context, setID string, until, now time.Time) (*BackupSet, error)
-	// SharedObjects lists the objects of a set that another set not deleted (of any backup, in the same bucket) has
-	// recorded too: they aren't deleted with it.
+	// SharedObjects lists the objects of a set that another set complete or smaller (of any backup, in the same
+	// bucket) has recorded too: they aren't deleted with it. Sets being deleted don't count: what they share goes.
 	SharedObjects(ctx context.Context, setID string) ([]BackupObject, error)
 	// ObjectDeleted forgets an object of a set (deleted, or not the recorded generation any more).
 	ObjectDeleted(ctx context.Context, setID string, o BackupObject) error
+	// ObjectGone forgets an object deleted from the bucket in its set and in the other sets being deleted in the same
+	// bucket that have it (they are partial then: never complete again).
+	ObjectGone(ctx context.Context, setID string, o BackupObject) error
 	// EndSetDeletion ends the deletion of a set claimed until claim: SetDeleted when no object is left, else it is due
 	// again at retry with msg. False when the claim isn't held any more.
 	EndSetDeletion(ctx context.Context, setID string, claim time.Time, msg string, retry, now time.Time) (deleted bool, err error)
@@ -116,7 +120,7 @@ const (
 		keep_latest, alert_after_h, paused, run_requested_at, resumed_at, late_since, created_at, created_by, updated_at,
 		updated_by, profile_id, profile_item_id, profile_folder`
 	BackupRunColumns = `id, backup_id, client_id, requested_at, requested_by, schedule_id, job_id, job_jid, state, set_name,
-		made_at, files, bytes, started_at, finished_at, message, claim_until, job_done`
+		made_at, files, bytes, started_at, finished_at, message, claim_until, job_done, verifying_since`
 	BackupSetColumns = `id, backup_id, run_id, name, location_id, bucket, prefix, made_at, completed_at, files, bytes, state,
 		kept_as, accepted, smaller, deleted_at, message, retry_at, claim_until, attempts`
 	BackupObjectColumns = `name, generation, size`
@@ -491,7 +495,7 @@ func (s *BackupSQL) RequestRun(ctx context.Context, r *BackupRun) error {
 		in.TenantID, in.ClientID = tid, b.ClientID
 		if _, err := tx.NamedExecContext(ctx, `INSERT INTO storage_backup_runs (tenant_id, `+BackupRunColumns+`) VALUES (:tenant_id,
 			:id, :backup_id, :client_id, :requested_at, :requested_by, :schedule_id, :job_id, :job_jid, :state, :set_name,
-			:made_at, :files, :bytes, :started_at, :finished_at, :message, :claim_until, :job_done)`, in); err != nil {
+			:made_at, :files, :bytes, :started_at, :finished_at, :message, :claim_until, :job_done, :verifying_since)`, in); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, tx.Rebind("UPDATE storage_backups SET run_requested_at = ? WHERE tenant_id = ? AND id = ?"),
@@ -586,8 +590,12 @@ func (s *BackupSQL) ClaimRun(ctx context.Context, id string, from []string, unti
 		if cur.State == RunVerifying && cur.ClaimUntil != nil && cur.ClaimUntil.After(now) {
 			return nil
 		}
-		if _, err := tx.ExecContext(ctx, tx.Rebind("UPDATE storage_backup_runs SET state = ?, claim_until = ? WHERE tenant_id = ? AND id = ?"),
-			RunVerifying, Stamp(until), string(tid), id); err != nil {
+		since := cur.VerifyingSince
+		if cur.State != RunVerifying || since == nil {
+			since = stampPtr(&now)
+		}
+		if _, err := tx.ExecContext(ctx, tx.Rebind("UPDATE storage_backup_runs SET state = ?, claim_until = ?, verifying_since = ? WHERE tenant_id = ? AND id = ?"),
+			RunVerifying, Stamp(until), since, string(tid), id); err != nil {
 			return err
 		}
 		done = true
@@ -665,6 +673,15 @@ func (s *BackupSQL) SetObjects(ctx context.Context, setID string) ([]BackupObjec
 	return out, err
 }
 
+func (s *BackupSQL) SetObjectsPage(ctx context.Context, setID string, limit int) ([]BackupObject, error) {
+	var out []BackupObject
+	err := s.InTx(ctx, "list backup objects", func(tx *sqlx.Tx, tid tenant.ID) error {
+		return tx.SelectContext(ctx, &out, tx.Rebind("SELECT "+BackupObjectColumns+
+			" FROM storage_backup_objects WHERE tenant_id = ? AND set_id = ? ORDER BY name, generation LIMIT ?"), string(tid), setID, limit)
+	})
+	return out, err
+}
+
 func retainSet(s BackupSet) RetainSet {
 	return RetainSet{ID: s.ID, Name: s.Name, MadeAt: s.MadeAt, CompletedAt: s.CompletedAt, Bytes: s.Bytes, Smaller: s.Smaller,
 		Accepted: s.Accepted}
@@ -705,6 +722,15 @@ func (s *BackupSQL) RecordSet(ctx context.Context, runID string, claim time.Time
 			_, err := tx.ExecContext(ctx, tx.Rebind(`UPDATE storage_backup_runs SET state = ?, set_name = ?, made_at = ?, files = ?, bytes = ?,
 				finished_at = ?, message = ?, claim_until = NULL WHERE tenant_id = ? AND id = ?`),
 				RunSucceeded, in.Name, in.MadeAt, in.Files, in.Bytes, in.CompletedAt, msg, string(tid), runID)
+			return err
+		}
+		if existing != nil && existing.State == SetDeleting {
+			// the server deletes it (the backup doesn't keep it): it isn't recorded again, nor taken as copied
+			dup, ok = true, true
+			*set = *existing
+			_, err := tx.ExecContext(ctx, tx.Rebind(`UPDATE storage_backup_runs SET state = ?, set_name = ?, made_at = ?, files = ?, bytes = ?,
+				finished_at = ?, message = ?, claim_until = NULL WHERE tenant_id = ? AND id = ?`),
+				RunFailed, in.Name, in.MadeAt, in.Files, in.Bytes, in.CompletedAt, MsgSetDeleting, string(tid), runID)
 			return err
 		}
 		if existing != nil && existing.State != SetDeleted {
@@ -932,12 +958,12 @@ func (s *BackupSQL) ClaimSetDeletion(ctx context.Context, setID string, until, n
 		r, place := retention(b, l, sets, true, "")
 		keep, kept := r.Keep[set.ID]
 		var left int64
-		if err := tx.GetContext(ctx, &left, tx.Rebind("SELECT count(*) FROM storage_backup_objects WHERE tenant_id = ? AND set_id = ?"),
-			string(tid), set.ID); err != nil {
+		if err := tx.GetContext(ctx, &left, tx.Rebind("SELECT count(*) FROM storage_backup_objects WHERE tenant_id = ? AND set_id = ? AND name NOT LIKE ?"),
+			string(tid), set.ID, "%/"); err != nil {
 			return err
 		}
-		// a set of which files are gone is never complete again: its deletion is finished (folder objects, which
-		// aren't files, don't tell)
+		// a set of which files are gone is never complete again: its deletion is finished (folder objects aren't
+		// files)
 		partial := left < set.Files
 		if !partial && (!place[set.ID] || kept || r.Blocked) {
 			// decided otherwise now (its settings, sets or place changed): it stays
@@ -958,6 +984,7 @@ func (s *BackupSQL) ClaimSetDeletion(ctx context.Context, setID string, until, n
 		}
 		set.ClaimUntil = stampPtr(&until)
 		set.Attempts++
+		set.Partial = partial
 		out = set
 		return nil
 	})
@@ -972,8 +999,8 @@ func (s *BackupSQL) SharedObjects(ctx context.Context, setID string) ([]BackupOb
 			JOIN storage_backup_objects p ON p.tenant_id = o.tenant_id AND p.name = o.name AND p.generation = o.generation
 				AND p.set_id <> o.set_id
 			JOIN storage_backup_sets other ON other.tenant_id = p.tenant_id AND other.id = p.set_id AND other.bucket = me.bucket
-				AND other.state <> ?
-			WHERE o.tenant_id = ? AND o.set_id = ? ORDER BY o.name, o.generation`), SetDeleted, string(tid), setID)
+				AND other.state IN (?, ?)
+			WHERE o.tenant_id = ? AND o.set_id = ? ORDER BY o.name, o.generation`), SetComplete, SetSmaller, string(tid), setID)
 	})
 	return out, err
 }
@@ -982,6 +1009,16 @@ func (s *BackupSQL) ObjectDeleted(ctx context.Context, setID string, o BackupObj
 	return s.InTx(ctx, "forget backup object", func(tx *sqlx.Tx, tid tenant.ID) error {
 		_, err := tx.ExecContext(ctx, tx.Rebind("DELETE FROM storage_backup_objects WHERE tenant_id = ? AND set_id = ? AND name = ? AND generation = ?"),
 			string(tid), setID, o.Name, o.Generation)
+		return err
+	})
+}
+
+func (s *BackupSQL) ObjectGone(ctx context.Context, setID string, o BackupObject) error {
+	return s.InTx(ctx, "forget deleted backup object", func(tx *sqlx.Tx, tid tenant.ID) error {
+		_, err := tx.ExecContext(ctx, tx.Rebind(`DELETE FROM storage_backup_objects WHERE tenant_id = ? AND name = ? AND generation = ?
+			AND set_id IN (SELECT other.id FROM storage_backup_sets other JOIN storage_backup_sets me ON me.tenant_id = other.tenant_id
+				AND me.bucket = other.bucket WHERE me.tenant_id = ? AND me.id = ? AND (other.id = me.id OR other.state = ?))`),
+			string(tid), o.Name, o.Generation, string(tid), setID, SetDeleting)
 		return err
 	})
 }

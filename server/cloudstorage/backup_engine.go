@@ -24,8 +24,11 @@ type BackupHooks interface {
 	SetDeleted(ctx context.Context, b *Backup, s *BackupSet)
 }
 
+// ErrNoEmail: the server sends no email (no [smtp]); alerts wait, and it is logged once.
+var ErrNoEmail = errors.New("this server sends no email ([smtp])")
+
 // BackupMailer mails an organization's administrators, each in their language. sent is how many emails went out;
-// err says what failed (also when some were sent).
+// err says what failed (also when some were sent); ErrNoEmail when the server sends no email at all.
 type BackupMailer interface {
 	MailAdmins(ctx context.Context, tid tenant.ID, mail func(l i18n.Lang) (subject, body string)) (sent int, err error)
 }
@@ -38,6 +41,8 @@ const (
 	backupEvery = time.Minute
 	// backupWorkFor bounds a round of the periodic work, well within its lease (2 * backupEvery).
 	backupWorkFor = 90 * time.Second
+	// deleteFor bounds the deletions of a round, after the rest of it.
+	deleteFor = 45 * time.Second
 	// verifyClaim is how long a process may check a set before another may take the run over; a check stops
 	// claimMargin before.
 	verifyClaim = 15 * time.Minute
@@ -156,12 +161,12 @@ func (s *Service) processBackup(ctx context.Context, clientID, id string, rep *s
 				return err
 			}
 			if !recorded {
-				return s.verifyRun(ctx, b, r, rep, now)
+				return s.verifyRun(ctx, b, r, rep, now, true)
 			}
 		}
 		return end(RunNothingNew, rep.Set, rep.Message, rep.Files, rep.Bytes)
 	case storage.BackupUploaded:
-		return s.verifyRun(ctx, b, r, rep, now)
+		return s.verifyRun(ctx, b, r, rep, now, false)
 	}
 	return nil
 }
@@ -240,8 +245,10 @@ func (s *Service) storedRun(ctx context.Context, b *Backup) (*storage.BackupRun,
 
 // verifyRun checks the set a device uploaded (or copied before) with the server's own access, records it, and
 // deletes the sets the backup doesn't keep any more. Only one process does it (ClaimRun). A check that fails for a
-// passing reason keeps the run verifying, to be checked again (verifyRetry) until verifyGiveUp.
-func (s *Service) verifyRun(ctx context.Context, b *Backup, r BackupRun, rep *storage.BackupRun, now time.Time) error {
+// passing reason keeps the run verifying, to be checked again (verifyRetry) until verifyGiveUp after the server began
+// to check it. nothingNew: the device copied the set before (a nothing_new run); one that isn't in the backup's place
+// ends the run nothing_new (MsgNotHere).
+func (s *Service) verifyRun(ctx context.Context, b *Backup, r BackupRun, rep *storage.BackupRun, now time.Time, nothingNew bool) error {
 	until := now.Add(verifyClaim)
 	ok, err := s.o.Backups.ClaimRun(ctx, r.ID, []string{RunRequested, RunRunning, RunVerifying}, until, now)
 	if err != nil || !ok {
@@ -252,9 +259,10 @@ func (s *Service) verifyRun(ctx context.Context, b *Backup, r BackupRun, rep *st
 	set, objects, why, passing := s.checkSet(checkCtx, b, rep)
 	cancel()
 	if why != "" && passing {
-		since := rep.Finished
-		if since.IsZero() || since.After(now) {
-			since = now
+		// counted by the server's clock, never the device's
+		since := now
+		if r.VerifyingSince != nil && r.VerifyingSince.Before(now) {
+			since = *r.VerifyingSince
 		}
 		if now.Sub(since) < verifyGiveUp {
 			_, err := s.o.Backups.PostponeRun(ctx, r.ID, claim, "checking the set again soon: "+why, now.Add(verifyRetry))
@@ -264,6 +272,9 @@ func (s *Service) verifyRun(ctx context.Context, b *Backup, r BackupRun, rep *st
 	}
 	if why != "" {
 		r.State, r.Set, r.Message, r.Files, r.Bytes = RunFailed, rep.Set, why, rep.Files, rep.Bytes
+		if nothingNew && why == whyNotInBucket {
+			r.State, r.Message = RunNothingNew, MsgNotHere
+		}
 		r.FinishedAt = &now
 		if made := rep.MadeAt; !made.IsZero() {
 			made = Stamp(made)
@@ -315,6 +326,8 @@ func (s *Service) runEnded(ctx context.Context, b *Backup, r *BackupRun) {
 	}
 }
 
+const whyNotInBucket = "the set isn't in the bucket"
+
 // checkSet lists the set rep names in the bucket with the server's own access: it must match the backup's pattern,
 // have at least one file, and the files and bytes the device counted (folder objects, names ending with "/", don't
 // count, as the device counts files). why says what is wrong ("" none); passing: it may go away (the vault is locked,
@@ -362,7 +375,7 @@ func (s *Service) checkSet(ctx context.Context, b *Backup, rep *storage.BackupRu
 	case err != nil:
 		return nil, nil, "listing the set in the bucket: " + err.Error(), true
 	case files == 0:
-		return nil, nil, "the set isn't in the bucket", false
+		return nil, nil, whyNotInBucket, false
 	case files != rep.Files || bytes != rep.Bytes:
 		return nil, nil, fmt.Sprintf("the bucket has %d files and %d bytes of the set, the device copied %d files and %d bytes",
 			files, bytes, rep.Files, rep.Bytes), false
@@ -430,11 +443,13 @@ func (s *Service) deleteSet(ctx context.Context, id string, budget int) (int, er
 	if err != nil {
 		return fail("reading the storage location: " + err.Error())
 	}
-	objects, err := s.o.Backups.SetObjects(ctx, id)
+	// only what this round deletes is loaded: what is deleted (or kept for another set) is forgotten, so the next
+	// round starts after it
+	objects, err := s.o.Backups.SetObjectsPage(ctx, id, budget)
 	if err != nil {
 		return fail("reading the set's objects: " + err.Error())
 	}
-	partial := int64(len(objects)) < set.Files
+	partial := set.Partial
 	switch {
 	case l == nil || l.Bucket != set.Bucket:
 		return fail("the set's storage location is gone or has another bucket")
@@ -457,7 +472,7 @@ func (s *Service) deleteSet(ctx context.Context, id string, budget int) (int, er
 	}
 	base := set.Objects()
 	var firstErr error
-	tried, more := 0, false
+	tried, more := 0, len(objects) >= budget
 	for _, o := range objects {
 		if ctx.Err() != nil {
 			more = true
@@ -468,22 +483,23 @@ func (s *Service) deleteSet(ctx context.Context, id string, budget int) (int, er
 			firstErr = fmt.Errorf("object %s isn't the set's", o.Name)
 			continue
 		}
-		if !keep[o] {
-			if tried >= budget {
-				more = true
-				break
+		if keep[o] {
+			// another set has it: forgotten here, left in the bucket
+			if err := s.o.Backups.ObjectDeleted(ctx, id, o); err != nil && firstErr == nil {
+				firstErr = err
 			}
-			tried++
-			err := s.o.Buckets.DeleteObject(ctx, src, l.Bucket, o.Name, o.Generation)
-			if err != nil && !errors.Is(err, gcs.ErrNotFound) && !errors.Is(err, gcs.ErrPrecondition) {
-				if firstErr == nil {
-					firstErr = fmt.Errorf("deleting %s: %w", o.Name, err)
-				}
-				continue
-			}
+			continue
 		}
-		// another set has it: forgotten here, left in the bucket
-		if err := s.o.Backups.ObjectDeleted(ctx, id, o); err != nil && firstErr == nil {
+		tried++
+		err := s.o.Buckets.DeleteObject(ctx, src, l.Bucket, o.Name, o.Generation)
+		if err != nil && !errors.Is(err, gcs.ErrNotFound) && !errors.Is(err, gcs.ErrPrecondition) {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("deleting %s: %w", o.Name, err)
+			}
+			continue
+		}
+		// gone: forgotten here and in other sets being deleted that had it
+		if err := s.o.Backups.ObjectGone(ctx, id, o); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
@@ -563,10 +579,13 @@ func (s *Service) backupWork(ctx context.Context, tid tenant.ID) {
 			s.ProcessBackup(context.WithoutCancel(ctx), "", r.BackupID, nil)
 		}()
 	}
+	// what is quick and must not wait comes first; deletions have a bound of their own
 	s.endJobs(ctx, tid)
-	s.DeleteDue(ctx)
 	s.markLate(ctx, tid)
 	s.SendAlerts(ctx)
+	dctx, cancel := context.WithTimeout(ctx, deleteFor)
+	s.DeleteDue(dctx)
+	cancel()
 }
 
 // WaitBackups waits for the checks of runs that BackupWork started.
@@ -689,6 +708,13 @@ func (s *Service) SendAlerts(ctx context.Context) {
 			link = s.o.BackupLink(ctx, b.ID)
 		}
 		sent, err := s.o.BackupMailer.MailAdmins(context.WithoutCancel(ctx), tid, BackupAlertMail(a, b, device, link))
+		if errors.Is(err, ErrNoEmail) {
+			// said once per process; the alert waits
+			if !s.noMailLogged.Swap(true) {
+				s.o.Log.Infof("backups: this server sends no email: alerts wait until it does (%v)", err)
+			}
+			continue
+		}
 		if sent == 0 {
 			if err == nil {
 				err = errors.New("no administrator has an email address")

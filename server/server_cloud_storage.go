@@ -2,7 +2,6 @@ package chserver
 
 import (
 	"context"
-	"errors"
 	"sync"
 
 	"github.com/pohcee/procy-server/server/clients"
@@ -121,7 +120,7 @@ type backupMailer struct{ al *APIListener }
 
 func (m backupMailer) MailAdmins(ctx context.Context, tid tenant.ID, mail func(l i18n.Lang) (string, string)) (int, error) {
 	if m.al.notificationsStorage == nil {
-		return 0, errors.New("this server sends no email ([smtp])")
+		return 0, cloudstorage.ErrNoEmail
 	}
 	pm := procyStorageMailer{users: m.al.userService.GetAll, d: notifications.NewDispatcher(m.al.notificationsStorage)}
 	if m.al.languages != nil {

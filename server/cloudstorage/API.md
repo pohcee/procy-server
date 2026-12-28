@@ -608,8 +608,9 @@ device's times), the newest set of each of the most recent `keep_weekly` ISO wee
 set's week included, and the newest `keep_latest`. The newest set, and the set just recorded, are always kept. The
 rest is deleted: only sets the server recorded, each object by the generation it recorded, with the location's own
 access. Objects it didn't record are never touched, nor objects (same bucket, name and generation) that another set
-not deleted recorded too: those are only forgotten. The server deletes at most 500 objects per organization a minute;
-a larger set goes on in the next rounds.
+still kept (`complete` or `smaller`) recorded too: those are only forgotten. An object only sets being deleted share
+is deleted once, and forgotten in all of them. The server deletes at most 500 objects per organization a minute,
+after the round's alerts; a larger set goes on in the next rounds.
 
 A new set is smaller when it has less than half the bytes of the largest complete set kept since the last accepted
 one (all kept sets when none was accepted), so a set that shrinks slowly over several runs is caught too. While the
@@ -623,15 +624,19 @@ prefix><set>` with the location's own access: a file set is the object of that n
 `<set>/`. Objects whose names end with `/` (folder objects) are recorded but not counted. The set is complete only
 when the count and the sum of sizes of the others are the device's `files` and `bytes`; else the run fails (`"the
 bucket has 1530 files of 1532"`) and nothing is recorded or deleted. A set recorded before (the same name in the same
-place) makes the run `succeeded` without a new set. A run the device ends `nothing_new` with a set the server has not
-recorded in the backup's current place is checked and recorded the same way.
+place) makes the run `succeeded` without a new set; a set of that name the server is deleting (the backup doesn't
+keep it) is not recorded again: the run fails (`"the server is deleting this set (the backup doesn't keep it): it
+isn't recorded again"`). A run the device ends `nothing_new` with a set the server has not recorded in the backup's
+current place is checked and recorded the same way; when that set isn't there at all (the backup's location or
+folder changed since it was copied), the run stays `nothing_new` with a message saying the next new set is copied
+there. A set that is there with other counts still fails the run.
 
 The server refuses a set whose name doesn't match the backup's `pattern` (as many parts, each matching) or isn't clean
 (empty, `.` or `..` parts, control characters, not UTF-8, longer than 1024 bytes): the run fails.
 
 A check that fails for a reason that may pass (the location's vault is locked, an error of Google, the bucket's label
 couldn't be read) keeps the run `verifying` with `message` `"checking the set again soon: …"` and is tried again
-every 2 minutes; after 24 hours the run fails (`"the set couldn't be checked for 24h0m0s: …"`). Only a real
+every 2 minutes; 24 hours after the server began to check it (by the server's clock, not the device's) the run fails (`"the set couldn't be checked for 24h0m0s: …"`). Only a real
 mismatch fails it at once.
 
 ### Alerts
@@ -639,8 +644,8 @@ mismatch fails it at once.
 Emails to the organization's administrators, in their language, once per incident: late (no complete set for
 `alert_after_h`), a smaller set, and complete sets arriving again after a late one. A paused backup sends none. One
 node of a cluster claims an alert before mailing it. An alert is done when at least one administrator got it (an
-address that fails is logged, the others are not mailed again); when none could be mailed (or the server sends no
-email) it is kept, logged, and tried again later.
+address that fails is logged, the others are not mailed again); when none could be mailed it is kept, logged, and
+tried again later. A server that sends no email keeps the alerts and says so in its log once.
 
 ### Errors
 

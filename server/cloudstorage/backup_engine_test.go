@@ -3,6 +3,8 @@ package cloudstorage_test
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -16,6 +18,7 @@ import (
 	"github.com/pohcee/procy-server/server/cloudstorage/storetest"
 	"github.com/pohcee/procy-server/server/cluster"
 	"github.com/pohcee/procy-server/share/i18n"
+	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/storage"
 	"github.com/pohcee/procy-server/share/storage/gcs/gcstest"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -76,12 +79,16 @@ type fakeMailer struct {
 	fail     error
 	admins   int
 	failing  int
+	onMail   func()
 }
 
 func (m *fakeMailer) MailAdmins(_ context.Context, _ tenant.ID, mail func(l i18n.Lang) (string, string)) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.calls++
+	if m.onMail != nil {
+		m.onMail()
+	}
 	if m.fail != nil {
 		return 0, m.fail
 	}
@@ -111,6 +118,7 @@ type backupHarness struct {
 	mailer *fakeMailer
 	b      *cloudstorage.Backup
 	store  cloudstorage.BackupStore
+	log    string
 }
 
 // newBackupHarness: backup Nightly of c1 into an add-only location with a key of the fake, kept as keep.
@@ -123,11 +131,15 @@ func newBackupHarness(t *testing.T, keepWeekly, keepLatest, alertAfterH int) *ba
 	c1.StorageVersion = storage.VersionBackup
 	h.devs.set("c1", c1)
 	bh := &backupHarness{harness: h, f: f, clock: &clock{now: time.Date(2026, 12, 28, 1, 0, 0, 0, time.UTC)}, hooks: &fakeHooks{},
-		mailer: &fakeMailer{}, store: h.store.Backups()}
+		mailer: &fakeMailer{}, store: h.store.Backups(), log: filepath.Join(t.TempDir(), "log")}
+	out := logger.NewLogOutput(bh.log)
+	require.NoError(t, out.Start())
+	t.Cleanup(out.Shutdown)
 	var err error
 	bh.svc, err = cloudstorage.NewService(context.Background(), cloudstorage.Options{Store: h.store, Vault: h.vault, Devices: h.devs,
 		Pusher: h.pusher, Google: cloudstorage.GCS{Endpoint: f.URL}, Buckets: cloudstorage.GCS{Endpoint: f.URL},
-		Backups: bh.store, BackupHooks: bh.hooks, BackupMailer: bh.mailer, Now: bh.clock.Now, Cluster: tenantA{}})
+		Backups: bh.store, BackupHooks: bh.hooks, BackupMailer: bh.mailer, Now: bh.clock.Now, Cluster: tenantA{},
+		Log: logger.NewLogger("cloud-storage", out, logger.LogLevelDebug)})
 	require.NoError(t, err)
 	l := storetest.NewAddOnly("Vault", f.Bucket)
 	l.Secret = "enc:" + string(f.ServiceAccountKeyJSON())
@@ -547,7 +559,9 @@ func TestBackupCheckRetried(t *testing.T) {
 	bh.clock.set(bh.clock.Now().Add(time.Hour))
 	r = bh.request(t)
 	bh.upload("s3", map[string]string{"a": "aa"})
-	rep = storage.BackupRun{State: storage.BackupUploaded, Set: "s3", MadeAt: bh.clock.Now(), Files: 1, Bytes: 2, Finished: bh.clock.Now()}
+	// the device's clock is two days ahead: the day counts by the server's clock
+	rep = storage.BackupRun{State: storage.BackupUploaded, Set: "s3", MadeAt: bh.clock.Now(), Files: 1, Bytes: 2,
+		Finished: bh.clock.Now().Add(48 * time.Hour)}
 	bh.vault.locked = true
 	require.Equal(t, cloudstorage.RunVerifying, bh.report(r, rep).State)
 	bh.clock.set(bh.clock.Now().Add(25 * time.Hour))
@@ -555,6 +569,17 @@ func TestBackupCheckRetried(t *testing.T) {
 	bh.vault.locked = false
 	assert.Equal(t, cloudstorage.RunFailed, got.State)
 	assert.Contains(t, got.Message, "couldn't be checked for")
+
+	// two days behind: still checked again, not failed at once
+	bh.clock.set(bh.clock.Now().Add(time.Hour))
+	r = bh.request(t)
+	bh.upload("s4", map[string]string{"a": "aa"})
+	rep = storage.BackupRun{State: storage.BackupUploaded, Set: "s4", MadeAt: bh.clock.Now(), Files: 1, Bytes: 2,
+		Finished: bh.clock.Now().Add(-48 * time.Hour)}
+	bh.vault.locked = true
+	got = bh.report(r, rep)
+	bh.vault.locked = false
+	assert.Equal(t, cloudstorage.RunVerifying, got.State, got.Message)
 }
 
 // nothing_new of a set the server never recorded (the run that copied it ended otherwise) checks and records it.
@@ -719,4 +744,99 @@ func TestBackupAlertsAndJobs(t *testing.T) {
 	open, err = bh.store.EndedJobs(ctxA)
 	require.NoError(t, err)
 	assert.Empty(t, open)
+}
+
+// nothing_new of a set that isn't in the backup's place any more (its folder changed) ends nothing_new, with a
+// message; a set that is there with other counts still fails.
+func TestBackupNothingNewNotHere(t *testing.T) {
+	bh := newBackupHarness(t, 0, 2, 0)
+	r := bh.request(t)
+	got := bh.report(r, storage.BackupRun{State: storage.BackupNothingNew, Set: "s1", MadeAt: bh.clock.Now(), Files: 2, Bytes: 3})
+	assert.Equal(t, cloudstorage.RunNothingNew, got.State, got.Message)
+	assert.Equal(t, cloudstorage.MsgNotHere, got.Message)
+	assert.Empty(t, bh.states(t))
+
+	bh.clock.set(bh.clock.Now().Add(time.Hour))
+	r = bh.request(t)
+	bh.upload("s2", map[string]string{"a": "aa"})
+	got = bh.report(r, storage.BackupRun{State: storage.BackupNothingNew, Set: "s2", MadeAt: bh.clock.Now(), Files: 2, Bytes: 3})
+	assert.Equal(t, cloudstorage.RunFailed, got.State)
+	assert.Contains(t, got.Message, "the bucket has 1 files")
+}
+
+// Two sets being deleted that share an object both go, with it; a set being deleted isn't recorded again.
+func TestBackupDeletingSets(t *testing.T) {
+	bh := newBackupHarness(t, 0, 1, 0)
+	bh.f.PutObject("procy/web-01/nightly/A/db.bak", []byte("aa"), time.Time{})
+	bh.f.PutObject("procy/web-01/nightly/A/full/x", []byte("bbb"), time.Time{})
+	r := bh.request(t)
+	require.Equal(t, cloudstorage.RunSucceeded, bh.report(r, storage.BackupRun{State: storage.BackupUploaded, Set: "A",
+		MadeAt: bh.clock.Now(), Files: 2, Bytes: 5}).State)
+	bh.store2Pattern(t, "*/*")
+	bh.clock.set(bh.clock.Now().Add(time.Hour))
+	r = bh.request(t)
+	require.Equal(t, cloudstorage.RunSucceeded, bh.report(r, storage.BackupRun{State: storage.BackupUploaded, Set: "A/full",
+		MadeAt: bh.clock.Now(), Files: 1, Bytes: 3}).State)
+	bh.f.Fail(gcstest.OpDelete, 5, 403) // A stays deleting, holding the shared object
+	bh.clock.set(bh.clock.Now().Add(time.Hour))
+	r = bh.request(t)
+	bh.upload("B/full", map[string]string{"y": "yy"})
+	require.Equal(t, cloudstorage.RunSucceeded, bh.report(r, storage.BackupRun{State: storage.BackupUploaded, Set: "B/full",
+		MadeAt: bh.clock.Now(), Files: 1, Bytes: 2}).State)
+	st := bh.states(t)
+	require.Equal(t, cloudstorage.SetDeleting, st["A/full"])
+
+	// A/full again while it is being deleted: not recorded again
+	bh.clock.set(bh.clock.Now().Add(time.Minute))
+	r = bh.request(t)
+	got := bh.report(r, storage.BackupRun{State: storage.BackupUploaded, Set: "A/full", MadeAt: bh.clock.Now(), Files: 1, Bytes: 3})
+	assert.Equal(t, cloudstorage.RunFailed, got.State)
+	assert.Equal(t, cloudstorage.MsgSetDeleting, got.Message)
+
+	for range 6 {
+		bh.clock.set(bh.clock.Now().Add(25 * time.Hour))
+		bh.work()
+	}
+	st = bh.states(t)
+	assert.Equal(t, cloudstorage.SetDeleted, st["A"])
+	assert.Equal(t, cloudstorage.SetDeleted, st["A/full"])
+	_, _, ok := bh.f.Object("procy/web-01/nightly/A/full/x")
+	assert.False(t, ok, "shared only by sets being deleted: deleted")
+	assert.Equal(t, []string{"B"}, bh.inBucket())
+}
+
+// Alerts and late backups come before deletions in a round; a server without email says so once.
+func TestBackupAlertsBeforeDeletions(t *testing.T) {
+	bh := newBackupHarness(t, 0, 1, 24)
+	r := bh.request(t)
+	bh.upload("s1", map[string]string{"a": "a"})
+	require.Equal(t, cloudstorage.RunSucceeded, bh.report(r, storage.BackupRun{State: storage.BackupUploaded, Set: "s1",
+		MadeAt: bh.clock.Now(), Files: 1, Bytes: 1}).State)
+	bh.clock.set(bh.clock.Now().Add(time.Hour))
+	r = bh.request(t)
+	bh.upload("s2", map[string]string{"a": "a"})
+	bh.f.Fail(gcstest.OpDelete, 1, 403)
+	require.Equal(t, cloudstorage.RunSucceeded, bh.report(r, storage.BackupRun{State: storage.BackupUploaded, Set: "s2",
+		MadeAt: bh.clock.Now(), Files: 1, Bytes: 1}).State)
+	require.Equal(t, cloudstorage.SetDeleting, bh.states(t)["s1"])
+
+	deletes := bh.f.Calls(gcstest.OpDelete)
+	atMail := -1
+	bh.mailer.onMail = func() { atMail = bh.f.Calls(gcstest.OpDelete) }
+	bh.mailer.fail = cloudstorage.ErrNoEmail
+	bh.clock.set(bh.clock.Now().Add(25 * time.Hour))
+	bh.work()
+	assert.Equal(t, deletes, atMail, "the alert came first")
+	assert.Equal(t, cloudstorage.SetDeleted, bh.states(t)["s1"])
+	for range 3 {
+		bh.clock.set(bh.clock.Now().Add(15 * time.Minute))
+		bh.work()
+	}
+	assert.Equal(t, 4, bh.mailer.calls, "tried again each claim")
+	logs, err := os.ReadFile(bh.log)
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(string(logs), "alerts wait until it does"), string(logs))
+	pending, err := bh.store.PendingAlerts(ctxA, bh.clock.Now().Add(time.Hour))
+	require.NoError(t, err)
+	assert.Len(t, pending, 1, "kept")
 }
