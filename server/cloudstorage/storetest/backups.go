@@ -254,10 +254,10 @@ func Backups(t *testing.T, newRepos func(t *testing.T) Repos) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				ok, err := bs.ClaimRun(a, run.ID, []string{cloudstorage.RunRequested, cloudstorage.RunRunning, cloudstorage.RunVerifying},
+				won, err := bs.ClaimRun(a, run.ID, []string{cloudstorage.RunRequested, cloudstorage.RunRunning, cloudstorage.RunVerifying},
 					now.Add(10*time.Minute), now)
 				assert.NoError(t, err)
-				if ok {
+				if won {
 					wins.Add(1)
 				}
 			}()

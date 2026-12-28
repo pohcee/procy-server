@@ -6,8 +6,7 @@ import (
 	"strings"
 	"sync"
 	"time"
-	// zone data of "CRON_TZ=<zone> …" schedules, the same on every machine
-	_ "time/tzdata"
+	_ "time/tzdata" // zone data of "CRON_TZ=<zone> …" schedules, the same on every machine
 
 	cron "github.com/robfig/cron/v3"
 

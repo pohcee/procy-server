@@ -400,6 +400,74 @@ func trimAccept(a storage.ItemAccept) storage.ItemAccept {
 
 // build makes the put_storage of a device: its locations, copies, drives and sealed secrets. left are the statuses
 // of items it leaves out (refused by the server); problem says what secrets couldn't be made ("" none).
+// locationUse is what the items of a device do with a location.
+type locationUse struct {
+	ro, rw bool
+	// rwDrive: a cloud drive writes (its helper doesn't hold writes while the location is full)
+	rwDrive bool
+	// folders of the items of shared storage, by use
+	roFolders, rwFolders []string
+}
+
+// locationTokens adds to secrets the tokens of location l for use u, and returns the problems of those it can't get.
+func (s *Service) locationTokens(ctx context.Context, tid tenant.ID, l *Location, u *locationUse, shared *SharedPlace, dev Device,
+	secrets *storage.Secrets) []string {
+	var problems []string
+	for _, write := range []bool{false, true} {
+		if (write && !u.rw) || (!write && !u.ro) {
+			continue
+		}
+		var tok storage.Token
+		var err error
+		switch {
+		case l.ID == SharedID:
+			// cloud drives don't hold writes while full (procy's helper): read only then
+			version := dev.StorageVersion * boolInt(!u.rwDrive)
+			tok, err = s.sharedToken(ctx, shared, u.roFolders, u.rwFolders, write, version)
+		case l.AddOnly || l.Access == AccessProcy:
+			tok, err = s.tokenFrom(ctx, tid, l, write)
+		default:
+			tok, err = s.token(ctx, tid, l, write)
+		}
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("no token for the storage location %q: %v", l.Name, err))
+			continue
+		}
+		if secrets.Tokens == nil {
+			secrets.Tokens = map[string]storage.Token{}
+		}
+		secrets.Tokens[storage.TokenKey(l.ID, write)] = tok
+	}
+	return problems
+}
+
+// deviceBackups returns the backups of the device whose client takes them, with their locations (looked up with
+// location), and why the others can't be sent ({id, why}).
+func (s *Service) deviceBackups(ctx context.Context, clientID string, dev Device, location func(string) (*Location, error),
+	gone func(string) string) (ok []Backup, places []*Location, refused [][2]string, err error) {
+	if s.o.Backups == nil || dev.StorageVersion < storage.VersionBackup {
+		return nil, nil, nil, nil
+	}
+	backups, err := s.o.Backups.ListBackups(ctx, clientID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for _, b := range backups {
+		l, err := location(b.LocationID)
+		switch {
+		case err != nil:
+			return nil, nil, nil, err
+		case l == nil:
+			refused = append(refused, [2]string{b.ID, gone(b.LocationID)})
+		case !l.AddOnly:
+			refused = append(refused, [2]string{b.ID, "its storage location isn't add-only"})
+		default:
+			ok, places = append(ok, b), append(places, l)
+		}
+	}
+	return ok, places, refused, nil
+}
+
 func (s *Service) build(ctx context.Context, clientID string, dev Device) (put *storage.Put, left []Status, problem string, err error) {
 	tid, err := tenant.FromContext(ctx)
 	if err != nil {
@@ -448,14 +516,7 @@ func (s *Service) build(ctx context.Context, clientID string, dev Device) (put *
 	}
 	put = &storage.Put{Locations: []storage.Location{}, Copies: []storage.Copy{}, Drives: []storage.Drive{}}
 	secrets := storage.Secrets{}
-	type use struct {
-		ro, rw bool
-		// rwDrive: a cloud drive writes (its helper doesn't hold writes while the location is full)
-		rwDrive bool
-		// folders of the items of shared storage, by use
-		roFolders, rwFolders []string
-	}
-	uses := map[string]*use{}
+	uses := map[string]*locationUse{}
 	var problems []string
 	refuse := func(kind, id, why string) {
 		left = append(left, Status{Kind: kind, ID: id, Accept: mustJSON(storage.ItemAccept{ID: id, Refused: RefusedServer, Message: why})})
@@ -463,7 +524,7 @@ func (s *Service) build(ctx context.Context, clientID string, dev Device) (put *
 	need := func(l *Location, write bool, folder string) {
 		u := uses[l.ID]
 		if u == nil {
-			u = &use{}
+			u = &locationUse{}
 			uses[l.ID] = u
 		}
 		if write {
@@ -514,27 +575,16 @@ func (s *Service) build(ctx context.Context, clientID string, dev Device) (put *
 		uses[l.ID].rwDrive = uses[l.ID].rwDrive || d.Writes()
 		put.Drives = append(put.Drives, wireDrive(d))
 	}
-	if s.o.Backups != nil && dev.StorageVersion >= storage.VersionBackup {
-		backups, err := s.o.Backups.ListBackups(ctx, clientID)
-		if err != nil {
-			return nil, nil, "", err
-		}
-		for _, b := range backups {
-			l, err := location(b.LocationID)
-			if err != nil {
-				return nil, nil, "", err
-			}
-			switch {
-			case l == nil:
-				refuse(KindCopy, b.ID, gone(b.LocationID))
-				continue
-			case !l.AddOnly:
-				refuse(KindCopy, b.ID, "its storage location isn't add-only")
-				continue
-			}
-			need(l, true, b.Prefix)
-			put.Copies = append(put.Copies, b.Wire())
-		}
+	backups, places, refused, err := s.deviceBackups(ctx, clientID, dev, location, gone)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	for i, b := range backups {
+		need(places[i], true, b.Prefix)
+		put.Copies = append(put.Copies, b.Wire())
+	}
+	for _, r := range refused {
+		refuse(KindCopy, r[0], r[1])
 	}
 	ids := make([]string, 0, len(uses))
 	for id := range uses {
@@ -551,31 +601,7 @@ func (s *Service) build(ctx context.Context, clientID string, dev Device) (put *
 		if l.Access != storage.AccessKey && l.Access != AccessProcy {
 			continue
 		}
-		u := uses[id]
-		for _, write := range []bool{false, true} {
-			if (write && !u.rw) || (!write && !u.ro) {
-				continue
-			}
-			var tok storage.Token
-			var err error
-			if id == SharedID {
-				// cloud drives don't hold writes while full (procy's helper): read only then
-				version := dev.StorageVersion * boolInt(!u.rwDrive)
-				tok, err = s.sharedToken(ctx, shared, u.roFolders, u.rwFolders, write, version)
-			} else if l.AddOnly || l.Access == AccessProcy {
-				tok, err = s.tokenFrom(ctx, tid, l, write)
-			} else {
-				tok, err = s.token(ctx, tid, l, write)
-			}
-			if err != nil {
-				problems = append(problems, fmt.Sprintf("no token for the storage location %q: %v", l.Name, err))
-				continue
-			}
-			if secrets.Tokens == nil {
-				secrets.Tokens = map[string]storage.Token{}
-			}
-			secrets.Tokens[storage.TokenKey(l.ID, write)] = tok
-		}
+		problems = append(problems, s.locationTokens(ctx, tid, l, uses[id], shared, dev, &secrets)...)
 	}
 	if len(secrets.Tokens) > 0 || len(secrets.Shares) > 0 {
 		if put.Sealed, err = Seal(secrets, dev.SecretsKey); err != nil {
