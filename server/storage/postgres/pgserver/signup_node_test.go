@@ -437,6 +437,13 @@ func TestOrganizationExport(t *testing.T) {
 		cache_age_h, save_after_s, fresh_s, created_at, created_by, updated_at, updated_by) VALUES ('a', 'v1', 'erp', 'l1', 'Z:',
 		10240, 1024, 168, 5, 60, now(), 'alice', now(), 'alice')`)
 	require.NoError(t, err)
+	_, err = h.db.Owner.Exec(`INSERT INTO storage_locations (tenant_id, id, name, bucket, access, keyless, add_only, created_at,
+		created_by, updated_at, updated_by) VALUES ('a', 'l2', 'Vault', 'example-vault', 'key', true, true, now(), 'alice', now(), 'alice')`)
+	require.NoError(t, err)
+	_, err = h.db.Owner.Exec(`INSERT INTO storage_backups (tenant_id, id, client_id, location_id, name, source_path, keep_latest,
+		keep_weekly, created_at, created_by, updated_at, updated_by) VALUES ('a', 'b1', 'web01', 'l2', 'Nightly', '/srv/backups', 6, 0,
+		now(), 'alice', now(), 'alice')`)
+	require.NoError(t, err)
 	require.NoError(t, AddUser(context.Background(), h.db.App, "a", "carl", testPassword, []string{"Viewers"}))
 	carl := h.login(t, "carl")
 	code, _ := h.do(t, http.MethodGet, "/organization/export", carl, nil)
@@ -473,8 +480,13 @@ func TestOrganizationExport(t *testing.T) {
 	require.Len(t, own, 1)
 	assert.Equal(t, "web01", own[0].(map[string]any)["client_id"])
 	locations, _ := e["storage_locations"].([]any)
-	require.Len(t, locations, 1)
+	require.Len(t, locations, 2)
 	assert.Equal(t, "copier@example-project.iam.gserviceaccount.com", locations[0].(map[string]any)["key_email"])
+	assert.Equal(t, []any{"procy", true}, []any{locations[1].(map[string]any)["access"], locations[1].(map[string]any)["add_only"]})
+	backups, _ := e["storage_backups"].([]any)
+	require.Len(t, backups, 1)
+	assert.Equal(t, []any{"Nightly", 6.0, []any{}}, []any{backups[0].(map[string]any)["name"], backups[0].(map[string]any)["keep_latest"],
+		backups[0].(map[string]any)["skip"]})
 	assert.NotContains(t, out["_raw"], "ENCRYPTEDKEYMARK", "never the key of a location")
 	copies, _ := e["storage_copies"].([]any)
 	require.Len(t, copies, 1)

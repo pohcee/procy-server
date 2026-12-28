@@ -142,3 +142,65 @@ func TestImportStorageKeyWithoutVault(t *testing.T) {
 	_, err := Run(context.Background(), pg.App, Options{From: d.dir})
 	assert.ErrorContains(t, err, "storage locations with a key")
 }
+
+// writeBackups writes a backup of c1 (which must be there) to a location without a key, with a run and a recorded set
+// of two objects; it returns the location and the backup.
+func writeBackups(t *testing.T, d *dataDir) (cloudstorage.Location, cloudstorage.Backup) {
+	t.Helper()
+	at := time.Date(2026, 12, 1, 2, 3, 4, 0, time.UTC)
+	l := *storetest.NewAddOnly("Backups", "example-backups")
+	l.Access, l.Secret, l.KeyEmail = cloudstorage.AccessProcy, "", ""
+	var b cloudstorage.Backup
+	d.with("clients.db", clientsmigration.FS, func(db *sqlx.DB) {
+		s := cloudstorage.NewSQLiteStore(db, testLog)
+		require.NoError(t, s.InsertLocation(ctxDefault, &l))
+		b = *storetest.NewBackup("c1", l.ID, "web-01/Nightly/", 6)
+		require.NoError(t, s.Backups().InsertBackup(ctxDefault, &b))
+		require.NoError(t, s.Backups().RequestRun(ctxDefault, &cloudstorage.BackupRun{BackupID: b.ID, ClientID: "c1", RequestedAt: at}))
+		_, err := db.Exec(`INSERT INTO storage_backup_sets (tenant_id, id, backup_id, run_id, name, location_id, bucket, prefix,
+			made_at, completed_at, files, bytes, state) VALUES ('default', 's1', ?, 'r1', '2026-12-01', ?, ?, ?, ?, ?, 2, 300, 'complete')`,
+			b.ID, l.ID, l.Bucket, b.Prefix, at, at)
+		require.NoError(t, err)
+		_, err = db.Exec(`INSERT INTO storage_backup_objects (tenant_id, set_id, name, generation, size) VALUES
+			('default', 's1', 'web-01/Nightly/2026-12-01/a', 1, 100), ('default', 's1', 'web-01/Nightly/2026-12-01/b', 2, 200)`)
+		require.NoError(t, err)
+	})
+	return l, b
+}
+
+// Backups come with their add-only location and the sets the server recorded (with their objects); runs stay behind.
+func TestImportBackups(t *testing.T) {
+	pg := pgtest.New(t)
+	d := newDataDir(t)
+	at := time.Date(2026, 12, 1, 2, 3, 4, 0, time.UTC)
+	d.with("clients.db", clientsmigration.FS, func(db *sqlx.DB) {
+		require.NoError(t, clients.NewSQLiteStore(db, nil).Save(ctxDefault, repotest.StoreClient("c1", &at)))
+	})
+	l, b := writeBackups(t, d)
+	rep := run(t, pg, Options{From: d.dir})
+	want(t, rep, entStorageBackups, 1, 1, 0, 0)
+	want(t, rep, entStorageBackupSets, 1, 1, 0, 0)
+	s := pgcloudstorage.NewStore(pg.App)
+	gotL, err := s.GetLocation(ctxDefault, l.ID)
+	require.NoError(t, err)
+	require.NotNil(t, gotL)
+	assert.Equal(t, []any{true, cloudstorage.AccessProcy}, []any{gotL.AddOnly, gotL.Access})
+	got, err := s.Backups().GetBackup(ctxDefault, b.ID)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, []any{6, "web-01/Nightly/"}, []any{got.KeepLatest, got.Prefix})
+	runs, err := s.Backups().ListRuns(ctxDefault, b.ID, 10)
+	require.NoError(t, err)
+	assert.Empty(t, runs, "runs are not imported")
+	sets, err := s.Backups().ListSets(ctxDefault, b.ID)
+	require.NoError(t, err)
+	require.Len(t, sets, 1)
+	assert.Equal(t, "", sets[0].RunID)
+	objs, err := s.Backups().SetObjects(ctxDefault, "s1")
+	require.NoError(t, err)
+	assert.Len(t, objs, 2)
+
+	rep = run(t, pg, Options{From: d.dir})
+	want(t, rep, entStorageBackups, 1, 0, 1, 0)
+	want(t, rep, entStorageBackupSets, 1, 0, 1, 0)
+}

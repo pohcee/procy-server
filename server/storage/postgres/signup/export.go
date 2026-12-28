@@ -46,7 +46,8 @@ var exportQueries = []struct {
 			FROM door_members m WHERE m.tenant_id = d.tenant_id AND m.door_id = d.id), '[]') AS members
 		FROM doors d WHERE d.tenant_id = $1 ORDER BY d.name, d.id`},
 	// never the secret column (the service-account key); key_email only says who the key acts as
-	{"storage_locations", `SELECT id, name, kind, bucket, prefix, access, key_email, created_at, created_by, updated_at, updated_by
+	{"storage_locations", `SELECT id, name, kind, bucket, prefix, CASE WHEN keyless THEN 'procy' ELSE access END AS access, key_email,
+		add_only, created_at, created_by, updated_at, updated_by
 		FROM storage_locations WHERE tenant_id = $1 AND id <> 'shared' ORDER BY name, id`},
 	{"storage_copies", `SELECT id, client_id, location_id, source_kind, source_path, credential_id, prefix, direction, deletions,
 		conflicts, interval_s, window_from, window_to, rate_kbps, skip, max_delete_pct, paused, created_at, created_by,
@@ -54,6 +55,9 @@ var exportQueries = []struct {
 	{"storage_drives", `SELECT id, client_id, location_id, prefix, mount, read_only, cache_max_mb, cache_min_free_mb, cache_age_h,
 		save_after_s, fresh_s, all_users, created_at, created_by, updated_at, updated_by, profile_id
 		FROM storage_drives WHERE tenant_id = $1 ORDER BY client_id, mount, id`},
+	{"storage_backups", `SELECT id, client_id, location_id, name, prefix, source_path, pattern, settle_s, rate_kbps, skip::json AS skip,
+		keep_weekly, keep_latest, alert_after_h, paused, created_at, created_by, updated_at, updated_by, profile_id
+		FROM storage_backups WHERE tenant_id = $1 ORDER BY client_id, name, id`},
 	{"schedules", `SELECT id, created_at, created_by, name, schedule, type, details::json AS details FROM schedules WHERE tenant_id = $1 ORDER BY id`},
 	{"library", `SELECT e.id, e.name, e.description, e.tags::json AS tags, e.os::json AS os, e.active_version, e.builtin_key,
 		e.created_at, e.created_by, e.updated_at, e.updated_by, v.content
@@ -68,7 +72,7 @@ func (s Store) Export(ctx context.Context, org string) (*signup.Export, error) {
 		"users": &e.Users, "user_groups": &e.UserGroups, "clients": &e.Clients, "client_groups": &e.ClientGroups,
 		"device_profiles": &e.DeviceProfiles, "device_settings": &e.DeviceSettings,
 		"stored_tunnels": &e.Tunnels, "doors": &e.Doors,
-		"storage_locations": &e.StorageLocations, "storage_copies": &e.StorageCopies, "storage_drives": &e.StorageDrives, "schedules": &e.Schedules, "library": &e.Library,
+		"storage_locations": &e.StorageLocations, "storage_copies": &e.StorageCopies, "storage_drives": &e.StorageDrives, "storage_backups": &e.StorageBackups, "schedules": &e.Schedules, "library": &e.Library,
 	}
 	err := postgres.InTenantID(ctx, s.DB, tenant.ID(org), func(tx *sqlx.Tx) error {
 		var o struct {
