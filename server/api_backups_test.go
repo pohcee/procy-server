@@ -2,6 +2,7 @@ package chserver
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"testing"
 
@@ -21,6 +22,7 @@ type backupAnswer struct {
 	LocationName string                  `json:"location_name"`
 	State        string                  `json:"state"`
 	Supported    bool                    `json:"supported"`
+	ProfileName  string                  `json:"profile_name"`
 	LastRun      *cloudstorage.BackupRun `json:"last_run"`
 	Schedules    []struct {
 		ID, Name string
@@ -182,4 +184,66 @@ func TestBackupsAPI(t *testing.T) {
 	status := a.code(http.StatusOK, "root", http.MethodGet, "/status", nil)
 	assert.Contains(t, status, `"backups":true`)
 	assert.NotContains(t, status, "storage_procy_account")
+}
+
+func TestDeviceProfileBackupsAPI(t *testing.T) {
+	a := newStorageAPI(t)
+	p := &profilesTestAPI{a.credentialsAPI}
+	key := testServiceAccountKey(t, "copier@example-project.iam.gserviceaccount.com")
+	plain := a.location(map[string]any{"name": "Archive", "bucket": "example-archive", "access": "key", "key": key})
+	vault := a.location(map[string]any{"name": "Vault", "bucket": "example-vault", "access": "key", "key": key, "add_only": true})
+	entry := map[string]any{"id": "mine", "name": "Nightly", "location_id": vault.ID, "source_path": "/srv/backups",
+		"prefix": "{device}/nightly", "keep_latest": 6, "keep_weekly": 0}
+	in := map[string]any{"name": "Offices", "client_ids": []string{"c1", "c2"},
+		"storage": map[string]any{"copies": []any{}, "drives": []any{}, "backups": []any{entry}}}
+	v := p.create(in)
+	require.Len(t, v.Storage.Backups, 1)
+	entryID := v.Storage.Backups[0].ID
+	assert.NotEqual(t, "mine", entryID)
+	require.NoError(t, a.al.deviceProfiles.SyncStorage(storageTestCtx()))
+
+	var list []backupAnswer
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodGet, "/backups?client_id=c1", nil), &list))
+	require.Len(t, list, 1)
+	b := list[0]
+	assert.Equal(t, []any{"name of c1/nightly/", "Offices", 6, 0}, []any{b.Prefix, b.ProfileName, b.KeepLatest, b.KeepWeekly})
+	assert.Contains(t, a.code(http.StatusConflict, "root", http.MethodPut, "/backups/"+b.ID, map[string]any{"name": "x"}),
+		"managed_by_profile")
+
+	// a website before backups keeps them
+	a.ok(http.StatusOK, "root", http.MethodPut, "/device-profiles/"+v.ID, map[string]any{"name": "Offices", "client_ids": []string{"c1", "c2"},
+		"storage": map[string]any{"copies": []any{}, "drives": []any{}}})
+	var got deviceProfileView
+	p.get("root", "/device-profiles/"+v.ID, &got)
+	require.Len(t, got.Storage.Backups, 1)
+	assert.Equal(t, entryID, got.Storage.Backups[0].ID)
+
+	// a schedule may run the entry; the profile's backups are made for each device
+	sched := map[string]any{"name": "Nights", "type": "backup", "schedule": "CRON_TZ=America/Chicago 30 4 * * 2,4,6",
+		"profile_backup_id": entryID}
+	var created schedule.Schedule
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusCreated, "root", http.MethodPost, "/schedules", sched), &created))
+	schedID := created.ID
+	sched["profile_backup_id"] = "gone"
+	a.code(http.StatusBadRequest, "root", http.MethodPost, "/schedules", sched)
+
+	bad := maps.Clone(entry)
+	bad["location_id"] = plain.ID
+	in["storage"] = map[string]any{"copies": []any{}, "drives": []any{}, "backups": []any{bad}}
+	a.code(http.StatusBadRequest, "root", http.MethodPut, "/device-profiles/"+v.ID, in)
+
+	in["storage"] = map[string]any{"copies": []any{}, "drives": []any{}, "backups": []any{}}
+	assert.Contains(t, a.code(http.StatusConflict, "root", http.MethodPut, "/device-profiles/"+v.ID, in), "backup_scheduled")
+	assert.Contains(t, a.code(http.StatusConflict, "root", http.MethodDelete, "/device-profiles/"+v.ID, nil), "backup_scheduled")
+	a.ok(http.StatusNoContent, "root", http.MethodDelete, "/schedules/"+schedID, nil)
+	a.ok(http.StatusOK, "root", http.MethodPut, "/device-profiles/"+v.ID, in)
+	require.NoError(t, a.al.deviceProfiles.SyncStorage(storageTestCtx()))
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodGet, "/backups", nil), &list))
+	assert.Empty(t, list)
+
+	n := map[string]int{}
+	for _, e := range a.storageAudit() {
+		n[e.Application+" "+e.Action]++
+	}
+	assert.Equal(t, []int{2, 2}, []int{n["storage.backup create"], n["storage.backup delete"]}, "%v", n)
 }

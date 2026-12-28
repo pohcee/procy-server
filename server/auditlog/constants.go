@@ -72,6 +72,9 @@ const (
 	ApplicationClientStorageCopy  = "client.storage.copy"
 	ApplicationClientStorageDrive = "client.storage.drive"
 	ApplicationStorageLocation    = "storage.location"
+	// ApplicationStorageBackup and ApplicationStorageBackupSet: a backup of a client, a set of it the server deleted
+	ApplicationStorageBackup    = "storage.backup"
+	ApplicationStorageBackupSet = "storage.backup.set"
 	// ApplicationSharedStorage, ApplicationSharedStorageRules, ApplicationSharedStorageSession and
 	// ApplicationSharedStorageFile: an organization's shared storage (server/sharedstorage), its rules, a person's
 	// drive of it, a deleted file of it brought back

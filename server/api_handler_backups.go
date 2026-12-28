@@ -36,8 +36,8 @@ const (
 
 // Audit applications of backups.
 const (
-	auditApplicationBackup    = "storage.backup"
-	auditApplicationBackupSet = "storage.backup.set"
+	auditApplicationBackup    = auditlog.ApplicationStorageBackup
+	auditApplicationBackupSet = auditlog.ApplicationStorageBackupSet
 	auditActionAccept         = "accept"
 )
 
@@ -728,11 +728,8 @@ func (bs backupSchedules) Check(ctx context.Context, s *schedule.Schedule) error
 		}
 		return nil
 	}
-	type entries interface {
-		HasBackupEntry(ctx context.Context, entryID string) (bool, error)
-	}
-	if dp, isDP := any(bs.al.deviceProfiles).(entries); isDP && bs.al.deviceProfiles != nil {
-		ok, err := dp.HasBackupEntry(ctx, s.Details.ProfileBackupID)
+	if bs.al.deviceProfiles != nil {
+		ok, err := bs.al.deviceProfiles.HasBackupEntry(ctx, s.Details.ProfileBackupID)
 		if err != nil {
 			return err
 		}

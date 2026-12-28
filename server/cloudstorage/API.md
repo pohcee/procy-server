@@ -627,8 +627,15 @@ While a device's run waits to try again after an error (the device reports it `r
  "alert_after_h": 192, "paused": false}
 ```
 
-Each device of the profile whose client takes backups gets one backup per entry (`profile_id`, `profile_item_id`). A
-device leaving the profile, or the entry going, deletes the device's backup setting, never its sets in the bucket.
+Each device of the profile gets one backup per entry (`profile_id`, `profile_item_id`); a device whose client doesn't
+take backups yet has it with state `unsupported` (and the profile's `storage_devices` problem `unsupported`) until its
+client is updated. A device leaving the profile, or the entry going, deletes the device's backup setting, never its sets
+in the bucket. An entry's `paused` is how a device's backup starts; pausing and resuming each device's backup stays.
+
+- A PUT whose `storage` has no `backups` (a website before backups) keeps the profile's backups.
+- An entry's location must be add-only: 400 `add_only`; an unknown location: 400 `unknown_location`.
+- Taking away an entry that a schedule runs (`profile_backup_id`), or deleting its profile, answers 409
+  `backup_scheduled`.
 
 ## Status
 

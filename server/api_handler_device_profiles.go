@@ -167,6 +167,9 @@ func (al *APIListener) storageDeviceViews(ctx context.Context, p *deviceprofiles
 	for _, d := range p.Storage.Drives {
 		locations[d.ID] = d.LocationID
 	}
+	for _, b := range p.Storage.Backups {
+		locations[b.ID] = b.LocationID
+	}
 	for _, d := range all[p.ID] {
 		sv := storageDeviceView{StorageDevice: d}
 		if d.ID != "" {
@@ -199,6 +202,9 @@ func (al *APIListener) checkProfileStorage(ctx context.Context, s *deviceprofile
 		}
 		for _, d := range old.Storage.Drives {
 			was["drives "+d.ID] = d.LocationID
+		}
+		for _, b := range old.Storage.Backups {
+			was["backups "+b.ID] = b.LocationID
 		}
 	}
 	check := func(what string, i int, id *string, location string) error {
@@ -234,6 +240,39 @@ func (al *APIListener) checkProfileStorage(ctx context.Context, s *deviceprofile
 	for i := range s.Drives {
 		if err := check("drives", i, &s.Drives[i].ID, s.Drives[i].LocationID); err != nil {
 			return err
+		}
+	}
+	for i := range s.Backups {
+		if err := check("backups", i, &s.Backups[i].ID, s.Backups[i].LocationID); err != nil {
+			return err
+		}
+		if l, err := al.storage.store.GetLocation(ctx, s.Backups[i].LocationID); err != nil {
+			return err
+		} else if l != nil && !l.AddOnly {
+			return errors2.APIError{Message: fmt.Sprintf("storage.backups[%d]: location_id: backups need an add-only location", i),
+				HTTPStatus: http.StatusBadRequest, ErrCode: "add_only"}
+		}
+	}
+	return nil
+}
+
+// profileBackupsScheduled refuses to take away a backup entry of old (to storage s; nil: the profile goes) that a
+// schedule runs.
+func (al *APIListener) profileBackupsScheduled(ctx context.Context, old *deviceprofiles.Profile, s *deviceprofiles.Storage) error {
+	if old == nil || al.scheduleManager == nil {
+		return nil
+	}
+	for _, e := range old.Storage.Backups {
+		if s != nil && slices.ContainsFunc(s.Backups, func(n deviceprofiles.StorageBackup) bool { return n.ID == e.ID }) {
+			continue
+		}
+		refs, err := al.scheduleManager.SchedulesUsingBackup(ctx, "", e.ID)
+		if err != nil {
+			return err
+		}
+		if len(refs) > 0 {
+			return errors2.APIError{Message: fmt.Sprintf("a schedule runs the backup %q: %s", e.Name, refs[0].Name),
+				HTTPStatus: http.StatusConflict, ErrCode: "backup_scheduled"}
 		}
 	}
 	return nil
@@ -299,7 +338,13 @@ func (al *APIListener) deviceProfileFromInput(req *http.Request, old *deviceprof
 				HTTPStatus: http.StatusBadRequest, ErrCode: "invalid_storage"}
 		}
 		p.Storage = *in.Storage
+		if in.Storage.Backups == nil && old != nil {
+			p.Storage.Backups = old.Storage.Backups // an old website
+		}
 		if err := al.checkProfileStorage(ctx, &p.Storage, old); err != nil {
+			return nil, err
+		}
+		if err := al.profileBackupsScheduled(ctx, old, &p.Storage); err != nil {
 			return nil, err
 		}
 	case old != nil:
@@ -411,6 +456,10 @@ func (al *APIListener) handleDeleteDeviceProfile(w http.ResponseWriter, req *htt
 	}
 	found := false
 	if old != nil {
+		if err := al.profileBackupsScheduled(ctx, old, nil); err != nil {
+			al.jsonError(w, err)
+			return
+		}
 		found, err = al.deviceProfiles.Store().Delete(ctx, id)
 	}
 	if err == nil && !found {

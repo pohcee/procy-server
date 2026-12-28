@@ -22,8 +22,10 @@ properties:
     type: array
     maxItems: 20
     description: >-
-      Backups that each device of the profile whose client takes backups (0.50.0 or newer) gets one of. A device leaving
-      the profile, or the entry going, deletes the device's backup, never its sets in the bucket (servers with the
-      `backups` capability)
+      Backups that each device of the profile gets one of (state `unsupported` until its client is 0.50.0 or newer). A
+      device leaving the profile, or the entry going, deletes the device's backup, never its sets in the bucket. Left
+      out of a PUT, the profile keeps its backups. An entry's location must be add-only (400 `add_only`); taking away an
+      entry a schedule runs, or deleting the profile, answers 409 `backup_scheduled` (servers with the `backups`
+      capability)
     items:
       $ref: DeviceProfileBackup.yaml
