@@ -221,7 +221,9 @@ one that succeeded may answer `ErrNotFound`. Restoring needs `storage.objects.re
 
 **The fake (`gcs/gcstest`).** `gcstest.New(t)` serves one bucket (`example-bucket`) with everything above, plus
 Google's OAuth token endpoint, STS (which refuses key-made source tokens without the cloud-platform scope, and holds
-its tokens to their boundary, of one or more rules — `Rules(token)`) and a metadata server (`UseForAuth`). With
+its tokens to their boundary, of one or more rules — `Rules(token)`; `ScopedToken(rules...)` makes such a token
+without an exchange; an `AddOnly` rule may add objects but not replace or delete them: 412 when `ifGenerationMatch`
+fails, else 403) and a metadata server (`UseForAuth`). With
 `SetSoftDeleteDays(n)` it keeps deleted and overwritten generations (`SoftDeleted()`), lists and restores them.
 Fault hooks: `Fail(op, n, status)` (status 0 drops the connection), `LoseAnswer(op, n)` (the request takes effect, the
 answer is lost), `CutUpload(after)`, `CutRead(after)`, `ExpireUploads()`; `Calls(op)` and `LastQuery(op)` count and
