@@ -25,6 +25,7 @@ import (
 	"github.com/pohcee/procy-server/share/comm"
 	"github.com/pohcee/procy-server/share/doors"
 	"github.com/pohcee/procy-server/share/logger"
+	"github.com/pohcee/procy-server/share/logger/logtest"
 	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/session"
 	"github.com/pohcee/procy-server/share/test"
@@ -43,16 +44,13 @@ func testDoorsConfig(enabled bool) clientconfig.DoorsConfig {
 	}
 }
 
-// doorsClient is a client with dataDir and d, logging to a file that the test reads.
+// doorsClient is a client with dataDir and d, with a log that the test reads.
 func doorsClient(t *testing.T, dataDir string, d clientconfig.DoorsConfig) (*Client, func() string) {
 	t.Helper()
-	logPath := filepath.Join(t.TempDir(), "client.log")
-	f, err := os.Create(logPath)
-	require.NoError(t, err)
-	t.Cleanup(func() { f.Close() })
+	var log logtest.Log
 	config := &ClientConfigHolder{Config: &clientconfig.Config{
 		Client:  clientconfig.ClientConfig{ID: "id", Name: "name", DataDir: dataDir},
-		Logging: clientconfig.LogConfig{LogOutput: logger.LogOutput{File: f}, LogLevel: logger.LogLevelInfo},
+		Logging: clientconfig.LogConfig{LogOutput: log.Output(), LogLevel: logger.LogLevelInfo},
 		Doors:   d,
 	}}
 	c, err := NewClient(config, test.NewFileAPIMock())
@@ -60,11 +58,7 @@ func doorsClient(t *testing.T, dataDir string, d clientconfig.DoorsConfig) (*Cli
 	e := errors.New("test error")
 	c.systemInfo = &system.MockSystemInfo{ReturnGoArch: "test-arch", ReturnHostnameError: e, ReturnUnameError: e,
 		ReturnHostInfoError: e, ReturnInterfaceAddrsError: e, ReturnCPUInfoError: e, ReturnMemoryError: e}
-	return c, func() string {
-		b, err := os.ReadFile(logPath)
-		require.NoError(t, err)
-		return string(b)
-	}
+	return c, log.String
 }
 
 func TestDoorsVersionReported(t *testing.T) {

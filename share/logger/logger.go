@@ -2,6 +2,7 @@ package logger
 
 import (
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"sync"
@@ -44,12 +45,18 @@ func ParseLogLevel(str string) (LogLevel, error) {
 type LogOutput struct {
 	File     *os.File
 	filePath string
+	writer   io.Writer // when set, used and not File
 }
 
 func NewLogOutput(filePath string) LogOutput {
 	return LogOutput{
 		filePath: filePath,
 	}
+}
+
+// NewWriterOutput is an output that writes to w, which must take writes of several goroutines at once.
+func NewWriterOutput(w io.Writer) LogOutput {
+	return LogOutput{writer: w}
 }
 
 func (o *LogOutput) Start() error {
@@ -93,9 +100,13 @@ type Logger struct {
 }
 
 func NewLogger(prefix string, output LogOutput, level LogLevel) *Logger {
+	var w io.Writer = output.File
+	if output.writer != nil {
+		w = output.writer
+	}
 	l := &Logger{
 		prefix: prefix,
-		logger: log.New(output.File, "", log.Ldate|log.Ltime),
+		logger: log.New(w, "", log.Ldate|log.Ltime),
 		output: output,
 		Level:  level,
 	}

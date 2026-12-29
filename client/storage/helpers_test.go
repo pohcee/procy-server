@@ -16,6 +16,7 @@ import (
 
 	"github.com/pohcee/procy-server/share/clientconfig"
 	"github.com/pohcee/procy-server/share/logger"
+	"github.com/pohcee/procy-server/share/logger/logtest"
 	"github.com/pohcee/procy-server/share/storage"
 )
 
@@ -142,15 +143,8 @@ func (c *fakeConn) lastReport(t *testing.T) storage.Report {
 
 func testLog(t *testing.T) (*logger.Logger, func() string) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "client.log")
-	f, err := os.Create(path)
-	require.NoError(t, err)
-	t.Cleanup(func() { f.Close() })
-	return logger.NewLogger("storage", logger.LogOutput{File: f}, logger.LogLevelDebug), func() string {
-		b, err := os.ReadFile(path)
-		require.NoError(t, err)
-		return string(b)
-	}
+	var log logtest.Log
+	return logger.NewLogger("storage", log.Output(), logger.LogLevelDebug), log.String
 }
 
 // fakeEngine is a copy engine whose runs the test controls.

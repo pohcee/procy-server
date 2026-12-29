@@ -8,7 +8,6 @@ import (
 	"io"
 	"math/rand/v2"
 	"net"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -23,6 +22,7 @@ import (
 	"github.com/pohcee/procy-server/share/clientconfig"
 	"github.com/pohcee/procy-server/share/doors"
 	"github.com/pohcee/procy-server/share/logger"
+	"github.com/pohcee/procy-server/share/logger/logtest"
 	"github.com/pohcee/procy-server/share/session"
 )
 
@@ -33,18 +33,11 @@ func newKey(t *testing.T) session.Key {
 	return k
 }
 
-// testLog is a logger that writes to a file the test reads.
+// testLog is a logger and what it logged.
 func testLog(t *testing.T) (*logger.Logger, func() string) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "client.log")
-	f, err := os.Create(path)
-	require.NoError(t, err)
-	t.Cleanup(func() { f.Close() })
-	return logger.NewLogger("doors", logger.LogOutput{File: f}, logger.LogLevelDebug), func() string {
-		b, err := os.ReadFile(path)
-		require.NoError(t, err)
-		return string(b)
-	}
+	var log logtest.Log
+	return logger.NewLogger("doors", log.Output(), logger.LogLevelDebug), log.String
 }
 
 func newManager(t *testing.T, cfg clientconfig.DoorsConfig, key session.Key) (*Manager, func() string) {

@@ -106,12 +106,11 @@ func TestResumeConfigMistakesDontStopTheClient(t *testing.T) {
 	assert.Len(t, problems, 3)
 	assert.Equal(t, clientconfig.ResumeSettings{On: true, Hold: 90 * time.Second, Memory: 64 << 20}, s)
 
-	c, logFile := newRefusingClient(t, cfg)
+	c, log := newRefusingClient(t, cfg)
 	require.NotNil(t, c.resume.holder)
-	logged, err := os.ReadFile(logFile.Name())
-	require.NoError(t, err)
+	logged := log.String()
 	for _, setting := range []string{"connections.resume:", "connections.resume_hold:", "connections.resume_memory:"} {
-		assert.Contains(t, string(logged), setting)
+		assert.Contains(t, logged, setting)
 	}
 
 	cfg = decodeConfig(t, "[connections]\nresume = false\nresume_hold = '2m'\nresume_memory = '8MiB'\n")
