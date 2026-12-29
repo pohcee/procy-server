@@ -89,6 +89,17 @@ func keys(es []ta.Entry) []string {
 	return out
 }
 
+func TestValues(t *testing.T) {
+	d := setup(t)
+	mustExec(t, d.Owner, "UPDATE tunnel_connections SET username = CASE conn_key WHEN 'k1' THEN 'alice' WHEN 'k2' THEN 'bob' WHEN 'kb' THEN 'eve' ELSE '' END")
+	v, err := pgta.New(d.App).Values(ctxA())
+	require.NoError(t, err)
+	assert.Equal(t, ta.Values{Usernames: []string{"bob", "alice"}, SourceIPs: []string{"203.0.113.99", "2001:db8::7", "198.51.100.9", "203.0.113.7"},
+		NodeIDs: []string{"stale", "n1", "n2"}}, v, "tenant a's, latest first")
+	_, err = pgta.New(d.App).Values(context.Background())
+	assert.Error(t, err)
+}
+
 func TestListNewestFirstWithStateNameAndFamiliarity(t *testing.T) {
 	d := setup(t)
 	es, n, err := pgta.New(d.App).List(ctxA(), ta.Filter{})

@@ -178,6 +178,35 @@ func (s *Store) List(ctx context.Context, f ta.Filter) ([]ta.Entry, int64, error
 	return out, total, nil
 }
 
+// Values implements tunnelactivity.Reader: what the context's tenant's connections can be filtered by.
+func (s *Store) Values(ctx context.Context) (ta.Values, error) {
+	tid, err := postgres.TenantOf(ctx)
+	if err != nil {
+		return ta.Values{}, err
+	}
+	var v ta.Values
+	err = postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
+		for _, k := range []struct {
+			value, cond string
+			into        *[]string
+		}{
+			{"username", " AND username <> ''", &v.Usernames},
+			{"host(source_ip)", "", &v.SourceIPs},
+			{"node_id", " AND node_id <> ''", &v.NodeIDs},
+		} {
+			if err := tx.SelectContext(ctx, k.into, "SELECT "+k.value+" FROM tunnel_connections WHERE tenant_id = $1"+k.cond+
+				" GROUP BY 1 ORDER BY max(started_at) DESC LIMIT $2", string(tid), ta.MaxValues+1); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return ta.Values{}, err
+	}
+	return v.Cut(), nil
+}
+
 // TunnelCounts counts the connections of the context's tenant's tunnel tunnelID (a door's ID) that started at or
 // after since.
 func (s *Store) TunnelCounts(ctx context.Context, tunnelID string, since time.Time) (ta.Counts, error) {

@@ -248,6 +248,11 @@ get:
                         description: >-
                           Device profiles have copies and cloud drives (`storage` in `/device-profiles`). Present only
                           when true.
+                      filter_values:
+                        type: boolean
+                        description: >-
+                          What lists can be filtered by (`/auditlog/values`, `/tunnel-activity/values`,
+                          `/recordings/values`). Present only when true.
                       device_access:
                         type: boolean
                         description: >-

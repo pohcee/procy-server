@@ -48,7 +48,10 @@ func (m *memAuditLog) List(context.Context, *query.ListOptions) ([]*auditlog.Ent
 	return nil, nil
 }
 func (m *memAuditLog) Count(context.Context, *query.ListOptions) (int, error) { return 0, nil }
-func (m *memAuditLog) Close() error                                           { return nil }
+func (m *memAuditLog) Values(context.Context, string) (auditlog.Values, error) {
+	return auditlog.Values{}, nil
+}
+func (m *memAuditLog) Close() error { return nil }
 
 func TestPasswordLoginIsRecordedAndAudited(t *testing.T) {
 	user := &users.User{Username: "user1", Password: "$2y$05$ep2DdPDeLDDhwRrED9q/vuVEzRpZtB5WHCFT7YbcmH9r9oNmlsZOm"}

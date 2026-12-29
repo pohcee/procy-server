@@ -109,6 +109,13 @@ func TestRecordedTerminal(t *testing.T) {
 	r := list[0]
 	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "blind", http.MethodGet, "/recordings", nil), &list))
 	assert.Empty(t, list, "only of devices one can access")
+	var values recordings.Values
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "viewer", http.MethodGet, "/recordings/values", nil), &values))
+	assert.Equal(t, recordings.Values{Usernames: []string{"tunnels"}, Devices: []recordings.Device{{ID: "c1", Name: "name of c1"}}}, values)
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "blind", http.MethodGet, "/recordings/values", nil), &values))
+	assert.Equal(t, recordings.Values{Usernames: []string{}, Devices: []recordings.Device{}}, values, "only of devices one can access")
+	code, _ = a.do("tunnels", http.MethodGet, "/recordings/values", nil)
+	assert.Equal(t, http.StatusForbidden, code)
 	for _, path := range []string{"", "/events", "/index"} {
 		code, _ = a.do("blind", http.MethodGet, "/recordings/"+r.ID+path, nil)
 		assert.Equal(t, http.StatusNotFound, code, path)

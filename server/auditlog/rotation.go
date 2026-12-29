@@ -138,6 +138,11 @@ func (r *RotationProvider) Count(ctx context.Context, l *query.ListOptions) (int
 	defer r.mtx.RUnlock()
 	return r.sqlite.Count(ctx, l)
 }
+func (r *RotationProvider) Values(ctx context.Context, username string) (Values, error) {
+	r.mtx.RLock()
+	defer r.mtx.RUnlock()
+	return r.sqlite.Values(ctx, username)
+}
 func (r *RotationProvider) Close() error {
 	r.mtx.Lock()
 	defer r.mtx.Unlock()

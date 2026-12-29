@@ -49,6 +49,16 @@ func (al *APIListener) handleTunnelActivitySummary(w http.ResponseWriter, req *h
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(s))
 }
 
+// handleTunnelActivityValues serves GET /tunnel-activity/values: what the connections can be filtered by.
+func (al *APIListener) handleTunnelActivityValues(w http.ResponseWriter, req *http.Request) {
+	v, err := al.tunnelActivity.Values(req.Context())
+	if err != nil {
+		al.tunnelActivityError(w, err)
+		return
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(v))
+}
+
 func (al *APIListener) tunnelActivityError(w http.ResponseWriter, err error) {
 	if errors.Is(err, tunnelactivity.ErrInvalid) {
 		al.jsonErrorResponseWithTitle(w, http.StatusBadRequest, err.Error())

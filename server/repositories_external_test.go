@@ -222,6 +222,9 @@ func (extAuditLog) List(context.Context, *query.ListOptions) ([]*auditlog.Entry,
 	return nil, nil
 }
 func (extAuditLog) Count(context.Context, *query.ListOptions) (int, error) { return 0, nil }
+func (extAuditLog) Values(context.Context, string) (auditlog.Values, error) {
+	return auditlog.Values{}, nil
+}
 
 type extUsers struct{}
 

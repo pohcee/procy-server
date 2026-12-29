@@ -130,6 +130,14 @@ func (p *SQLiteProvider) Count(ctx context.Context, options *query.ListOptions) 
 	return result, nil
 }
 
+func (p *SQLiteProvider) Values(ctx context.Context, username string) (Values, error) {
+	tid, err := tenantOf(ctx)
+	if err != nil {
+		return Values{}, err
+	}
+	return SelectValues(ctx, p.db, string(tid), username)
+}
+
 // OldestTimestamp returns the oldest entry of any tenant: rotation works on the whole file.
 func (p *SQLiteProvider) OldestTimestamp(ctx context.Context) (time.Time, error) {
 	var ts time.Time

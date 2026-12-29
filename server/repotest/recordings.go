@@ -270,6 +270,26 @@ func Recordings(t *testing.T, newRepo Factory[recordings.Store]) {
 		assert.Empty(t, got)
 	})
 
+	t.Run("values", func(t *testing.T) {
+		s := newRepo(t)
+		_, err := s.Values(context.Background(), nil)
+		assert.ErrorIs(t, err, tenant.ErrMissing)
+		require.NoError(t, s.Create(a, newRecording("r1", "c1", "alice", recT0)))
+		require.NoError(t, s.Create(a, newRecording("r2", "c2", "alice", recT0.Add(time.Hour))))
+		require.NoError(t, s.Create(a, newRecording("r3", "c1", "bob", recT0.Add(2*time.Hour))))
+		require.NoError(t, s.Create(b, newRecording("r9", "c9", "eve", recT0)))
+		c1, c2 := recordings.Device{ID: "c1", Name: "c1 name"}, recordings.Device{ID: "c2", Name: "c2 name"}
+		v, err := s.Values(a, nil)
+		require.NoError(t, err)
+		assert.Equal(t, recordings.Values{Usernames: []string{"bob", "alice"}, Devices: []recordings.Device{c1, c2}}, v, "latest first")
+		v, err = s.Values(a, []string{"c2", "c9"})
+		require.NoError(t, err)
+		assert.Equal(t, recordings.Values{Usernames: []string{"alice"}, Devices: []recordings.Device{c2}}, v, "only the devices given")
+		v, err = s.Values(a, []string{})
+		require.NoError(t, err)
+		assert.Equal(t, recordings.Values{Usernames: []string{}, Devices: []recordings.Device{}}, v, "no device, no values")
+	})
+
 	t.Run("interrupt and expire", func(t *testing.T) {
 		s := newRepo(t)
 		live := newRecording("live", "c1", "alice", recT0)

@@ -150,6 +150,7 @@ func (al *APIListener) addRecordingRoutes(secureAPI, adminOnly *mux.Router) {
 	adminOnly.HandleFunc("/recordings/unrecorded/end", al.handleEndUnrecorded).Methods(http.MethodPost)
 	view := al.recordingsViewers
 	secureAPI.Handle("/recordings", view(http.HandlerFunc(al.handleListRecordings))).Methods(http.MethodGet)
+	secureAPI.Handle("/recordings/values", view(http.HandlerFunc(al.handleRecordingValues))).Methods(http.MethodGet)
 	secureAPI.Handle("/recordings/{id}", view(http.HandlerFunc(al.handleGetRecording))).Methods(http.MethodGet)
 	secureAPI.Handle("/recordings/{id}/index", view(http.HandlerFunc(al.handleGetRecordingIndex))).Methods(http.MethodGet)
 	secureAPI.Handle("/recordings/{id}/events", view(http.HandlerFunc(al.handleGetRecordingEvents))).Methods(http.MethodGet)
@@ -406,6 +407,24 @@ func (al *APIListener) handleListRecordings(w http.ResponseWriter, req *http.Req
 		return
 	}
 	al.writeJSONResponse(w, http.StatusOK, &api.SuccessPayload{Data: list, Meta: api.NewMeta(count)})
+}
+
+// handleRecordingValues handles GET /recordings/values: what the recordings the user may see can be filtered by.
+func (al *APIListener) handleRecordingValues(w http.ResponseWriter, req *http.Request) {
+	all, devices, err := al.recordingDevices(req.Context())
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	if all {
+		devices = nil
+	}
+	v, err := al.recordings.Values(req.Context(), devices)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(v))
 }
 
 // recordingDevices returns true if the user of ctx may see the recordings of every device (administrators, also of

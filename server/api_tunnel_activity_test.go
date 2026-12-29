@@ -44,6 +44,12 @@ func (f *fakeTunnelActivity) Summary(ctx context.Context, since time.Time) (tunn
 	return tunnelactivity.Summary{Since: since, Allowed: 2, ByNode: []tunnelactivity.NodeCount{{NodeID: "n1", Allowed: 2}}}, nil
 }
 
+func (f *fakeTunnelActivity) Values(ctx context.Context) (tunnelactivity.Values, error) {
+	tid, _ := tenant.FromContext(ctx)
+	f.tenants = append(f.tenants, tid)
+	return tunnelactivity.Values{Usernames: []string{"jason"}}.Cut(), nil
+}
+
 func tunnelActivityRequest(t *testing.T, h http.HandlerFunc, url string) *httptest.ResponseRecorder {
 	t.Helper()
 	rec := httptest.NewRecorder()
@@ -116,6 +122,16 @@ func TestTunnelActivitySummary(t *testing.T) {
 	}
 }
 
+func TestTunnelActivityValues(t *testing.T) {
+	f := &fakeTunnelActivity{}
+	al := newStatusTestListener(&chconfig.Config{}, nil)
+	al.tunnelActivity = f
+	rec := tunnelActivityRequest(t, al.handleTunnelActivityValues, "/api/v1/tunnel-activity/values")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, []tenant.ID{"a"}, f.tenants)
+	assert.JSONEq(t, `{"data": {"usernames": ["jason"], "source_ips": [], "node_ids": [], "truncated": false}}`, rec.Body.String())
+}
+
 // Without a reader (standalone until it records tunnel activity) there are no routes and no capability.
 func TestNoTunnelActivityWithoutReader(t *testing.T) {
 	al := &APIListener{
@@ -124,7 +140,7 @@ func TestNoTunnelActivityWithoutReader(t *testing.T) {
 		Logger:           testLog,
 	}
 	al.initRouter()
-	for _, p := range []string{"/api/v1/tunnel-activity", "/api/v1/tunnel-activity/summary"} {
+	for _, p := range []string{"/api/v1/tunnel-activity", "/api/v1/tunnel-activity/summary", "/api/v1/tunnel-activity/values"} {
 		w := httptest.NewRecorder()
 		al.router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, p, nil))
 		assert.Equal(t, http.StatusNotFound, w.Code, p)

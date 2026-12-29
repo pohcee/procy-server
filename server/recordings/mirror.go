@@ -166,6 +166,9 @@ func (u UnavailableStore) Get(context.Context, string) (Recording, error) { retu
 func (u UnavailableStore) List(context.Context, Filter) ([]Recording, int, error) {
 	return nil, 0, u.err
 }
+func (u UnavailableStore) Values(context.Context, []string) (Values, error) {
+	return Values{}, u.err
+}
 func (u UnavailableStore) Chunks(context.Context, string, int, int) ([]Chunk, error) {
 	return nil, u.err
 }

@@ -461,7 +461,10 @@ func (a AuditLog) Save(ctx context.Context, e *auditlog.Entry) error {
 }
 func (AuditLog) List(context.Context, *query.ListOptions) ([]*auditlog.Entry, error) { return nil, nil }
 func (AuditLog) Count(context.Context, *query.ListOptions) (int, error)              { return 0, nil }
-func (AuditLog) Close() error                                                        { return nil }
+func (AuditLog) Values(context.Context, string) (auditlog.Values, error) {
+	return auditlog.Values{}, nil
+}
+func (AuditLog) Close() error { return nil }
 
 // ---------------------------------------------------------------------------------------------------------------
 

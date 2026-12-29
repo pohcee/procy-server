@@ -56,6 +56,7 @@ POST /api/v1/credentials/convert-legacy
 GET /api/v1/client-tags
 GET /api/v1/tunnels
 GET /api/v1/auditlog
+GET /api/v1/auditlog/values
 POST /api/v1/files [files]
 GET /api/v1/client-groups
 GET /api/v1/client-groups/{group_id}

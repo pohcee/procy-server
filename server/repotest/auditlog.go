@@ -2,6 +2,7 @@ package repotest
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -117,6 +118,47 @@ func AuditLog(t *testing.T, newProvider Factory[auditlog.Provider]) {
 		count, err = p.Count(Ctx("c"), &query.ListOptions{})
 		require.NoError(t, err)
 		assert.Zero(t, count)
+	})
+
+	t.Run("Values", func(t *testing.T) {
+		p := newProvider(t)
+		_, err := p.Values(context.Background(), "")
+		assert.ErrorIs(t, err, tenant.ErrMissing)
+		for i, e := range []auditlog.Entry{
+			{Username: "alice", Application: "client", Action: "create", ClientID: "c1", ClientHostName: "h1"},
+			{Username: "alice", Application: "client", Action: "create", ClientID: "c1", ClientHostName: "h1"},
+			{Username: "bob", Application: "client", Action: "delete", ClientID: "c2"},
+			{Application: "vault", Action: "create"},
+		} {
+			e := e
+			e.Timestamp = auditT0.Add(time.Duration(i) * time.Hour)
+			require.NoError(t, p.Save(a, &e))
+		}
+		require.NoError(t, p.Save(b, &auditlog.Entry{Timestamp: auditT0, Username: "eve", Application: "x", Action: "y", ClientID: "c9"}))
+
+		v, err := p.Values(a, "")
+		require.NoError(t, err)
+		assert.Equal(t, auditlog.Values{
+			Usernames:  []string{"bob", "alice"},
+			Operations: []auditlog.Operation{{Application: "vault", Action: "create"}, {Application: "client", Action: "delete"}, {Application: "client", Action: "create"}},
+			Devices:    []auditlog.Device{{ID: "c2"}, {ID: "c1", Hostname: "h1"}},
+		}, v, "each once, latest first")
+		v, err = p.Values(a, "alice")
+		require.NoError(t, err)
+		assert.Equal(t, auditlog.Values{Usernames: []string{"alice"}, Operations: []auditlog.Operation{{Application: "client", Action: "create"}},
+			Devices: []auditlog.Device{{ID: "c1", Hostname: "h1"}}}, v, "of one person's entries")
+		v, err = p.Values(Ctx("c"), "")
+		require.NoError(t, err)
+		assert.Equal(t, auditlog.Values{Usernames: []string{}, Operations: []auditlog.Operation{}, Devices: []auditlog.Device{}}, v)
+
+		for i := 0; i <= auditlog.MaxValues; i++ {
+			require.NoError(t, p.Save(b, &auditlog.Entry{Timestamp: auditT0.Add(time.Duration(i+1) * time.Second), Username: fmt.Sprintf("u%d", i), Application: "x", Action: "y"}))
+		}
+		v, err = p.Values(b, "")
+		require.NoError(t, err)
+		assert.True(t, v.Truncated)
+		assert.Len(t, v.Usernames, auditlog.MaxValues)
+		assert.Equal(t, fmt.Sprintf("u%d", auditlog.MaxValues), v.Usernames[0])
 	})
 
 	t.Run("FiltersSortsAndPagination", func(t *testing.T) {

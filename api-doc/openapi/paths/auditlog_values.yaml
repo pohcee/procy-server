@@ -1,0 +1,56 @@
+get:
+  tags:
+    - Audit Log
+  summary: List what the audit log can be filtered by
+  operationId: AuditlogValuesGet
+  description: >-
+    The users, the applications with their actions, and the clients that the audit log's entries have, latest first.
+    Administrators get those of all entries, others those of their own. Servers with the capability `filter_values`.
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: object
+                properties:
+                  usernames:
+                    type: array
+                    items:
+                      type: string
+                  operations:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        application:
+                          type: string
+                        action:
+                          type: string
+                  devices:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        hostname:
+                          type: string
+                  truncated:
+                    type: boolean
+                    description: There are more than 1000 values of a kind; the oldest are missing.
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: The user lacks the auditlog permission
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

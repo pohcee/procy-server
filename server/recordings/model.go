@@ -224,6 +224,40 @@ type Filter struct {
 	Offset int
 }
 
+// MaxValues is the most values of one kind that Values has: the latest.
+const MaxValues = 1000
+
+// Device is a client with recordings, by the name it had in one of them.
+type Device struct {
+	ID   string `json:"id" db:"client_id"`
+	Name string `json:"name" db:"client_name"`
+}
+
+// Values are what recordings can be filtered by, latest first.
+type Values struct {
+	Usernames []string `json:"usernames"`
+	Devices   []Device `json:"devices"`
+	// Truncated: there are more than MaxValues of a kind; the oldest are missing.
+	Truncated bool `json:"truncated"`
+}
+
+// Cut keeps MaxValues of each kind and sets Truncated if there were more. Kinds without a value are empty, not nil.
+func (v Values) Cut() Values {
+	if v.Usernames == nil {
+		v.Usernames = []string{}
+	}
+	if v.Devices == nil {
+		v.Devices = []Device{}
+	}
+	if len(v.Usernames) > MaxValues {
+		v.Usernames, v.Truncated = v.Usernames[:MaxValues], true
+	}
+	if len(v.Devices) > MaxValues {
+		v.Devices, v.Truncated = v.Devices[:MaxValues], true
+	}
+	return v
+}
+
 // MaxListLimit is the most recordings that one List returns.
 const MaxListLimit = 500
 
@@ -262,6 +296,9 @@ type Store interface {
 	Get(ctx context.Context, id string) (Recording, error)
 	// List returns recordings newest first, and how many fit the filter; none that are being deleted.
 	List(ctx context.Context, f Filter) ([]Recording, int, error)
+	// Values returns what the recordings of clientIDs (nil: of every device) can be filtered by; those being deleted
+	// don't count.
+	Values(ctx context.Context, clientIDs []string) (Values, error)
 	// Chunks returns the chunks from seq from on, in order, at most limit of them.
 	Chunks(ctx context.Context, id string, from, limit int) ([]Chunk, error)
 	// Tags returns the last TagBytes of every chunk's data, in order.

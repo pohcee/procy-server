@@ -97,5 +97,14 @@ func (s *Store) Count(ctx context.Context, options *query.ListOptions) (int, err
 	return n, err
 }
 
+// Values returns what the entries can be filtered by, of the entries of username only unless it is "".
+func (s *Store) Values(ctx context.Context, username string) (v auditlog.Values, err error) {
+	err = s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
+		v, err = auditlog.SelectValues(ctx, tx, string(tid), username)
+		return err
+	})
+	return v, err
+}
+
 // Close does nothing: the database is shared and closed by its owner.
 func (s *Store) Close() error { return nil }

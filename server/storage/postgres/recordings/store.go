@@ -246,6 +246,22 @@ func (s *Store) List(ctx context.Context, f rec.Filter) (list []rec.Recording, c
 	return list, count, err
 }
 
+func (s *Store) Values(ctx context.Context, clientIDs []string) (v rec.Values, err error) {
+	err = s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
+		from, args := " FROM session_recordings WHERE tenant_id = $1 AND deleting_at IS NULL", []any{string(tid), rec.MaxValues + 1}
+		if clientIDs != nil {
+			from, args = from+" AND client_id = ANY($3)", append(args, clientIDs)
+		}
+		if err := tx.SelectContext(ctx, &v.Usernames, "SELECT username"+from+
+			" AND username <> '' GROUP BY username ORDER BY max(started_at) DESC LIMIT $2", args...); err != nil {
+			return err
+		}
+		return tx.SelectContext(ctx, &v.Devices, "SELECT client_id, max(client_name) AS client_name"+from+
+			" GROUP BY client_id ORDER BY max(started_at) DESC LIMIT $2", args...)
+	})
+	return v.Cut(), err
+}
+
 func (s *Store) Chunks(ctx context.Context, id string, from, limit int) (res []rec.Chunk, err error) {
 	err = s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
 		return tx.SelectContext(ctx, &res, `SELECT seq, at_ms, output_bytes, data FROM session_recording_chunks
