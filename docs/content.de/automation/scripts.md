@@ -2,7 +2,7 @@
 title: "Skripte und die Skriptbibliothek"
 weight: 20
 slug: scripts
-source_hash: bd14a3c041fe3ea8cd11d16b49e54071da11369803883c9ddabbe10b01f0ff60
+source_hash: 954cdddf1b75c9be00b6c996660b9bc6f8b3b235fd2c5ef414de4083476fd6b4
 ---
 {{< toc >}}
 
@@ -22,7 +22,7 @@ Betriebssystem es keine Implementierung gibt, wird **übersprungen**: Es wird ni
 Ergebnissen als übersprungen und zählt nicht als Fehlschlag. Hat kein Ziel eine passende Implementierung, wird die Ausführung
 abgelehnt.
 
-Öffnen Sie **Skriptbibliothek** im Menü, um alle Einträge mit ihren Betriebssystem-Kennzeichen, Tags und ihrer Version zu sehen.
+Öffnen Sie **Befehle → Skriptbibliothek** im Menü, um alle Einträge mit ihren Betriebssystem-Kennzeichen, Tags und ihrer Version zu sehen.
 Mit dem Suchfeld filtern Sie nach Name, Tag oder Typ.
 
 ### Einen Eintrag anlegen und bearbeiten {#create-and-edit-an-entry}
@@ -117,7 +117,7 @@ and set its url (or api.base_url)“ abgelehnt. **Switch server** setzt die in `
 
 ### Einen Eintrag ausführen {#run-an-entry}
 
-* Seite **Ausführen** oder Registerkarte **Ausführen** eines Geräts: Wählen Sie **Bibliothekseintrag**, dann den Eintrag und die
+* Seite **Ausführen** oder Registerkarte **Befehle → Ausführen** eines Geräts: Wählen Sie **Bibliothekseintrag**, dann den Eintrag und die
   Ziele, und klicken Sie auf **Ausführen**. Die Seite zeigt die aktive Version, die Betriebssysteme unter **Implementiert für**
   und wie sich die Ziele aufteilen, zum Beispiel „3 Linux, 1 Windows, 1 macOS übersprungen“. Die Ausgabe trifft live ein, wie
   bei eingegebenem Code.

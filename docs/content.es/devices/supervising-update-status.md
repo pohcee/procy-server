@@ -2,7 +2,7 @@
 title: "Estado de las actualizaciones del sistema operativo"
 weight: 50
 slug: supervising-update-status
-source_hash: 1c6893d024d044c38ff6c43f1122d5223e435e69616da4e93b844987d1513e82
+source_hash: 8e007b04ea21681ac8ba004f74d41636f13da425372c8d220e45f1cb8d494855
 ---
 {{< toc >}}
 
@@ -15,7 +15,7 @@ Esta página trata de las actualizaciones del sistema operativo. Para ver el res
 
 ## Dónde verlo {#where-to-see-it}
 
-Abre un dispositivo y ve a su pestaña **Inventario**. La tarjeta **Estado de las actualizaciones** muestra el número de actualizaciones pendientes y de
+Abre un dispositivo y ve a su pestaña **Resumen**. La tarjeta **Actualizaciones** muestra el número de actualizaciones pendientes y de
 actualizaciones de seguridad, si hay un reinicio pendiente y cuándo comprobó el cliente por última vez. También enumera cada actualización pendiente.
 
 A través de la API, cada dispositivo tiene un objeto `updates_status`:

@@ -2,7 +2,7 @@
 title: "Conectar una unidad de red"
 weight: 8
 slug: drives
-source_hash: 72118f2ccb81f81b75c4daed6a93d51221943d637763402695460da7628ba401
+source_hash: f5ae3de70ec118f7da72e95120fc8e81c49c78fc4565199e752cb26fcfddd57c
 ---
 {{< toc >}}
 
@@ -28,7 +28,7 @@ compartido](/docs/remote-access/shared-storage/).
 
 ## Conectar una unidad {#map-a-drive}
 
-1. Abre el dispositivo y su pestaña **Unidades**. **Conectar unidad**, en la parte superior de la página, también lleva allí.
+1. Abre el dispositivo y su pestaña **Archivos → Unidades**. **Conectar unidad**, en la parte superior de la página, también lleva allí.
 2. Haz clic en **Conectar como unidad** en un disco, una carpeta o una unidad compartida.
 3. Copia el comando y ejecútalo en tu equipo.
 

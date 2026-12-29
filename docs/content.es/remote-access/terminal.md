@@ -2,7 +2,7 @@
 title: "Terminal en el navegador"
 weight: 5
 slug: terminal
-source_hash: 614cf86cc6136fb38c926d576d1ac4bd7390c29f7175a93b84364a4dcc9a7b85
+source_hash: e49020e767853b84725760de4a11215920a95751cf32ef572b29b4666905ee09
 ---
 {{< toc >}}
 
@@ -49,7 +49,7 @@ aplicación](/docs/remote-access/managing-tunnels/#open-a-device-in-your-own-app
 
 ## Credenciales {#credentials}
 
-Los datos de inicio de sesión de un dispositivo están en su pestaña **Metadatos**, en la tarjeta **Credenciales**: un
+Los datos de inicio de sesión de un dispositivo están en su pestaña **Ajustes → Credenciales y metadatos**, en la tarjeta **Credenciales**: un
 nombre de usuario con una contraseña o una clave privada, o solo un nombre de usuario.
 
 | Si quieres | Necesitas |
@@ -80,7 +80,7 @@ Las versiones anteriores guardaban el nombre de usuario SSH en una entrada del [
 llamada `ssh-user`. Sigue funcionando: la usa un dispositivo sin credencial SSH. Si también hay una entrada `ssh-pass`,
 solo se usa para las personas con el permiso `vault`.
 
-Para convertirlas en una credencial, elige **Pasar a credenciales** en la pestaña Metadatos del dispositivo. Para toda
+Para convertirlas en una credencial, elige **Pasar a credenciales** en la pestaña **Ajustes → Credenciales y metadatos** del dispositivo. Para toda
 la organización, usa la API. Revisa primero el resultado de una prueba sin cambios:
 
 ```shell

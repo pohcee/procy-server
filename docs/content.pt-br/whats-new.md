@@ -2,7 +2,7 @@
 title: "Novidades do Procy"
 weight: 5
 slug: whats-new
-source_hash: 859c2c33c8bec22d9070da55cb7cd87843b3680682cdde713f87aaff18759d21
+source_hash: 8eee2696b73ee19ce1f5b846999989e387a34ae6fd833aa0aa2ec76be1f84d2e
 ---
 {{< toc >}}
 
@@ -10,6 +10,15 @@ As maiores mudanças do Procy, das mais recentes para as mais antigas. Cada uma 
 funcionando com todas as mudanças listadas aqui: quando um recurso precisa de um cliente mais novo, isso é informado.
 
 ## Dezembro de 2026 {#december-2026}
+
+### Menos itens de menu e abas de dispositivo {#fewer-menu-items-and-device-tabs}
+
+O que você usa em conjunto agora fica em um só lugar. No menu, **Comandos** reúne Executar, Agendamentos e a Biblioteca
+de scripts; **Túneis**, os túneis e a atividade deles; **Auditoria**, o log de auditoria e as Gravações; e **Uso e
+faturamento** é um único item. A página de um dispositivo tem 7 abas em vez de 12: **Arquivos** reúne o envio de arquivos,
+Unidades e Armazenamento em nuvem; **Comandos** inclui também os Agendamentos; **Configurações** contém as credenciais e os
+metadados do dispositivo; e **Visão geral** mostra o que a aba Inventário mostrava. O console do operador e a página
+Configurações estão organizados da mesma forma. Links e favoritos antigos continuam funcionando.
 
 ### Backups: copiar os backups que os dispositivos fazem e manter um por semana (beta) {#backups-copy-the-backups-that-devices-make-and-keep-one-per-week-beta}
 

@@ -2,7 +2,7 @@
 title: "Atividade dos túneis"
 weight: 60
 slug: tunnel-activity
-source_hash: 55c5e50437a01585dbcf41de346aa873bb63665ca7ac4b0fdbba1b1d3e46a927
+source_hash: 389b11e9ae4af94be4a3cd0b2c926c2ac86c92b8de27fd0ea2c416d09d3e5843
 ---
 {{< toc >}}
 
@@ -74,7 +74,7 @@ Somente endereços, portas, nomes de usuário, contagens e horários são regist
 
 ## Na interface web {#in-the-web-interface}
 
-Usuários com a permissão de **log de auditoria** encontram **Atividade dos túneis** nas configurações, ao lado do log de auditoria. Ela mostra as últimas 24 horas (conexões, tentativas negadas, falhas, conexões ativas agora e origens desconhecidas), as conexões por servidor e a lista de conexões, com filtros por dispositivo, túnel, resultado, estado, servidor, origem e pessoa. Uma conexão pelo `procy` mostra a pessoa no lugar da porta pública, e se foi criptografada até o dispositivo. Origens desconhecidas e negações ficam em destaque.
+Usuários com a permissão de **log de auditoria** encontram **Atividade dos túneis** no menu, em **Túneis**. Ela mostra as últimas 24 horas (conexões, tentativas negadas, falhas, conexões ativas agora e origens desconhecidas), as conexões por servidor e a lista de conexões, com filtros por dispositivo, túnel, resultado, estado, servidor, origem e pessoa. Uma conexão pelo `procy` mostra a pessoa no lugar da porta pública, e se foi criptografada até o dispositivo. Origens desconhecidas e negações ficam em destaque.
 
 A página **Túneis** e a lista de túneis de cada dispositivo marcam os túneis sem ACL como **Aberto a qualquer endereço**. Dê uma ACL a esses túneis (veja [gerenciar túneis](/docs/remote-access/managing-tunnels/)), a menos que eles realmente precisem ser acessíveis de qualquer lugar.
 

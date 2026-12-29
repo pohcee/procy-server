@@ -2,7 +2,7 @@
 title: "Tags e rótulos de dispositivos"
 weight: 40
 slug: attributes
-source_hash: bc1548440a0db43a45b53070c983a003550cd85e9b8a78477580df53f636cd19
+source_hash: 4016f3af899002e0e73b928545e94fce2f2596702b30b6207066ed8d70bd279e
 ---
 {{< toc >}}
 
@@ -19,7 +19,7 @@ depois disso, você os altera no site ou pela API, esteja o dispositivo online o
 
 ## Na interface web {#in-the-web-interface}
 
-Abra o dispositivo, vá até a aba **Inventário** e escolha **Editar** no cartão **Tags e rótulos**. Ali você pode adicionar, alterar
+Abra o dispositivo, vá até a aba **Visão geral** e escolha **Editar** no cartão **Tags e rótulos**. Ali você pode adicionar, alterar
 e remover tags e rótulos, também enquanto o dispositivo está offline.
 
 A alteração vale na hora, por exemplo para definir em quais grupos de dispositivos o dispositivo está. Quando o dispositivo está online, o Procy

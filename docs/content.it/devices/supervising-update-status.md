@@ -2,7 +2,7 @@
 title: "Stato degli aggiornamenti del sistema operativo"
 weight: 50
 slug: supervising-update-status
-source_hash: 1c6893d024d044c38ff6c43f1122d5223e435e69616da4e93b844987d1513e82
+source_hash: 8e007b04ea21681ac8ba004f74d41636f13da425372c8d220e45f1cb8d494855
 ---
 {{< toc >}}
 
@@ -16,7 +16,7 @@ Procy stesso, esegui `procy service update --status` sul dispositivo (vedi
 
 ## Dove vederlo {#where-to-see-it}
 
-Apri un dispositivo e vai alla sua scheda **Inventario**. La scheda **Stato degli aggiornamenti** mostra il numero di
+Apri un dispositivo e vai alla sua scheda **Panoramica**. La scheda **Aggiornamenti** mostra il numero di
 aggiornamenti e di aggiornamenti di sicurezza in sospeso, se è in sospeso un riavvio e quando il client ha effettuato
 l’ultimo controllo. Elenca anche ogni aggiornamento in sospeso.
 

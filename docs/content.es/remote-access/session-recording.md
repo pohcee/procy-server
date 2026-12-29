@@ -2,7 +2,7 @@
 title: "Grabar terminales y escritorios remotos"
 weight: 7
 slug: session-recording
-source_hash: bdfc8c98e06c89447f1a6e4e75b379bc1e852014d2905edb7fe29e8c9106ac05
+source_hash: 0324b151d3d0a12799e6aecde7b8ff4dd20d3be88b44da4dc77071c90bfeef4f
 ---
 {{< toc >}}
 
@@ -136,7 +136,7 @@ activadas para todas las organizaciones.
 
 ## Reproducir {#replaying}
 
-**Grabaciones**, en el menú, las enumera de la más reciente a la más antigua, con el dispositivo, quién lo usó y con qué
+**Auditoría → Grabaciones**, en el menú, las enumera de la más reciente a la más antigua, con el dispositivo, quién lo usó y con qué
 cuenta, cuándo, cuánto duró y cuánto ocupa. Abre una para reproducirla: reproducir, pausar, de 1× a 8×, saltar pausas
 largas e ir a cualquier punto. La reproducción de un escritorio empieza por la imagen completa anterior al punto al que
 vas.

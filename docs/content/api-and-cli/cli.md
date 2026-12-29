@@ -81,7 +81,7 @@ the server's message, such as "NAME doesn't accept connections from people's pro
 setting).", and stop with exit code 2. Nothing else is tried.
 
 The SSH username comes from the device's default SSH [credential](/docs/remote-access/terminal/#credentials); add one on
-the device's Meta-data tab. Without one, the device's `ssh-user` vault entry is used, then the username of its RDP
+the device's **Settings → Credentials & meta-data** tab. Without one, the device's `ssh-user` vault entry is used, then the username of its RDP
 credential: a Windows device needs no SSH credential. Only the username is read: authenticate to SSH as usual, for
 example with your SSH key.
 
@@ -410,4 +410,4 @@ procy credentials client-01
 * **Client is not connected:** the device is offline.
 * **A proxy, or TLS inspection:** set `HTTPS_PROXY`, and `PROCY_CA_FILE` for a proxy with its own certificate; see
   [proxies](/docs/remote-access/connecting-with-procy/#proxies).
-* **No SSH username for the device:** add an SSH credential, or on Windows an RDP one, on the device's Meta-data tab.
+* **No SSH username for the device:** add an SSH credential, or on Windows an RDP one, on the device's **Settings → Credentials & meta-data** tab.

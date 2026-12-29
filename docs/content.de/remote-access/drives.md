@@ -2,7 +2,7 @@
 title: "Ein Netzlaufwerk verbinden"
 weight: 8
 slug: drives
-source_hash: 72118f2ccb81f81b75c4daed6a93d51221943d637763402695460da7628ba401
+source_hash: f5ae3de70ec118f7da72e95120fc8e81c49c78fc4565199e752cb26fcfddd57c
 ---
 {{< toc >}}
 
@@ -27,7 +27,7 @@ Organisation als Laufwerk öffnet, ohne ein Gerät dazwischen, siehe [Gemeinsame
 
 ## Ein Laufwerk verbinden {#map-a-drive}
 
-1. Öffnen Sie das Gerät und seinen Tab **Laufwerke**. Auch **Laufwerk verbinden** oben auf der Seite führt dorthin.
+1. Öffnen Sie das Gerät und seinen Tab **Dateien → Laufwerke**. Auch **Laufwerk verbinden** oben auf der Seite führt dorthin.
 2. Klicken Sie bei einem Datenträger, einem Ordner oder einem freigegebenen Laufwerk auf **Als Laufwerk verbinden**.
 3. Kopieren Sie den Befehl und führen Sie ihn auf Ihrem Computer aus.
 

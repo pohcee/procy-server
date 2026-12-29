@@ -2,7 +2,7 @@
 title: "Profili dei dispositivi"
 weight: 32
 slug: device-profiles
-source_hash: 1db5ab255e8018205f887b676308a46122e25670eea86408b19354f71f214677
+source_hash: a19fda4482d76cd41352aac0b511994c2b4f0fdd4ac2e327a5658c1959eef6a7
 ---
 {{< toc >}}
 
@@ -115,7 +115,7 @@ un’altra copia o unità usa già quella cartella. Resta la stessa se in seguit
 Una cartella in cui un dispositivo ha scritto resta di quel dispositivo, anche se lo togli dal profilo o lo elimini. Un altro
 dispositivo con lo stesso nome riceve una cartella con un numero, quindi i suoi file non si mescolano mai con quelli del primo.
 
-Sono normali copie e unità cloud: ognuna è nella scheda **Archiviazione cloud** del suo dispositivo, dove puoi anche eseguire o
+Sono normali copie e unità cloud: ognuna è nella scheda **File → Archiviazione cloud** del suo dispositivo, dove puoi anche eseguire o
 mettere in pausa una copia. Le modifichi e le elimini solo nel profilo. Quelle di più profili si sommano, e quelle che hai creato tu
 restano come sono.
 
@@ -151,7 +151,7 @@ Il profilo non dice quando vengono eseguiti i backup. Dopo aver salvato il profi
 dispositivi del profilo.
 
 Ogni dispositivo con il client Procy 0.50.0 o successivo riceve un backup. Sono backup normali: ciascuno è nella pagina
-**Backup** e nella scheda **Archiviazione cloud** del suo dispositivo, dove puoi anche eseguirlo e metterlo in pausa. Li
+**Backup** e nella scheda **File → Archiviazione cloud** del suo dispositivo, dove puoi anche eseguirlo e metterlo in pausa. Li
 modifichi ed elimini solo nel profilo.
 
 {{< hint type=important >}}

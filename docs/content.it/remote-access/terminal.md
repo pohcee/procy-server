@@ -2,7 +2,7 @@
 title: "Terminale nel browser"
 weight: 5
 slug: terminal
-source_hash: 614cf86cc6136fb38c926d576d1ac4bd7390c29f7175a93b84364a4dcc9a7b85
+source_hash: e49020e767853b84725760de4a11215920a95751cf32ef572b29b4666905ee09
 ---
 {{< toc >}}
 
@@ -30,7 +30,7 @@ Scegli **Apri nella mia app SSH** nello stesso menu. Procy apre un tunnel per il
 
 ## Credenziali {#credentials}
 
-I dati di accesso di un dispositivo si trovano nella sua scheda **Metadati**, nel riquadro **Credenziali**: un nome utente con una password o una chiave privata, oppure solo un nome utente.
+I dati di accesso di un dispositivo si trovano nella sua scheda **Impostazioni → Credenziali e metadati**, nel riquadro **Credenziali**: un nome utente con una password o una chiave privata, oppure solo un nome utente.
 
 | Se vuoi | Ti servono |
 | --- | --- |
@@ -52,7 +52,7 @@ Chi controlla il dispositivo può intercettare una password inviata al dispositi
 
 Le versioni precedenti conservavano il nome utente SSH in una voce della [cassaforte](/docs/automation/vault/) chiamata `ssh-user`. Funziona ancora: un dispositivo senza credenziale SSH la usa. Se c’è anche una voce `ssh-pass`, viene usata solo per le persone con il permesso `vault`.
 
-Per trasformarle in una credenziale, scegli **Sposta nelle credenziali** nella scheda Metadati del dispositivo. Per l’intera organizzazione, usa l’API. Esamina prima il risultato di una prova a vuoto:
+Per trasformarle in una credenziale, scegli **Sposta nelle credenziali** nella scheda **Impostazioni → Credenziali e metadati** del dispositivo. Per l’intera organizzazione, usa l’API. Esamina prima il risultato di una prova a vuoto:
 
 ```shell
 curl -s -u "$CREDS" -X POST "$PROCY/credentials/convert-legacy" \

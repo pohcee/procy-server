@@ -10,6 +10,14 @@ working with every change listed here: where a feature needs a newer client, it 
 
 ## December 2026
 
+### Fewer menu items and device tabs
+
+What you use together now shares one place. In the menu, **Run** holds Execute, Schedules and the Script library;
+**Tunnels** holds the tunnels and their activity; **Audit** holds the audit log and Recordings; **Usage & billing** is one
+item. A device's page has 7 tabs instead of 12: **Files** holds uploads, Drives and Cloud storage; **Run** holds Schedules;
+**Settings** holds the device's credentials and meta-data; **Overview** shows what the Inventory tab did. The operator
+console and the Settings page are grouped the same way. Old links and bookmarks keep working.
+
 ### Backups: copy the backups that devices make, and keep one per week (beta)
 
 The new **Backups** section copies the newest backup that a device already makes into a folder, such as a nightly

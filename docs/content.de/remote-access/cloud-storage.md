@@ -2,7 +2,7 @@
 title: "Cloud-Speicher"
 weight: 8
 slug: cloud-storage
-source_hash: 0ad080be4dcff6ff6ccb4ccea79c0e57cad1afed6e6aecdcb2bcd390fdc87e44
+source_hash: 857f04d41eae580312cb3401fce77945e1f241e7a897bb1013985be8c9f17628
 ---
 {{< toc >}}
 
@@ -21,7 +21,7 @@ Cloud-Speicher verbindet ein Gerät mit einem Bucket in Ihrem eigenen Google Clo
   Bucket ist. Programme auf dem Gerät öffnen und speichern Dateien dort wie auf einer lokalen Festplatte. Ein Cache auf
   der Festplatte des Geräts hält das Speichern schnell.
 
-Beides richten Sie auf der Website ein, auf dem Tab **Cloud-Speicher** des Geräts. Die Arbeit erledigt das Gerät. Um vielen Geräten
+Beides richten Sie auf der Website ein, auf dem Tab **Dateien → Cloud-Speicher** des Geräts. Die Arbeit erledigt das Gerät. Um vielen Geräten
 auf einmal dieselben Kopien und Cloud-Laufwerke zu geben, verwenden Sie ein [Geräteprofil](/docs/devices/device-profiles/#cloud-storage).
 
 Um die Backups zu kopieren, die ein Gerät bereits erstellt, und eines pro Woche zu behalten, siehe
@@ -220,7 +220,7 @@ Speicher](/docs/remote-access/shared-storage/) kann nicht an einem solchen Speic
 
 ## Kopien {#copies}
 
-Öffnen Sie das Gerät und seinen Tab **Cloud-Speicher** und klicken Sie auf **Kopie hinzufügen**.
+Öffnen Sie das Gerät und seinen Tab **Dateien → Cloud-Speicher** und klicken Sie auf **Kopie hinzufügen**.
 
 | Einstellung | Auswahl | Voreinstellung |
 | --- | --- | --- |
@@ -397,7 +397,7 @@ neben dem Procy-Client, das die Installationsprogramme dort ablegen. Siehe [die
 Geräteseite](/docs/devices/cloud-storage/#cloud-drives).
 {{< /hint >}}
 
-Öffnen Sie das Gerät und seinen Tab **Cloud-Speicher** und klicken Sie auf **Cloud-Laufwerk hinzufügen**.
+Öffnen Sie das Gerät und seinen Tab **Dateien → Cloud-Speicher** und klicken Sie auf **Cloud-Laufwerk hinzufügen**.
 
 | Einstellung | Auswahl | Voreinstellung |
 | --- | --- | --- |

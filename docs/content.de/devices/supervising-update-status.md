@@ -2,7 +2,7 @@
 title: "Betriebssystem-Updates und Patch-Stand überwachen"
 weight: 50
 slug: supervising-update-status
-source_hash: 1c6893d024d044c38ff6c43f1122d5223e435e69616da4e93b844987d1513e82
+source_hash: 8e007b04ea21681ac8ba004f74d41636f13da425372c8d220e45f1cb8d494855
 ---
 {{< toc >}}
 
@@ -15,7 +15,7 @@ mit `procy service update --status` auf dem Gerät (siehe [Clients aktualisieren
 
 ## Wo Sie den Status sehen {#where-to-see-it}
 
-Öffnen Sie ein Gerät und wechseln Sie zu seiner Registerkarte **Inventar**. Die Karte **Update-Status** zeigt die Anzahl der
+Öffnen Sie ein Gerät und wechseln Sie zu seiner Registerkarte **Übersicht**. Die Karte **Updates** zeigt die Anzahl der
 ausstehenden Updates und Sicherheitsupdates, ob ein Neustart aussteht und wann der Client zuletzt geprüft hat. Außerdem
 listet sie jedes ausstehende Update auf.
 

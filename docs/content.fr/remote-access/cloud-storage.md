@@ -2,7 +2,7 @@
 title: "Stockage cloud"
 weight: 8
 slug: cloud-storage
-source_hash: 0ad080be4dcff6ff6ccb4ccea79c0e57cad1afed6e6aecdcb2bcd390fdc87e44
+source_hash: 857f04d41eae580312cb3401fce77945e1f241e7a897bb1013985be8c9f17628
 ---
 {{< toc >}}
 
@@ -21,7 +21,7 @@ Le stockage cloud relie un appareil à un bucket de votre propre Google Cloud St
   programmes de l’appareil y ouvrent et y enregistrent des fichiers comme sur un disque local. Un cache sur le disque de
   l’appareil garde l’enregistrement rapide.
 
-Les deux se configurent sur le site web, dans l’onglet **Stockage cloud** de l’appareil. C’est l’appareil qui fait le travail. Pour
+Les deux se configurent sur le site web, dans l’onglet **Fichiers → Stockage cloud** de l’appareil. C’est l’appareil qui fait le travail. Pour
 donner les mêmes copies et lecteurs cloud à de nombreux appareils à la fois, utilisez un [profil d’appareils](/docs/devices/device-profiles/#cloud-storage).
 
 Pour copier les sauvegardes qu’un appareil fait déjà, et en garder une par semaine, voir
@@ -221,7 +221,7 @@ partagé](/docs/remote-access/shared-storage/) ne peut pas être dans un emplace
 
 ## Copies {#copies}
 
-Ouvrez l’appareil, puis son onglet **Stockage cloud**, et cliquez sur **Ajouter la copie**.
+Ouvrez l’appareil, puis son onglet **Fichiers → Stockage cloud**, et cliquez sur **Ajouter la copie**.
 
 | Réglage | Choix | Par défaut |
 | --- | --- | --- |
@@ -398,7 +398,7 @@ Les lecteurs cloud fonctionnent sur les appareils Linux (amd64 et arm64) et Wind
 appareil](/docs/devices/cloud-storage/#cloud-drives).
 {{< /hint >}}
 
-Ouvrez l’appareil, puis son onglet **Stockage cloud**, et cliquez sur **Ajouter un lecteur cloud**.
+Ouvrez l’appareil, puis son onglet **Fichiers → Stockage cloud**, et cliquez sur **Ajouter un lecteur cloud**.
 
 | Réglage | Choix | Par défaut |
 | --- | --- | --- |

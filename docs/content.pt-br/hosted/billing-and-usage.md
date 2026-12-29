@@ -2,7 +2,7 @@
 title: "Faturamento, planos e uso"
 weight: 50
 slug: billing-and-usage
-source_hash: d2b9c4523b1b5f0531b8c1989a3bd60992d1235bb60e3de405ca3f583fd88c36
+source_hash: d58ff828478d1c59e258f7844155590b10a4e3f45f07a58845d7573996553097
 ---
 {{< toc >}}
 
@@ -65,7 +65,7 @@ Quando o teste termina:
 
 Os pagamentos passam pela [Stripe](https://stripe.com). O Procy nunca vê os dados do seu cartão.
 
-Abra **Faturamento** na navegação. Ali você pode:
+Abra **Uso e faturamento → Faturamento** na navegação. Ali você pode:
 
 - **Adicionar forma de pagamento**: abre o checkout da Stripe. Quando ele termina, a sua assinatura começa.
 - **Alterar plano**: digite o ID do plano da tabela de preços, por exemplo `team`. O plano e os limites dele mudam
@@ -108,7 +108,7 @@ Pagar a fatura em atraso restaura tudo na hora.
 
 ## A página Uso {#the-usage-page}
 
-**Uso**, na navegação, mostra o que a sua organização usou em um mês. Escolha o mês no topo. Ela é atualizada
+**Uso e faturamento → Uso**, na navegação, mostra o que a sua organização usou em um mês. Escolha o mês no topo. Ela é atualizada
 a cada poucos minutos.
 
 - **Transferência**: transferência de túneis e envios, em relação à sua franquia.

@@ -2,7 +2,7 @@
 title: "Neuigkeiten in Procy"
 weight: 5
 slug: whats-new
-source_hash: 859c2c33c8bec22d9070da55cb7cd87843b3680682cdde713f87aaff18759d21
+source_hash: 8eee2696b73ee19ce1f5b846999989e387a34ae6fd833aa0aa2ec76be1f84d2e
 ---
 {{< toc >}}
 
@@ -11,6 +11,15 @@ Clients und Geräte funktionieren mit jeder hier aufgeführten Änderung weiter:
 steht das dabei.
 
 ## Dezember 2026 {#december-2026}
+
+### Weniger Menüpunkte und Geräte-Tabs {#fewer-menu-items-and-device-tabs}
+
+Was Sie zusammen verwenden, steht jetzt an einer Stelle. Im Menü enthält **Befehle** Ausführen, Zeitpläne und die
+Skriptbibliothek, **Tunnel** die Tunnel und ihre Aktivität, **Audit** das Audit-Protokoll und die Aufzeichnungen, und
+**Nutzung und Abrechnung** ist ein Punkt. Die Seite eines Geräts hat 7 statt 12 Tabs: **Dateien** enthält das Hochladen,
+Laufwerke und Cloud-Speicher, **Befehle** auch die Zeitpläne, **Einstellungen** die Zugangsdaten und Metadaten des Geräts,
+und die **Übersicht** zeigt, was auf dem Tab „Inventar“ stand. Die Betreiberkonsole und die Seite „Einstellungen“ sind
+ebenso gegliedert. Alte Links und Lesezeichen funktionieren weiter.
 
 ### Backups: Backups der Geräte kopieren und eines pro Woche behalten (Beta) {#backups-copy-the-backups-that-devices-make-and-keep-one-per-week-beta}
 

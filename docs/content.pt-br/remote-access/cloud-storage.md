@@ -2,7 +2,7 @@
 title: "Armazenamento em nuvem"
 weight: 8
 slug: cloud-storage
-source_hash: 0ad080be4dcff6ff6ccb4ccea79c0e57cad1afed6e6aecdcb2bcd390fdc87e44
+source_hash: 857f04d41eae580312cb3401fce77945e1f241e7a897bb1013985be8c9f17628
 ---
 {{< toc >}}
 
@@ -21,7 +21,7 @@ O armazenamento em nuvem conecta um dispositivo a um bucket do seu próprio Goog
   do dispositivo abrem e salvam arquivos ali como em um disco local. Um cache no disco do dispositivo mantém o
   salvamento rápido.
 
-As duas coisas são configuradas no site, na aba **Armazenamento em nuvem** do dispositivo. O dispositivo faz o trabalho. Para
+As duas coisas são configuradas no site, na aba **Arquivos → Armazenamento em nuvem** do dispositivo. O dispositivo faz o trabalho. Para
 dar as mesmas cópias e unidades na nuvem a muitos dispositivos de uma vez, use um [perfil de dispositivos](/docs/devices/device-profiles/#cloud-storage).
 
 Para copiar os backups que um dispositivo já faz, e manter um por semana, veja [backups](/docs/devices/backups/). Uma
@@ -215,7 +215,7 @@ compartilhado](/docs/remote-access/shared-storage/) não pode ficar em um local 
 
 ## Cópias {#copies}
 
-Abra o dispositivo, a aba **Armazenamento em nuvem** dele, e clique em **Adicionar cópia**.
+Abra o dispositivo, a aba **Arquivos → Armazenamento em nuvem** dele, e clique em **Adicionar cópia**.
 
 | Configuração | Opções | Padrão |
 | --- | --- | --- |
@@ -390,7 +390,7 @@ As unidades na nuvem funcionam em dispositivos Linux (amd64 e arm64) e Windows. 
 lado do cliente Procy, que os instaladores colocam ali. Veja [o lado do dispositivo](/docs/devices/cloud-storage/#cloud-drives).
 {{< /hint >}}
 
-Abra o dispositivo, a aba **Armazenamento em nuvem** dele, e clique em **Adicionar unidade na nuvem**.
+Abra o dispositivo, a aba **Arquivos → Armazenamento em nuvem** dele, e clique em **Adicionar unidade na nuvem**.
 
 | Configuração | Opções | Padrão |
 | --- | --- | --- |

@@ -2,7 +2,7 @@
 title: "Stockage partagé"
 weight: 8
 slug: shared-storage
-source_hash: 932ab47db08115db33ab0f355b21599c8c24e97be7bde05c2b0e61db86609e07
+source_hash: 58a97f9edd53cecd1b15f7df0e499346ae9a67e9ffbb61eb2b6ba6f691d385fe
 ---
 {{< toc >}}
 
@@ -235,7 +235,7 @@ entre-temps.
 ## Copies et lecteurs cloud sur les appareils {#copies-and-cloud-drives-on-devices}
 
 Les appareils copient dans le stockage partagé avec les copies du stockage cloud. Ouvrez l’appareil, puis son onglet
-**Stockage cloud**, cliquez sur **Ajouter la copie**, et choisissez le stockage partagé (il porte le nom que vous lui
+**Fichiers → Stockage cloud**, cliquez sur **Ajouter la copie**, et choisissez le stockage partagé (il porte le nom que vous lui
 avez donné) sous **Vers**. Son dossier par défaut est `devices/<nom de l’appareil>/<dernière partie du dossier>/` : chaque
 appareil copie donc dans son propre dossier. Tous les sens fonctionnent : Envoyer, Télécharger et Dans les deux sens.
 Un appareil peut aussi avoir le stockage partagé, ou un dossier à l’intérieur, comme **lecteur cloud**.

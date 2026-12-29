@@ -2,7 +2,7 @@
 title: "Geräteprofile"
 weight: 32
 slug: device-profiles
-source_hash: 1db5ab255e8018205f887b676308a46122e25670eea86408b19354f71f214677
+source_hash: a19fda4482d76cd41352aac0b511994c2b4f0fdd4ac2e327a5658c1959eef6a7
 ---
 {{< toc >}}
 
@@ -116,7 +116,7 @@ Ein Ordner, in den ein Gerät geschrieben hat, bleibt der Ordner dieses Geräts,
 löschen. Ein anderes Gerät mit demselben Namen erhält einen Ordner mit einer Nummer und vermischt seine Dateien so nie mit
 denen des ersten.
 
-Es sind gewöhnliche Kopien und Cloud-Laufwerke: Jedes steht auf dem Tab **Cloud-Speicher** seines Geräts, wo Sie eine Kopie
+Es sind gewöhnliche Kopien und Cloud-Laufwerke: Jedes steht auf dem Tab **Dateien → Cloud-Speicher** seines Geräts, wo Sie eine Kopie
 auch starten oder pausieren können. Ändern und löschen können Sie sie nur im Profil. Die von mehreren Profilen kommen zusammen,
 und die, die Sie selbst angelegt haben, bleiben, wie sie sind.
 
@@ -151,7 +151,7 @@ einen Zeitplan vom Typ **Backup** dafür hinzu: Wählen Sie unter **Was ausgefü
 auf allen Geräten des Profils.
 
 Jedes Gerät, dessen Procy-Client 0.50.0 oder neuer ist, erhält ein Backup. Das sind gewöhnliche Backups: Jedes steht auf
-der Seite **Backups** und auf dem Tab **Cloud-Speicher** seines Geräts, wo Sie es auch ausführen und pausieren
+der Seite **Backups** und auf dem Tab **Dateien → Cloud-Speicher** seines Geräts, wo Sie es auch ausführen und pausieren
 können. Ändern und löschen können Sie sie nur im Profil.
 
 {{< hint type=important >}}

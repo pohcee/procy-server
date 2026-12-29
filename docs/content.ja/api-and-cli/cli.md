@@ -2,7 +2,7 @@
 title: "procy-cli：ターミナルからデバイスに接続するコマンドラインツール"
 weight: 20
 slug: cli
-source_hash: bbb4dddca41de3c99564ace8654c56975a2ae4b005d8aa27e4918597ad1840a9
+source_hash: 8f80166a2ca7fcd3810790ff1d651737468ded647d73d032598dcebd687052af
 ---
 {{< toc >}}
 
@@ -70,7 +70,7 @@ sign-in, and public ports are off in your organization. Ask an administrator.」
 デバイスは接続を拒否できます（[デバイスが受け入れるもの](/docs/devices/install-and-run-a-client/#what-the-device-accepts)をご覧ください）。その場合、コマンドは「NAME doesn't accept connections from people's
 procy (its [connections] accept_people setting).」のようなサーバーのメッセージを表示し、終了コード2で停止します。ほかの方法は試しません。
 
-SSHのユーザー名は、デバイスの既定のSSH[認証情報](/docs/remote-access/terminal/#credentials)から取得されます。デバイスのメタデータタブで追加してください。ない場合は、デバイスの保管庫の `ssh-user` 項目、次にRDPの認証情報のユーザー名が使われます。WindowsデバイスにはSSHの認証情報は不要です。読み取られるのはユーザー名だけです。SSHへの認証は、SSH鍵など通常の方法で行います。
+SSHのユーザー名は、デバイスの既定のSSH[認証情報](/docs/remote-access/terminal/#credentials)から取得されます。デバイスの **設定 → 認証情報とメタデータ** タブで追加してください。ない場合は、デバイスの保管庫の `ssh-user` 項目、次にRDPの認証情報のユーザー名が使われます。WindowsデバイスにはSSHの認証情報は不要です。読み取られるのはユーザー名だけです。SSHへの認証は、SSH鍵など通常の方法で行います。
 
 ## コマンド {#commands}
 
@@ -357,4 +357,4 @@ procy credentials client-01
 * **Unable to find exact match for client：** 名前がどのデバイスにも一致しないか、複数のデバイスに一致します。`procy-clients` で確認してください。
 * **Client is not connected：** デバイスがオフラインです。
 * **プロキシ、またはTLSインスペクション：** `HTTPS_PROXY` を設定し、独自の証明書を持つプロキシの場合は `PROCY_CA_FILE` も設定します。[プロキシ](/docs/remote-access/connecting-with-procy/#proxies)をご覧ください。
-* **デバイスにSSHのユーザー名がない：** デバイスのメタデータタブで、SSHの認証情報（WindowsではRDPの認証情報）を追加してください。
+* **デバイスにSSHのユーザー名がない：** デバイスの **設定 → 認証情報とメタデータ** タブで、SSHの認証情報（WindowsではRDPの認証情報）を追加してください。

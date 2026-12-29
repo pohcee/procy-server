@@ -2,7 +2,7 @@
 title: "Facturación y uso"
 weight: 50
 slug: billing-and-usage
-source_hash: d2b9c4523b1b5f0531b8c1989a3bd60992d1235bb60e3de405ca3f583fd88c36
+source_hash: d58ff828478d1c59e258f7844155590b10a4e3f45f07a58845d7573996553097
 ---
 {{< toc >}}
 
@@ -65,7 +65,7 @@ Cuando termina la prueba:
 
 Los pagos se gestionan a través de [Stripe](https://stripe.com). Procy nunca ve los datos de tu tarjeta.
 
-Abre **Facturación** en la navegación. Desde ahí puedes:
+Abre **Uso y facturación → Facturación** en la navegación. Desde ahí puedes:
 
 - **Añadir método de pago**: abre el pago de Stripe. Cuando se completa, empieza tu suscripción.
 - **Cambiar de plan**: escribe el ID del plan que aparece en la lista de precios, por ejemplo `team`. El plan y sus límites cambian
@@ -108,7 +108,7 @@ Pagar la factura vencida lo restablece todo al instante.
 
 ## La página Uso {#the-usage-page}
 
-**Uso**, en la navegación, muestra lo que tu organización consumió en un mes. Elige el mes en la parte superior. Se actualiza
+**Uso y facturación → Uso**, en la navegación, muestra lo que tu organización consumió en un mes. Elige el mes en la parte superior. Se actualiza
 cada pocos minutos.
 
 - **Transferencia**: transferencia de túneles y subidas, frente a lo incluido en tu plan.

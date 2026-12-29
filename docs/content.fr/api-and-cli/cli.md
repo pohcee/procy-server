@@ -2,7 +2,7 @@
 title: "procy-cli : la ligne de commande de Procy"
 weight: 20
 slug: cli
-source_hash: bbb4dddca41de3c99564ace8654c56975a2ae4b005d8aa27e4918597ad1840a9
+source_hash: 8f80166a2ca7fcd3810790ff1d651737468ded647d73d032598dcebd687052af
 ---
 {{< toc >}}
 
@@ -83,7 +83,7 @@ le message du serveur, par exemple « NAME doesn’t accept connections from pe
 setting). », et s’arrêtent avec le code de sortie 2. Rien d’autre n’est tenté.
 
 Le nom d’utilisateur SSH provient des [identifiants](/docs/remote-access/terminal/#credentials) SSH par défaut de l’appareil ; ajoutez-en dans
-l’onglet Métadonnées de l’appareil. À défaut, l’entrée de coffre-fort `ssh-user` de l’appareil est utilisée, puis le nom d’utilisateur de ses
+l’onglet **Paramètres → Identifiants et métadonnées** de l’appareil. À défaut, l’entrée de coffre-fort `ssh-user` de l’appareil est utilisée, puis le nom d’utilisateur de ses
 identifiants RDP : un appareil Windows n’a pas besoin d’identifiants SSH. Seul le nom d’utilisateur est lu : authentifiez-vous auprès de SSH comme d’habitude, par
 exemple avec votre clé SSH.
 
@@ -414,4 +414,4 @@ procy credentials client-01
 * **Client is not connected :** l’appareil est hors ligne.
 * **Un proxy, ou de l’inspection TLS :** définissez `HTTPS_PROXY`, et `PROCY_CA_FILE` pour un proxy disposant de son propre certificat ; voir
   [proxys](/docs/remote-access/connecting-with-procy/#proxies).
-* **Aucun nom d’utilisateur SSH pour l’appareil :** ajoutez des identifiants SSH, ou sous Windows des identifiants RDP, dans l’onglet Métadonnées de l’appareil.
+* **Aucun nom d’utilisateur SSH pour l’appareil :** ajoutez des identifiants SSH, ou sous Windows des identifiants RDP, dans l’onglet **Paramètres → Identifiants et métadonnées** de l’appareil.

@@ -2,7 +2,7 @@
 title: "Mappare un’unità di rete"
 weight: 8
 slug: drives
-source_hash: 72118f2ccb81f81b75c4daed6a93d51221943d637763402695460da7628ba401
+source_hash: f5ae3de70ec118f7da72e95120fc8e81c49c78fc4565199e752cb26fcfddd57c
 ---
 {{< toc >}}
 
@@ -24,7 +24,7 @@ come unità, senza un dispositivo in mezzo, vedi l’[archiviazione condivisa](/
 
 ## Mappare un’unità {#map-a-drive}
 
-1. Apri il dispositivo e la sua scheda **Unità**. Ci porta anche **Mappa unità** in cima alla pagina.
+1. Apri il dispositivo e la sua scheda **File → Unità**. Ci porta anche **Mappa unità** in cima alla pagina.
 2. Fai clic su **Mappa come unità** su un disco, una cartella o un’unità condivisa.
 3. Copia il comando ed eseguilo sul tuo computer.
 

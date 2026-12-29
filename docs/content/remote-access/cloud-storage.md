@@ -18,7 +18,7 @@ Cloud storage connects a device to a bucket in your own Google Cloud Storage. It
 * **Cloud drives.** Make a drive letter or a folder on the device whose contents are a bucket. Programs on the device
   open and save files there as on a local disk. A cache on the device's disk keeps saving fast.
 
-Both are set up on the website, on the device's **Cloud storage** tab. The device does the work. To give many devices the
+Both are set up on the website, on the device's **Files → Cloud storage** tab. The device does the work. To give many devices the
 same copies and cloud drives at once, use a [device profile](/docs/devices/device-profiles/#cloud-storage).
 
 To copy the backups that a device already makes, and keep one per week, see [backups](/docs/devices/backups/). A copy
@@ -206,7 +206,7 @@ add-only location.
 
 ## Copies
 
-Open the device, its **Cloud storage** tab, and click **Add copy**.
+Open the device, its **Files → Cloud storage** tab, and click **Add copy**.
 
 | Setting | Choices | Default |
 | --- | --- | --- |
@@ -368,7 +368,7 @@ Cloud drives work on Linux (amd64 and arm64) and Windows devices. They need the 
 client, which the installers put there. See [the device side](/docs/devices/cloud-storage/#cloud-drives).
 {{< /hint >}}
 
-Open the device, its **Cloud storage** tab, and click **Add cloud drive**.
+Open the device, its **Files → Cloud storage** tab, and click **Add cloud drive**.
 
 | Setting | Choices | Default |
 | --- | --- | --- |

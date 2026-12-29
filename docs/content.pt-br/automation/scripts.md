@@ -2,7 +2,7 @@
 title: "Scripts remotos e a biblioteca de scripts"
 weight: 20
 slug: scripts
-source_hash: bd14a3c041fe3ea8cd11d16b49e54071da11369803883c9ddabbe10b01f0ff60
+source_hash: 954cdddf1b75c9be00b6c996660b9bc6f8b3b235fd2c5ef414de4083476fd6b4
 ---
 {{< toc >}}
 
@@ -21,7 +21,7 @@ Quando você executa um item, cada dispositivo executa a implementação para o 
 **ignorado**: nada é enviado a ele, ele aparece como ignorado nos resultados e não conta como falha. Se nenhum
 destino tiver uma implementação correspondente, a execução é recusada.
 
-Abra **Biblioteca de scripts** no menu para ver todos os itens, com os selos de SO, as tags e a versão. Use a caixa de pesquisa para
+Abra **Comandos → Biblioteca de scripts** no menu para ver todos os itens, com os selos de SO, as tags e a versão. Use a caixa de pesquisa para
 filtrar por nome, tag ou tipo.
 
 ### Criar e editar um item {#create-and-edit-an-entry}
@@ -110,7 +110,7 @@ O **Switch server** define os endereços listados em `[server] url`. Veja [parea
 
 ### Executar um item {#run-an-entry}
 
-* Página **Executar** ou aba **Executar** de um dispositivo: escolha **Item da biblioteca**, escolha o item e os destinos e clique em
+* Página **Executar** ou aba **Comandos → Executar** de um dispositivo: escolha **Item da biblioteca**, escolha o item e os destinos e clique em
   **Executar**. A página mostra a versão ativa, os SOs em **Implementado para** e como os destinos se dividem, por
   exemplo "3 Linux, 1 Windows, 1 macOS ignorado". A saída chega ao vivo, como para código digitado.
 * **Inserir da biblioteca**, no editor de código, copia uma implementação para o editor, para alterá-la antes de

@@ -2,7 +2,7 @@
 title: "Script e libreria di script"
 weight: 20
 slug: scripts
-source_hash: bd14a3c041fe3ea8cd11d16b49e54071da11369803883c9ddabbe10b01f0ff60
+source_hash: 954cdddf1b75c9be00b6c996660b9bc6f8b3b235fd2c5ef414de4083476fd6b4
 ---
 {{< toc >}}
 
@@ -23,7 +23,7 @@ il cui sistema operativo non ha un’implementazione viene **saltato**: non gli 
 compare come saltato e non conta come errore. Se nessuna destinazione ha un’implementazione corrispondente,
 l’esecuzione viene rifiutata.
 
-Apri **Libreria di script** nel menu per vedere tutti gli elementi, con i loro badge del sistema operativo, i tag e la
+Apri **Comandi → Libreria di script** nel menu per vedere tutti gli elementi, con i loro badge del sistema operativo, i tag e la
 versione. Usa la casella di ricerca per filtrare per nome, tag o tipo.
 
 ### Creare e modificare un elemento {#create-and-edit-an-entry}
@@ -119,7 +119,7 @@ indirizzo pubblico (`[pairing] url`, o in alternativa `[api] base_url`). Senza, 
 
 ### Eseguire un elemento {#run-an-entry}
 
-* Pagina **Esegui** o scheda **Esegui** di un dispositivo: scegli **Elemento della libreria**, scegli l’elemento e le
+* Pagina **Esegui** o scheda **Comandi → Esegui** di un dispositivo: scegli **Elemento della libreria**, scegli l’elemento e le
   destinazioni e fai clic su **Esegui**. La pagina mostra la versione attiva, i sistemi operativi alla voce
   **Implementato per** e come si suddividono le destinazioni, per esempio "3 Linux, 1 Windows, 1 macOS saltato".
   L’output arriva in tempo reale, come per il codice scritto a mano.

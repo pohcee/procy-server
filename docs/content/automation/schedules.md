@@ -15,7 +15,7 @@ the **scheduler** permission (see [permissions](/docs/hosted/permissions-model/)
 
 ## Create a schedule
 
-Open **Schedules** in the menu and click **New schedule**.
+Open **Run → Schedules** in the menu and click **New schedule**.
 
 1. **Schedule name**, for example "Nightly cleanup".
 2. **Cron expression**: when to run, see [cron expressions](#cron-expressions).
@@ -36,7 +36,7 @@ Open **Schedules** in the menu and click **New schedule**.
 6. Save.
 
 To schedule code for a single device, write it on the device's **Run** tab and click **Schedule**. A device's
-**Schedules** tab lists the schedules that target it.
+**Run → Schedules** tab lists the schedules that target it.
 
 {{< hint type=tip >}}
 To keep a fleet up to date, schedule the built-in **OS updates** and **Client update** entries. Each is one entry

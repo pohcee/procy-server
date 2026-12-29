@@ -23,7 +23,7 @@ When you run an entry, each device runs the implementation for its OS. A device 
 **skipped**: nothing is sent to it, it shows as skipped in the results, and it doesn't count as a failure. If no
 target has a matching implementation, the run is refused.
 
-Open **Script library** in the menu to see all entries, with their OS badges, tags and version. Use the search box to
+Open **Run → Script library** in the menu to see all entries, with their OS badges, tags and version. Use the search box to
 filter by name, tag or type.
 
 ### Create and edit an entry

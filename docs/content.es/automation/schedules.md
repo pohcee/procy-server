@@ -2,7 +2,7 @@
 title: "Programaciones: ejecutar tareas periódicas"
 weight: 30
 slug: schedules
-source_hash: 27ef750128b104c4788642c7266bf2933f6451d0c541fb28d358003bb5d7f3ba
+source_hash: 64fabf3bf4ae79bd54c0a328a3d9c01300f688b5cd5ad606981e41762b824635
 ---
 {{< toc >}}
 
@@ -18,7 +18,7 @@ el permiso **scheduler** (consulta [permisos](/docs/hosted/permissions-model/)).
 
 ## Crear una programación {#create-a-schedule}
 
-Abre **Programaciones** en el menú y haz clic en **Nueva programación**.
+Abre **Comandos → Programaciones** en el menú y haz clic en **Nueva programación**.
 
 1. **Nombre de la programación**, por ejemplo «Limpieza nocturna».
 2. **Expresión cron**: cuándo ejecutarla; consulta [expresiones cron](#cron-expressions).
@@ -40,8 +40,8 @@ Abre **Programaciones** en el menú y haz clic en **Nueva programación**.
    * **Detener si hay un error**: con un dispositivo a la vez, se detiene en el primer dispositivo que falla.
 6. Guarda.
 
-Para programar código para un solo dispositivo, escríbelo en la pestaña **Ejecutar** del dispositivo y haz clic en **Programación**. La pestaña
-**Programaciones** de un dispositivo enumera las programaciones que lo tienen como destino.
+Para programar código para un solo dispositivo, escríbelo en la pestaña **Comandos → Ejecutar** del dispositivo y haz clic en **Programación**. La pestaña
+**Comandos → Programaciones** de un dispositivo enumera las programaciones que lo tienen como destino.
 
 {{< hint type=tip >}}
 Para mantener una flota al día, programa los elementos integrados **OS updates** y **Client update**. Cada uno es un solo elemento

@@ -2,7 +2,7 @@
 title: "Backups"
 weight: 28
 slug: backups
-source_hash: a934b7ea35c5e79ea2b24e8e45744694c25e590c1d8f20100f17575b028c9f56
+source_hash: b6bbd8e75295c19c91f6e26fe42422209d664dcb503723a1f6e1e8e314cda001
 ---
 {{< toc >}}
 
@@ -87,7 +87,7 @@ Depois marque **Os dispositivos só podem adicionar arquivos** e salve. O Procy 
 ### 4. Adicionar o backup {#4-add-the-backup}
 
 Abra **Backups** no menu e clique em **Adicionar backup**. Você também pode clicar em **Adicionar backup** na aba
-**Armazenamento em nuvem** de um dispositivo.
+**Arquivos → Armazenamento em nuvem** de um dispositivo.
 
 | Configuração | O que é | Padrão |
 | --- | --- | --- |

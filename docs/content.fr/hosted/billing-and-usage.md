@@ -2,7 +2,7 @@
 title: "Facturation et utilisation"
 weight: 50
 slug: billing-and-usage
-source_hash: d2b9c4523b1b5f0531b8c1989a3bd60992d1235bb60e3de405ca3f583fd88c36
+source_hash: d58ff828478d1c59e258f7844155590b10a4e3f45f07a58845d7573996553097
 ---
 {{< toc >}}
 
@@ -64,7 +64,7 @@ de jours il reste, et une bannière le rappelle aux administrateurs 14 jours et 
 
 Les paiements passent par [Stripe](https://stripe.com). Procy ne voit jamais les données de votre carte.
 
-Ouvrez **Facturation** dans la navigation. Vous pouvez y :
+Ouvrez **Utilisation et facturation → Facturation** dans la navigation. Vous pouvez y :
 
 - **Ajouter un moyen de paiement** : ouvre le paiement Stripe. Une fois celui-ci terminé, votre abonnement commence.
 - **Changer de forfait** : saisissez l’ID du forfait figurant dans la grille tarifaire, par exemple `team`. Le forfait et ses limites changent
@@ -108,7 +108,7 @@ Le paiement de la facture en retard rétablit tout immédiatement.
 
 ## La page Utilisation {#the-usage-page}
 
-**Utilisation**, dans la navigation, montre ce que votre organisation a consommé au cours d’un mois. Choisissez le mois en haut de la page. Elle est mise à jour
+**Utilisation et facturation → Utilisation**, dans la navigation, montre ce que votre organisation a consommé au cours d’un mois. Choisissez le mois en haut de la page. Elle est mise à jour
 toutes les quelques minutes.
 
 - **Transfert** : le transfert des tunnels et des envois, comparé à votre volume inclus.

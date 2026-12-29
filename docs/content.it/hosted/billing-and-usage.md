@@ -2,7 +2,7 @@
 title: "Fatturazione, piani e utilizzo"
 weight: 50
 slug: billing-and-usage
-source_hash: d2b9c4523b1b5f0531b8c1989a3bd60992d1235bb60e3de405ca3f583fd88c36
+source_hash: d58ff828478d1c59e258f7844155590b10a4e3f45f07a58845d7573996553097
 ---
 {{< toc >}}
 
@@ -68,7 +68,7 @@ Alla fine della prova:
 
 I pagamenti passano da [Stripe](https://stripe.com). Procy non vede mai i dati della tua carta.
 
-Apri **Fatturazione** nella navigazione. Da lì puoi:
+Apri **Utilizzo e fatturazione → Fatturazione** nella navigazione. Da lì puoi:
 
 - **Aggiungi metodo di pagamento**: apre il checkout di Stripe. Una volta completato, l’abbonamento inizia.
 - **Cambia piano**: inserisci l’ID del piano dal listino prezzi, per esempio `team`. Il piano e i suoi limiti cambiano
@@ -114,7 +114,7 @@ Il pagamento della fattura scaduta ripristina subito tutto.
 
 ## La pagina Utilizzo {#the-usage-page}
 
-**Utilizzo** nella navigazione mostra ciò che la tua organizzazione ha usato in un mese. Scegli il mese in alto. La
+**Utilizzo e fatturazione → Utilizzo** nella navigazione mostra ciò che la tua organizzazione ha usato in un mese. Scegli il mese in alto. La
 pagina viene aggiornata ogni pochi minuti.
 
 - **Trasferimento**: il trasferimento dei tunnel e dei caricamenti, rispetto alla tua quota.

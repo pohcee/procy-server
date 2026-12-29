@@ -2,7 +2,7 @@
 title: "Novità di Procy"
 weight: 5
 slug: whats-new
-source_hash: 859c2c33c8bec22d9070da55cb7cd87843b3680682cdde713f87aaff18759d21
+source_hash: 8eee2696b73ee19ce1f5b846999989e387a34ae6fd833aa0aa2ec76be1f84d2e
 ---
 {{< toc >}}
 
@@ -11,6 +11,15 @@ i dispositivi più vecchi continuano a funzionare con ogni modifica elencata qui
 client più recente, viene indicato.
 
 ## Dicembre 2026 {#december-2026}
+
+### Meno voci di menu e schede dei dispositivi {#fewer-menu-items-and-device-tabs}
+
+Ciò che usi insieme ora si trova in un unico posto. Nel menu, **Comandi** riunisce Esegui, Pianificazioni e la Libreria di
+script; **Tunnel**, i tunnel e la loro attività; **Audit**, il registro di audit e le Registrazioni; **Utilizzo e
+fatturazione** è un’unica voce. La pagina di un dispositivo ha 7 schede invece di 12: **File** riunisce il caricamento dei
+file, Unità e Archiviazione cloud; **Comandi** comprende anche le Pianificazioni; **Impostazioni** contiene le credenziali e
+i metadati del dispositivo; **Panoramica** mostra ciò che mostrava la scheda Inventario. La console dell’operatore e la
+pagina Impostazioni sono organizzate allo stesso modo. I vecchi link e segnalibri continuano a funzionare.
 
 ### Backup: copiare i backup creati dai dispositivi e conservarne uno a settimana (beta) {#backups-copy-the-backups-that-devices-make-and-keep-one-per-week-beta}
 

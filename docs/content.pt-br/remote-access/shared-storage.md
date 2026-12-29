@@ -2,7 +2,7 @@
 title: "Armazenamento compartilhado"
 weight: 8
 slug: shared-storage
-source_hash: 932ab47db08115db33ab0f355b21599c8c24e97be7bde05c2b0e61db86609e07
+source_hash: 58a97f9edd53cecd1b15f7df0e499346ae9a67e9ffbb61eb2b6ba6f691d385fe
 ---
 {{< toc >}}
 
@@ -223,7 +223,7 @@ que o computador pode voltar com ela, então os administradores ainda podem desc
 ## Cópias e unidades na nuvem nos dispositivos {#copies-and-cloud-drives-on-devices}
 
 Os dispositivos copiam para o armazenamento compartilhado com as cópias do armazenamento em nuvem. Abra o dispositivo, a
-aba **Armazenamento em nuvem** dele, clique em **Adicionar cópia** e escolha o armazenamento compartilhado (ele tem o
+aba **Arquivos → Armazenamento em nuvem** dele, clique em **Adicionar cópia** e escolha o armazenamento compartilhado (ele tem o
 nome que você deu) em **Para**. A pasta dele tem como padrão `devices/<nome do dispositivo>/<última parte da pasta>/`,
 então cada dispositivo copia para a própria pasta. Todas as direções funcionam: **Enviar**, **Baixar** e **Nos dois
 sentidos**. Um dispositivo também pode ter o armazenamento compartilhado, ou uma pasta dentro dele, como **unidade na

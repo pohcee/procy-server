@@ -2,7 +2,7 @@
 title: "Exécuter des commandes à distance"
 weight: 10
 slug: command-execution
-source_hash: f98cbe9dc6da6ae66a41653a30ecac3785891ba20c9e4e64e101424f9392cf5f
+source_hash: f8b29aa28f00e184db3b731c9da5e8ccb46f0ded55913811305bb2f859661699
 ---
 {{< toc >}}
 
@@ -25,7 +25,7 @@ propres règles, l’exécute et renvoie le code de sortie, la sortie standard e
 
 ## Exécuter depuis l’interface web {#run-from-the-web-interface}
 
-Ouvrez **Exécuter** dans le menu pour exécuter sur plusieurs appareils, ou la page d’un appareil, onglet **Exécuter**, pour cet appareil seul.
+Ouvrez **Commandes → Exécuter** dans le menu pour exécuter sur plusieurs appareils, ou la page d’un appareil, onglet **Commandes → Exécuter**, pour cet appareil seul.
 
 1. **Cibles** (page Exécuter uniquement) : choisissez **Appareils**, **Groupes** ou **Tags** et ajoutez des cibles. Avec les tags, choisissez
    si un appareil doit avoir **Tous les tags** ou **N’importe quel tag**. Le nombre affiché à côté de Cibles indique combien d’appareils correspondent.

@@ -2,7 +2,7 @@
 title: "Etiquetas y rótulos de los dispositivos"
 weight: 40
 slug: attributes
-source_hash: bc1548440a0db43a45b53070c983a003550cd85e9b8a78477580df53f636cd19
+source_hash: 4016f3af899002e0e73b928545e94fce2f2596702b30b6207066ed8d70bd279e
 ---
 {{< toc >}}
 
@@ -20,7 +20,7 @@ a partir de ahí los cambias en el sitio web o a través de la API, esté el dis
 
 ## En la interfaz web {#in-the-web-interface}
 
-Abre el dispositivo, ve a la pestaña **Inventario** y elige **Editar** en la tarjeta **Etiquetas y rótulos**. Ahí puedes añadir, cambiar
+Abre el dispositivo, ve a la pestaña **Resumen** y elige **Editar** en la tarjeta **Etiquetas y rótulos**. Ahí puedes añadir, cambiar
 y quitar etiquetas y rótulos, también mientras el dispositivo está sin conexión.
 
 El cambio surte efecto de inmediato, por ejemplo en los grupos de dispositivos en los que está el dispositivo. Cuando el dispositivo está en línea, Procy

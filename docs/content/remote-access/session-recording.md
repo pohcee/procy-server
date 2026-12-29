@@ -125,7 +125,7 @@ now stay recorded, but their recording can only be turned off, and recorded desk
 
 ## Replaying
 
-**Recordings** in the menu lists them, newest first, with the device, who used it and as which account, when, how long
+**Audit → Recordings** in the menu lists them, newest first, with the device, who used it and as which account, when, how long
 and how large. Open one to replay it: play, pause, 1× to 8×, skip long pauses, and go to any point. A desktop's replay
 starts at the whole picture before the point you go to.
 

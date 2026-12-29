@@ -2,7 +2,7 @@
 title: "Escritorio remoto en el navegador"
 weight: 6
 slug: remote-desktop
-source_hash: 446abde28cb40daf096316d65bd5c9211593ef86564b0957054beb5c2abc0f1e
+source_hash: 6875b6253802b0891ca54e3142373c059d7af3533a0ea56d6c16639a671609df
 ---
 {{< toc >}}
 
@@ -125,7 +125,7 @@ Procy lo acepta para un dispositivo Linux. Para otra máquina, o un Windows sin 
 (**Permitir un equipo sin NLA**) o en **Otra conexión…**. Es mejor activar NLA.
 
 Sin NLA, Procy no puede saber si una contraseña que escribiste era correcta. Si la guardas y era incorrecta, el
-escritorio vuelve a pedirla: cámbiala en la pestaña **Metadatos** del dispositivo. Por el mismo motivo, una contraseña
+escritorio vuelve a pedirla: cámbiala en la pestaña **Ajustes → Credenciales y metadatos** del dispositivo. Por el mismo motivo, una contraseña
 así nunca reemplaza a una ya guardada.
 
 Se rechazan las máquinas que solo ofrecen el antiguo cifrado RDP, sin TLS.

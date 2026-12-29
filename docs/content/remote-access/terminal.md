@@ -46,7 +46,7 @@ To make that what **Terminal** does, set **Open sessions in** under **Settings �
 
 ## Credentials
 
-A device's sign-in details are on its **Meta-data** tab, in the **Credentials** card: a username with a password or a
+A device's sign-in details are on its **Settings → Credentials & meta-data** tab, in the **Credentials** card: a username with a password or a
 private key, or only a username.
 
 | You want to | You need |
@@ -78,7 +78,7 @@ Earlier versions kept the SSH username in a [vault](/docs/automation/vault/) ent
 a device without an SSH credential uses it. If there is an `ssh-pass` entry too, it is used only for people with the
 `vault` permission.
 
-To turn them into a credential, choose **Move to credentials** on the device's Meta-data tab. For the whole
+To turn them into a credential, choose **Move to credentials** on the device's **Settings → Credentials & meta-data** tab. For the whole
 organization, use the API. Look at the result of a dry run first:
 
 ```shell

@@ -2,7 +2,7 @@
 title: "Enregistrement des sessions de terminal et de bureau à distance"
 weight: 7
 slug: session-recording
-source_hash: bdfc8c98e06c89447f1a6e4e75b379bc1e852014d2905edb7fe29e8c9106ac05
+source_hash: 0324b151d3d0a12799e6aecde7b8ff4dd20d3be88b44da4dc77071c90bfeef4f
 ---
 {{< toc >}}
 
@@ -139,7 +139,7 @@ organisations.
 
 ## Relecture {#replaying}
 
-**Enregistrements**, dans le menu, les liste du plus récent au plus ancien, avec l’appareil, la personne qui l’a utilisé
+**Audit → Enregistrements**, dans le menu, les liste du plus récent au plus ancien, avec l’appareil, la personne qui l’a utilisé
 et sous quel compte, la date, la durée et la taille. Ouvrez-en un pour le rejouer : lecture, pause, de 1× à 8×, saut des
 longues pauses, et accès à n’importe quel point. La relecture d’un bureau commence par l’image complète précédant le
 point choisi.

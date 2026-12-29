@@ -28,7 +28,7 @@ own rules, runs it and sends back the exit code, standard output and standard er
 
 ## Run from the web interface
 
-Open **Execute** in the menu to run on several devices, or a device's page, tab **Run**, for that one device.
+Open **Run → Execute** in the menu to run on several devices, or a device's page, tab **Run**, for that one device.
 
 1. **Targets** (Execute page only): pick **Devices**, **Groups** or **Tags** and add targets. With tags, choose
    whether a device must have **All tags** or **Any tag**. The count next to Targets shows how many devices match.

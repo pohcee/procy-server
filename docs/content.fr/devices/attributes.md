@@ -2,7 +2,7 @@
 title: "Tags et libellés"
 weight: 40
 slug: attributes
-source_hash: bc1548440a0db43a45b53070c983a003550cd85e9b8a78477580df53f636cd19
+source_hash: 4016f3af899002e0e73b928545e94fce2f2596702b30b6207066ed8d70bd279e
 ---
 {{< toc >}}
 
@@ -19,7 +19,7 @@ ensuite, vous les modifiez sur le site web ou par l’API, que l’appareil soit
 
 ## Dans l’interface web {#in-the-web-interface}
 
-Ouvrez l’appareil, allez dans l’onglet **Inventaire** et choisissez **Modifier** sur la carte **Tags et libellés**. Vous pouvez y ajouter, modifier
+Ouvrez l’appareil, allez dans l’onglet **Vue d’ensemble** et choisissez **Modifier** sur la carte **Tags et libellés**. Vous pouvez y ajouter, modifier
 et supprimer des tags et des libellés, y compris lorsque l’appareil est hors ligne.
 
 La modification prend effet immédiatement, par exemple sur les groupes d’appareils dont l’appareil fait partie. Lorsque l’appareil est en ligne, Procy

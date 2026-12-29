@@ -17,7 +17,7 @@ This page is about the operating system's updates. For the result of the last up
 
 ## Where to see it
 
-Open a device and go to its **Inventory** tab. The **Updates status** card shows the number of pending updates and
+Open a device and go to its **Overview** tab. The **Updates** card shows the number of pending updates and
 security updates, whether a reboot is pending, and when the client last checked. It also lists each pending update.
 
 Through the API, each device has an `updates_status` object:

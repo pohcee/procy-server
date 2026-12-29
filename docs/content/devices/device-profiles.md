@@ -107,7 +107,7 @@ drive uses that folder already. It stays the same when you rename the device lat
 A folder that a device wrote to stays that device's, also after you remove the device from the profile or delete it. Another
 device with the same name gets a folder with a number, so it never mixes its files with those of the first.
 
-These are ordinary copies and cloud drives: each is on the **Cloud storage** tab of its device, where you can also run or
+These are ordinary copies and cloud drives: each is on the **Files → Cloud storage** tab of its device, where you can also run or
 pause a copy. You change and delete them in the profile only. Those of several profiles add up, and the ones that you
 created yourself stay as they are.
 
@@ -141,7 +141,7 @@ The profile doesn't say when the backups run. Once the profile is saved, add a s
 **Schedules** page: choose the profile's backup under **What to run**. It runs on all devices of the profile.
 
 Each device whose Procy client is 0.50.0 or later gets one backup. These are ordinary backups: each is on the
-**Backups** page and its device's **Cloud storage** tab, where you can also run and pause it. You change and delete
+**Backups** page and its device's **Files → Cloud storage** tab, where you can also run and pause it. You change and delete
 them in the profile only.
 
 {{< hint type=important >}}

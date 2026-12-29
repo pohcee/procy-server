@@ -79,8 +79,7 @@ locations](#add-only-locations)).
 
 ### 4. Add the backup
 
-Open **Backups** in the menu and click **Add backup**. You can also click **Add backup** on a device's **Cloud
-storage** tab.
+Open **Backups** in the menu and click **Add backup**. You can also click **Add backup** on a device's **Files → Cloud storage** tab.
 
 | Setting | What it is | Default |
 | --- | --- | --- |

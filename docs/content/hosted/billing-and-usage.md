@@ -63,7 +63,7 @@ When the trial ends:
 
 Payments go through [Stripe](https://stripe.com). Procy never sees your card details.
 
-Open **Billing** in the navigation. From there you can:
+Open **Usage & billing → Billing** in the navigation. From there you can:
 
 - **Add payment method**: opens Stripe's checkout. Once it completes, your subscription starts.
 - **Change plan**: enter the plan's ID from the price list, for example `team`. The plan and its limits change at
@@ -106,7 +106,7 @@ Paying the overdue invoice restores everything at once.
 
 ## The Usage page
 
-**Usage** in the navigation shows what your organization used in a month. Pick the month at the top. It's updated
+**Usage & billing → Usage** in the navigation shows what your organization used in a month. Pick the month at the top. It's updated
 every few minutes.
 
 - **Transfer**: tunnel and upload transfer, against your allowance.

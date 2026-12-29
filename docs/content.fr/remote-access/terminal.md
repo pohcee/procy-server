@@ -2,7 +2,7 @@
 title: "Terminal SSH dans le navigateur"
 weight: 5
 slug: terminal
-source_hash: 614cf86cc6136fb38c926d576d1ac4bd7390c29f7175a93b84364a4dcc9a7b85
+source_hash: e49020e767853b84725760de4a11215920a95751cf32ef572b29b4666905ee09
 ---
 {{< toc >}}
 
@@ -30,7 +30,7 @@ Choisissez **Ouvrir dans mon application SSH** dans le même menu. Procy ouvre u
 
 ## Identifiants {#credentials}
 
-Les informations de connexion d’un appareil se trouvent dans son onglet **Métadonnées**, sur la carte **Identifiants** : un nom d’utilisateur avec un mot de passe ou une clé privée, ou seulement un nom d’utilisateur.
+Les informations de connexion d’un appareil se trouvent dans son onglet **Paramètres → Identifiants et métadonnées**, sur la carte **Identifiants** : un nom d’utilisateur avec un mot de passe ou une clé privée, ou seulement un nom d’utilisateur.
 
 | Vous voulez | Il vous faut |
 | --- | --- |
@@ -52,7 +52,7 @@ Une personne qui contrôle l’appareil peut capturer un mot de passe qui lui es
 
 Les versions antérieures conservaient le nom d’utilisateur SSH dans une entrée du [coffre-fort](/docs/automation/vault/) appelée `ssh-user`. Elle fonctionne toujours : un appareil sans identifiants SSH l’utilise. S’il existe aussi une entrée `ssh-pass`, elle n’est utilisée que pour les personnes disposant de l’autorisation `vault`.
 
-Pour les convertir en identifiants, choisissez **Transférer vers les identifiants** dans l’onglet Métadonnées de l’appareil. Pour toute l’organisation, utilisez l’API. Examinez d’abord le résultat d’une simulation :
+Pour les convertir en identifiants, choisissez **Transférer vers les identifiants** dans l’onglet **Paramètres → Identifiants et métadonnées** de l’appareil. Pour toute l’organisation, utilisez l’API. Examinez d’abord le résultat d’une simulation :
 
 ```shell
 curl -s -u "$CREDS" -X POST "$PROCY/credentials/convert-legacy" \
