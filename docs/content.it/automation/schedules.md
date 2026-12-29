@@ -2,7 +2,7 @@
 title: "Pianificazioni: eseguire comandi e script a orari fissi"
 weight: 30
 slug: schedules
-source_hash: 27ef750128b104c4788642c7266bf2933f6451d0c541fb28d358003bb5d7f3ba
+source_hash: 64fabf3bf4ae79bd54c0a328a3d9c01300f688b5cd5ad606981e41762b824635
 ---
 {{< toc >}}
 
@@ -18,7 +18,7 @@ dell’autorizzazione **scheduler** (vedi [autorizzazioni](/docs/hosted/permissi
 
 ## Creare una pianificazione {#create-a-schedule}
 
-Apri **Pianificazioni** nel menu e fai clic su **Nuova pianificazione**.
+Apri **Comandi → Pianificazioni** nel menu e fai clic su **Nuova pianificazione**.
 
 1. **Nome della pianificazione**, per esempio "Pulizia notturna".
 2. **Espressione cron**: quando eseguire, vedi [espressioni cron](#cron-expressions).
@@ -41,8 +41,8 @@ Apri **Pianificazioni** nel menu e fai clic su **Nuova pianificazione**.
    * **Interrompi in caso di errore**: con un dispositivo alla volta, si ferma al primo dispositivo che non riesce.
 6. Salva.
 
-Per pianificare del codice per un singolo dispositivo, scrivilo nella scheda **Esegui** del dispositivo e fai clic su
-**Pianificazione**. La scheda **Pianificazioni** di un dispositivo elenca le pianificazioni che lo hanno come
+Per pianificare del codice per un singolo dispositivo, scrivilo nella scheda **Comandi → Esegui** del dispositivo e fai clic su
+**Pianificazione**. La scheda **Comandi → Pianificazioni** di un dispositivo elenca le pianificazioni che lo hanno come
 destinazione.
 
 {{< hint type=tip >}}

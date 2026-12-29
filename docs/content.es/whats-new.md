@@ -2,7 +2,7 @@
 title: "Novedades"
 weight: 5
 slug: whats-new
-source_hash: 859c2c33c8bec22d9070da55cb7cd87843b3680682cdde713f87aaff18759d21
+source_hash: 8eee2696b73ee19ce1f5b846999989e387a34ae6fd833aa0aa2ec76be1f84d2e
 ---
 {{< toc >}}
 
@@ -11,6 +11,15 @@ detalles. Los clientes y dispositivos más antiguos siguen
 funcionando con todos los cambios de esta lista: cuando una función necesita un cliente más reciente, se indica.
 
 ## Diciembre de 2026 {#december-2026}
+
+### Menos elementos de menú y pestañas de dispositivo {#fewer-menu-items-and-device-tabs}
+
+Lo que usas junto está ahora en un mismo lugar. En el menú, **Comandos** reúne Ejecutar, Programaciones y la Biblioteca
+de scripts; **Túneles**, los túneles y su actividad; **Auditoría**, el registro de auditoría y las Grabaciones; y **Uso y
+facturación** es un solo elemento. La página de un dispositivo tiene 7 pestañas en lugar de 12: **Archivos** reúne la subida
+de archivos, Unidades y Almacenamiento en la nube; **Comandos** incluye también las Programaciones; **Ajustes** contiene las
+credenciales y los metadatos del dispositivo; y **Resumen** muestra lo que mostraba la pestaña Inventario. La consola de
+operador y la página Ajustes están organizadas del mismo modo. Los enlaces y marcadores antiguos siguen funcionando.
 
 ### Copias de seguridad: copiar las de los dispositivos, una por semana (beta) {#backups-copy-the-backups-that-devices-make-and-keep-one-per-week-beta}
 

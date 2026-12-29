@@ -2,7 +2,7 @@
 title: "Attività dei tunnel"
 weight: 60
 slug: tunnel-activity
-source_hash: 55c5e50437a01585dbcf41de346aa873bb63665ca7ac4b0fdbba1b1d3e46a927
+source_hash: 389b11e9ae4af94be4a3cd0b2c926c2ac86c92b8de27fd0ea2c416d09d3e5843
 ---
 {{< toc >}}
 
@@ -74,7 +74,7 @@ Vengono registrati solo indirizzi, porte, nomi utente, conteggi e tempi. Nulla d
 
 ## Nell’interfaccia web {#in-the-web-interface}
 
-Gli utenti con il permesso **registro di audit** trovano **Attività dei tunnel** nelle impostazioni, accanto al registro di audit. Mostra le ultime 24 ore (connessioni, tentativi negati, errori, connessioni attive in quel momento e origini sconosciute), le connessioni per server e l’elenco delle connessioni con filtri per dispositivo, tunnel, esito, stato, server, origine e persona. Una connessione tramite `procy` mostra la persona al posto della porta pubblica e se era cifrata fino al dispositivo. Le origini sconosciute e i rifiuti vengono evidenziati.
+Gli utenti con il permesso **registro di audit** trovano **Attività dei tunnel** nel menu, sotto **Tunnel**. Mostra le ultime 24 ore (connessioni, tentativi negati, errori, connessioni attive in quel momento e origini sconosciute), le connessioni per server e l’elenco delle connessioni con filtri per dispositivo, tunnel, esito, stato, server, origine e persona. Una connessione tramite `procy` mostra la persona al posto della porta pubblica e se era cifrata fino al dispositivo. Le origini sconosciute e i rifiuti vengono evidenziati.
 
 La pagina **Tunnel** e l’elenco dei tunnel di ogni dispositivo contrassegnano i tunnel senza ACL come **Aperto a qualsiasi indirizzo**. Assegna una ACL a questi tunnel (vedi [gestire i tunnel](/docs/remote-access/managing-tunnels/)), a meno che non debbano davvero essere raggiungibili da ovunque.
 

@@ -2,7 +2,7 @@
 title: "Perfis de dispositivos"
 weight: 32
 slug: device-profiles
-source_hash: 1db5ab255e8018205f887b676308a46122e25670eea86408b19354f71f214677
+source_hash: a19fda4482d76cd41352aac0b511994c2b4f0fdd4ac2e327a5658c1959eef6a7
 ---
 {{< toc >}}
 
@@ -113,7 +113,7 @@ cópia ou unidade já usa essa pasta. Ela continua a mesma se você renomear o d
 Uma pasta em que um dispositivo gravou continua sendo desse dispositivo, mesmo se você o remover do perfil ou o excluir. Outro
 dispositivo com o mesmo nome recebe uma pasta com um número, então os arquivos dele nunca se misturam com os do primeiro.
 
-São cópias e unidades na nuvem comuns: cada uma fica na aba **Armazenamento em nuvem** do dispositivo dela, onde você também pode
+São cópias e unidades na nuvem comuns: cada uma fica na aba **Arquivos → Armazenamento em nuvem** do dispositivo dela, onde você também pode
 executar ou pausar uma cópia. Você só as altera e exclui no perfil. As de vários perfis se somam, e as que você mesmo criou
 ficam como estão.
 
@@ -149,7 +149,7 @@ O perfil não diz quando os backups são executados. Depois de salvar o perfil, 
 dispositivos do perfil.
 
 Cada dispositivo com o cliente Procy 0.50.0 ou mais recente recebe um backup. São backups comuns: cada um fica na página
-**Backups** e na aba **Armazenamento em nuvem** do seu dispositivo, onde você também pode executá-lo e pausá-lo. Você só
+**Backups** e na aba **Arquivos → Armazenamento em nuvem** do seu dispositivo, onde você também pode executá-lo e pausá-lo. Você só
 os altera e exclui no perfil.
 
 {{< hint type=important >}}

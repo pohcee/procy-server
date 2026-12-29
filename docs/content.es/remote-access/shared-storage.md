@@ -2,7 +2,7 @@
 title: "Almacenamiento compartido"
 weight: 8
 slug: shared-storage
-source_hash: 932ab47db08115db33ab0f355b21599c8c24e97be7bde05c2b0e61db86609e07
+source_hash: 58a97f9edd53cecd1b15f7df0e499346ae9a67e9ffbb61eb2b6ba6f691d385fe
 ---
 {{< toc >}}
 
@@ -220,7 +220,7 @@ porque su ordenador puede volver con ella, así que los administradores pueden d
 ## Copias y unidades en la nube en dispositivos {#copies-and-cloud-drives-on-devices}
 
 Los dispositivos copian en el almacenamiento compartido con las copias del almacenamiento en la nube. Abre el
-dispositivo, su pestaña **Almacenamiento en la nube**, haz clic en **Añadir copia** y elige el almacenamiento compartido
+dispositivo, su pestaña **Archivos → Almacenamiento en la nube**, haz clic en **Añadir copia** y elige el almacenamiento compartido
 (tiene el nombre que le diste) en **Hacia**. Su carpeta es por defecto
 `devices/<device name>/<last part of the folder>/`, así que cada dispositivo copia en su propia carpeta. Funcionan todas
 las direcciones: Subir, Descargar y En ambos sentidos. Un dispositivo también puede tener el almacenamiento compartido,

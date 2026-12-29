@@ -2,7 +2,7 @@
 title: "Actividad de túneles"
 weight: 60
 slug: tunnel-activity
-source_hash: 55c5e50437a01585dbcf41de346aa873bb63665ca7ac4b0fdbba1b1d3e46a927
+source_hash: 389b11e9ae4af94be4a3cd0b2c926c2ac86c92b8de27fd0ea2c416d09d3e5843
 ---
 {{< toc >}}
 
@@ -98,8 +98,7 @@ Solo se registran direcciones, puertos, nombres de usuario, recuentos y tiempos.
 
 ## En la interfaz web {#in-the-web-interface}
 
-Los usuarios con el permiso de **registro de auditoría** encuentran **Actividad de túneles** en los ajustes, junto al
-registro de auditoría. Muestra las últimas 24 horas (conexiones, intentos denegados, fallos, conexiones activas ahora y
+Los usuarios con el permiso de **registro de auditoría** encuentran **Actividad de túneles** en el menú, en **Túneles**. Muestra las últimas 24 horas (conexiones, intentos denegados, fallos, conexiones activas ahora y
 orígenes desconocidos), las conexiones por servidor y la lista de conexiones con filtros por dispositivo, túnel,
 resultado, estado, servidor, origen y persona. Una conexión a través de `procy` muestra la persona en lugar del puerto
 público, y si iba cifrada hasta el dispositivo. Los orígenes desconocidos y las denegaciones se destacan.

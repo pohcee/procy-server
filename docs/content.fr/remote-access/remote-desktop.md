@@ -2,7 +2,7 @@
 title: "Bureau à distance dans le navigateur"
 weight: 6
 slug: remote-desktop
-source_hash: 446abde28cb40daf096316d65bd5c9211593ef86564b0957054beb5c2abc0f1e
+source_hash: 6875b6253802b0891ca54e3142373c059d7af3533a0ea56d6c16639a671609df
 ---
 {{< toc >}}
 
@@ -91,7 +91,7 @@ Avec NLA, le mot de passe est prouvé à la machine et vérifié avant qu’un b
 
 `xrdp` n’a pas de NLA. Le mot de passe passe alors par la connexion chiffrée vers la machine dont le certificat a été vérifié. Procy l’accepte pour un appareil Linux. Pour une autre machine, ou un Windows sans NLA, autorisez-le dans les identifiants (**Autoriser une machine sans NLA**) ou dans **Autre connexion…**. Activer NLA est préférable.
 
-Sans NLA, Procy ne peut pas savoir si un mot de passe que vous avez saisi était correct. Si vous l’enregistrez et qu’il était erroné, le bureau le redemande : modifiez-le dans l’onglet **Métadonnées** de l’appareil. Pour la même raison, un tel mot de passe ne remplace jamais un mot de passe déjà enregistré.
+Sans NLA, Procy ne peut pas savoir si un mot de passe que vous avez saisi était correct. Si vous l’enregistrez et qu’il était erroné, le bureau le redemande : modifiez-le dans l’onglet **Paramètres → Identifiants et métadonnées** de l’appareil. Pour la même raison, un tel mot de passe ne remplace jamais un mot de passe déjà enregistré.
 
 Les machines qui ne proposent que l’ancien chiffrement RDP, sans TLS, sont refusées.
 

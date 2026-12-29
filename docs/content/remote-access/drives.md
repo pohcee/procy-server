@@ -26,7 +26,7 @@ a device in between, see [shared storage](/docs/remote-access/shared-storage/).
 
 ## Map a drive
 
-1. Open the device, and its **Drives** tab. **Map drive** at the top of the page leads there too.
+1. Open the device, and its **Files → Drives** tab. **Map drive** at the top of the page leads there too.
 2. Click **Map as drive** on a disk, a folder or a shared drive.
 3. Copy the command, and run it on your computer.
 

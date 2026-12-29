@@ -2,7 +2,7 @@
 title: "Copias de seguridad"
 weight: 28
 slug: backups
-source_hash: a934b7ea35c5e79ea2b24e8e45744694c25e590c1d8f20100f17575b028c9f56
+source_hash: b6bbd8e75295c19c91f6e26fe42422209d664dcb503723a1f6e1e8e314cda001
 ---
 {{< toc >}}
 
@@ -90,7 +90,7 @@ funcionó (consulta [ubicaciones de solo añadir](#add-only-locations)).
 ### 4. Añadir la copia de seguridad {#4-add-the-backup}
 
 Abre **Copias de seguridad** en el menú y haz clic en **Añadir copia de seguridad**. También puedes hacer clic en
-**Añadir copia de seguridad** en la pestaña **Almacenamiento en la nube** de un dispositivo.
+**Añadir copia de seguridad** en la pestaña **Archivos → Almacenamiento en la nube** de un dispositivo.
 
 | Ajuste | Qué es | Valor predeterminado |
 | --- | --- | --- |

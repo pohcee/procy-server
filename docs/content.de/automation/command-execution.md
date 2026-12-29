@@ -2,7 +2,7 @@
 title: "Befehle auf Geräten aus der Ferne ausführen"
 weight: 10
 slug: command-execution
-source_hash: f98cbe9dc6da6ae66a41653a30ecac3785891ba20c9e4e64e101424f9392cf5f
+source_hash: f8b29aa28f00e184db3b731c9da5e8ccb46f0ded55913811305bb2f859661699
 ---
 {{< toc >}}
 
@@ -26,8 +26,8 @@ eigenen Regeln, führt ihn aus und sendet Exit-Code, Standardausgabe und Standar
 
 ## Über die Weboberfläche ausführen {#run-from-the-web-interface}
 
-Öffnen Sie **Ausführen** im Menü, um auf mehreren Geräten auszuführen, oder die Seite eines Geräts, Registerkarte
-**Ausführen**, für dieses eine Gerät.
+Öffnen Sie **Befehle → Ausführen** im Menü, um auf mehreren Geräten auszuführen, oder die Seite eines Geräts, Registerkarte
+**Befehle → Ausführen**, für dieses eine Gerät.
 
 1. **Ziele** (nur auf der Seite Ausführen): Wählen Sie **Geräte**, **Gruppen** oder **Tags** und fügen Sie Ziele hinzu. Bei
    Tags wählen Sie, ob ein Gerät **Alle Tags** oder einen **Beliebigen Tag** haben muss. Die Zahl neben Ziele zeigt, wie viele

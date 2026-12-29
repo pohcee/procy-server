@@ -2,7 +2,7 @@
 title: "Almacenamiento en la nube"
 weight: 8
 slug: cloud-storage
-source_hash: 0ad080be4dcff6ff6ccb4ccea79c0e57cad1afed6e6aecdcb2bcd390fdc87e44
+source_hash: 857f04d41eae580312cb3401fce77945e1f241e7a897bb1013985be8c9f17628
 ---
 {{< toc >}}
 
@@ -20,7 +20,7 @@ El almacenamiento en la nube conecta un dispositivo con un bucket de tu propio G
   programas del dispositivo abren y guardan archivos allí como en un disco local. Una caché en el disco del dispositivo
   hace que guardar sea rápido.
 
-Ambas se configuran en el sitio web, en la pestaña **Almacenamiento en la nube** del dispositivo. El trabajo lo hace el dispositivo. Para
+Ambas se configuran en el sitio web, en la pestaña **Archivos → Almacenamiento en la nube** del dispositivo. El trabajo lo hace el dispositivo. Para
 dar las mismas copias y unidades en la nube a muchos dispositivos a la vez, usa un [perfil de dispositivos](/docs/devices/device-profiles/#cloud-storage).
 
 Para copiar las copias de seguridad que un dispositivo ya hace, y conservar una por semana, consulta [copias de
@@ -214,7 +214,7 @@ compartido](/docs/remote-access/shared-storage/) no puede estar en una ubicació
 
 ## Copias {#copies}
 
-Abre el dispositivo y su pestaña **Almacenamiento en la nube**, y haz clic en **Añadir copia**.
+Abre el dispositivo y su pestaña **Archivos → Almacenamiento en la nube**, y haz clic en **Añadir copia**.
 
 | Ajuste | Opciones | Valor predeterminado |
 | --- | --- | --- |
@@ -388,7 +388,7 @@ al cliente de Procy, que los instaladores colocan allí. Consulta [el lado del
 dispositivo](/docs/devices/cloud-storage/#cloud-drives).
 {{< /hint >}}
 
-Abre el dispositivo y su pestaña **Almacenamiento en la nube**, y haz clic en **Añadir unidad en la nube**.
+Abre el dispositivo y su pestaña **Archivos → Almacenamiento en la nube**, y haz clic en **Añadir unidad en la nube**.
 
 | Ajuste | Opciones | Valor predeterminado |
 | --- | --- | --- |

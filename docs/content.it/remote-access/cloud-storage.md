@@ -2,7 +2,7 @@
 title: "Archiviazione cloud"
 weight: 8
 slug: cloud-storage
-source_hash: 0ad080be4dcff6ff6ccb4ccea79c0e57cad1afed6e6aecdcb2bcd390fdc87e44
+source_hash: 857f04d41eae580312cb3401fce77945e1f241e7a897bb1013985be8c9f17628
 ---
 {{< toc >}}
 
@@ -21,7 +21,7 @@ L’archiviazione cloud collega un dispositivo a un bucket del tuo Google Cloud 
   sul dispositivo vi aprono e salvano i file come su un disco locale. Una cache sul disco del dispositivo mantiene
   rapido il salvataggio.
 
-Entrambe si configurano sul sito, nella scheda **Archiviazione cloud** del dispositivo. Il lavoro lo fa il dispositivo. Per
+Entrambe si configurano sul sito, nella scheda **File → Archiviazione cloud** del dispositivo. Il lavoro lo fa il dispositivo. Per
 dare le stesse copie e unità cloud a molti dispositivi in una volta, usa un [profilo dei dispositivi](/docs/devices/device-profiles/#cloud-storage).
 
 Per copiare i backup che un dispositivo crea già, e conservarne uno a settimana, vedi i [backup](/docs/devices/backups/).
@@ -218,7 +218,7 @@ L’[archiviazione condivisa](/docs/remote-access/shared-storage/) non può star
 
 ## Copie {#copies}
 
-Apri il dispositivo, la sua scheda **Archiviazione cloud**, e fai clic su **Aggiungi copia**.
+Apri il dispositivo, la sua scheda **File → Archiviazione cloud**, e fai clic su **Aggiungi copia**.
 
 | Impostazione | Scelte | Predefinito |
 | --- | --- | --- |
@@ -396,7 +396,7 @@ Le unità cloud funzionano su dispositivi Linux (amd64 e arm64) e Windows. Richi
 client Procy, dove lo mettono gli installer. Vedi [il lato del dispositivo](/docs/devices/cloud-storage/#cloud-drives).
 {{< /hint >}}
 
-Apri il dispositivo, la sua scheda **Archiviazione cloud**, e fai clic su **Aggiungi unità cloud**.
+Apri il dispositivo, la sua scheda **File → Archiviazione cloud**, e fai clic su **Aggiungi unità cloud**.
 
 | Impostazione | Scelte | Predefinito |
 | --- | --- | --- |

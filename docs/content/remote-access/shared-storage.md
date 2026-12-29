@@ -214,7 +214,7 @@ disconnect it meanwhile.
 
 ## Copies and cloud drives on devices
 
-Devices copy into shared storage with the copies of cloud storage. Open the device, its **Cloud storage** tab, click
+Devices copy into shared storage with the copies of cloud storage. Open the device, its **Files → Cloud storage** tab, click
 **Add copy**, and choose shared storage (it has the name you gave it) under **To**. Its folder defaults to
 `devices/<device name>/<last part of the folder>/`, so each device copies into its own folder. Every direction works:
 Upload, Download and Both ways. A device can also have shared storage, or a folder in it, as a **cloud drive**.

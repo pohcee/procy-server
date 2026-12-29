@@ -2,7 +2,7 @@
 title: "Nouveautés"
 weight: 5
 slug: whats-new
-source_hash: 859c2c33c8bec22d9070da55cb7cd87843b3680682cdde713f87aaff18759d21
+source_hash: 8eee2696b73ee19ce1f5b846999989e387a34ae6fd833aa0aa2ec76be1f84d2e
 ---
 {{< toc >}}
 
@@ -10,6 +10,16 @@ Les principaux changements de Procy, du plus récent au plus ancien. Chacun renv
 de fonctionner avec chacun des changements listés ici : lorsqu’une fonctionnalité nécessite un client plus récent, c’est indiqué.
 
 ## Décembre 2026 {#december-2026}
+
+### Moins d’entrées de menu et d’onglets d’appareil {#fewer-menu-items-and-device-tabs}
+
+Ce que vous utilisez ensemble se trouve désormais au même endroit. Dans le menu, **Commandes** réunit Exécuter,
+Planifications et la Bibliothèque de scripts ; **Tunnels**, les tunnels et leur activité ; **Audit**, le journal d’audit et
+les Enregistrements ; **Utilisation et facturation** forme une seule entrée. La page d’un appareil compte 7 onglets au lieu
+de 12 : **Fichiers** réunit l’envoi de fichiers, Lecteurs et Stockage cloud ; **Commandes** contient aussi les
+Planifications ; **Paramètres** contient les identifiants et métadonnées de l’appareil ; **Vue d’ensemble** montre ce que
+montrait l’onglet Inventaire. La console d’opérateur et la page Paramètres sont organisées de la même façon. Les anciens
+liens et favoris continuent de fonctionner.
 
 ### Sauvegardes : copier les sauvegardes que font les appareils, et en garder une par semaine (bêta) {#backups-copy-the-backups-that-devices-make-and-keep-one-per-week-beta}
 

@@ -2,7 +2,7 @@
 title: "Scripts y la biblioteca de scripts"
 weight: 20
 slug: scripts
-source_hash: bd14a3c041fe3ea8cd11d16b49e54071da11369803883c9ddabbe10b01f0ff60
+source_hash: 954cdddf1b75c9be00b6c996660b9bc6f8b3b235fd2c5ef414de4083476fd6b4
 ---
 {{< toc >}}
 
@@ -21,7 +21,7 @@ Al ejecutar un elemento, cada dispositivo ejecuta la implementación para su SO.
 **omite**: no se le envía nada, aparece como omitido en los resultados y no cuenta como fallo. Si ningún
 destino tiene una implementación que le corresponda, la ejecución se rechaza.
 
-Abre **Biblioteca de scripts** en el menú para ver todos los elementos, con sus distintivos de SO, sus etiquetas y su versión. Usa el cuadro de búsqueda para
+Abre **Comandos → Biblioteca de scripts** en el menú para ver todos los elementos, con sus distintivos de SO, sus etiquetas y su versión. Usa el cuadro de búsqueda para
 filtrar por nombre, etiqueta o tipo.
 
 ### Crear y editar un elemento {#create-and-edit-an-entry}
@@ -111,7 +111,7 @@ o, si no, `[api] base_url`). Sin ellos, la ejecución se rechaza con «enable [p
 
 ### Ejecutar un elemento {#run-an-entry}
 
-* Página **Ejecutar** o pestaña **Ejecutar** de un dispositivo: elige **Elemento de la biblioteca**, elige el elemento y los destinos, y haz clic en
+* Página **Ejecutar** o pestaña **Comandos → Ejecutar** de un dispositivo: elige **Elemento de la biblioteca**, elige el elemento y los destinos, y haz clic en
   **Ejecutar**. La página muestra la versión activa, los SO para los que está **Implementado para** y cómo se reparten los destinos, por
   ejemplo «3 Linux, 1 Windows, 1 macOS omitido». La salida llega en directo, igual que con el código escrito.
 * **Insertar desde la biblioteca**, en el editor de código, copia en cambio una implementación en el editor para modificarla antes de

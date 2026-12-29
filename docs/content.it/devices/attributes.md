@@ -2,7 +2,7 @@
 title: "Tag ed etichette dei dispositivi"
 weight: 40
 slug: attributes
-source_hash: bc1548440a0db43a45b53070c983a003550cd85e9b8a78477580df53f636cd19
+source_hash: 4016f3af899002e0e73b928545e94fce2f2596702b30b6207066ed8d70bd279e
 ---
 {{< toc >}}
 
@@ -21,7 +21,7 @@ l’accesso a tutti i dispositivi con il tag `workstation`. Vedi
 
 ## Nell’interfaccia web {#in-the-web-interface}
 
-Apri il dispositivo, vai alla scheda **Inventario** e scegli **Modifica** nella scheda **Tag ed etichette**. Lì puoi
+Apri il dispositivo, vai alla scheda **Panoramica** e scegli **Modifica** nella scheda **Tag ed etichette**. Lì puoi
 aggiungere, modificare e rimuovere tag ed etichette, anche mentre il dispositivo è offline.
 
 La modifica ha effetto subito, per esempio su quali gruppi di dispositivi includono il dispositivo. Quando il

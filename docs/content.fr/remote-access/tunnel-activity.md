@@ -2,7 +2,7 @@
 title: "Activité des tunnels : qui s’est connecté, d’où"
 weight: 60
 slug: tunnel-activity
-source_hash: 55c5e50437a01585dbcf41de346aa873bb63665ca7ac4b0fdbba1b1d3e46a927
+source_hash: 389b11e9ae4af94be4a3cd0b2c926c2ac86c92b8de27fd0ea2c416d09d3e5843
 ---
 {{< toc >}}
 
@@ -74,7 +74,7 @@ Seuls les adresses, les ports, les noms d’utilisateur, les volumes et les hora
 
 ## Dans l’interface web {#in-the-web-interface}
 
-Les utilisateurs disposant de l’autorisation **journal d’audit** trouvent **Activité des tunnels** dans les paramètres, à côté du journal d’audit. Elle affiche les dernières 24 heures (connexions, tentatives refusées, échecs, connexions actives en ce moment et sources inconnues), les connexions par serveur, et la liste des connexions avec des filtres par appareil, tunnel, résultat, état, serveur, source et personne. Une connexion via `procy` affiche la personne à la place du port public, et indique si elle était chiffrée jusqu’à l’appareil. Les sources inconnues et les refus sont mis en évidence.
+Les utilisateurs disposant de l’autorisation **journal d’audit** trouvent **Activité des tunnels** dans le menu, sous **Tunnels**. Elle affiche les dernières 24 heures (connexions, tentatives refusées, échecs, connexions actives en ce moment et sources inconnues), les connexions par serveur, et la liste des connexions avec des filtres par appareil, tunnel, résultat, état, serveur, source et personne. Une connexion via `procy` affiche la personne à la place du port public, et indique si elle était chiffrée jusqu’à l’appareil. Les sources inconnues et les refus sont mis en évidence.
 
 La page **Tunnels** et la liste des tunnels de chaque appareil signalent les tunnels sans ACL comme **Ouvert à toutes les adresses**. Donnez une ACL à ces tunnels (voir [gérer les tunnels](/docs/remote-access/managing-tunnels/)), sauf s’ils doivent vraiment être accessibles de partout.
 

@@ -2,7 +2,7 @@
 title: "Planifications : tâches récurrentes avec cron"
 weight: 30
 slug: schedules
-source_hash: 27ef750128b104c4788642c7266bf2933f6451d0c541fb28d358003bb5d7f3ba
+source_hash: 64fabf3bf4ae79bd54c0a328a3d9c01300f688b5cd5ad606981e41762b824635
 ---
 {{< toc >}}
 
@@ -17,7 +17,7 @@ l’autorisation **scheduler** (voir [autorisations](/docs/hosted/permissions-mo
 
 ## Créer une planification {#create-a-schedule}
 
-Ouvrez **Planifications** dans le menu et cliquez sur **Nouvelle planification**.
+Ouvrez **Commandes → Planifications** dans le menu et cliquez sur **Nouvelle planification**.
 
 1. **Nom de la planification**, par exemple « Nettoyage nocturne ».
 2. **Expression cron** : quand exécuter ; voir [expressions cron](#cron-expressions).
@@ -38,8 +38,8 @@ Ouvrez **Planifications** dans le menu et cliquez sur **Nouvelle planification**
    * **Arrêter en cas d’erreur** : avec un appareil à la fois, s’arrêter au premier appareil qui échoue.
 6. Enregistrez.
 
-Pour planifier du code pour un seul appareil, écrivez-le dans l’onglet **Exécuter** de l’appareil et cliquez sur **Planification**. L’onglet
-**Planifications** d’un appareil liste les planifications qui le ciblent.
+Pour planifier du code pour un seul appareil, écrivez-le dans l’onglet **Commandes → Exécuter** de l’appareil et cliquez sur **Planification**. L’onglet
+**Commandes → Planifications** d’un appareil liste les planifications qui le ciblent.
 
 {{< hint type=tip >}}
 Pour garder un parc à jour, planifiez les éléments intégrés **OS updates** et **Client update**. Chacun est un seul élément

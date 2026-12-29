@@ -2,7 +2,7 @@
 title: "Mapear uma unidade de rede"
 weight: 8
 slug: drives
-source_hash: 72118f2ccb81f81b75c4daed6a93d51221943d637763402695460da7628ba401
+source_hash: f5ae3de70ec118f7da72e95120fc8e81c49c78fc4565199e752cb26fcfddd57c
 ---
 {{< toc >}}
 
@@ -24,7 +24,7 @@ toda a organização abre como unidade, sem um dispositivo no meio, veja [armaze
 
 ## Mapear uma unidade {#map-a-drive}
 
-1. Abra o dispositivo e a aba **Unidades** dele. **Mapear unidade**, no topo da página, também leva até lá.
+1. Abra o dispositivo e a aba **Arquivos → Unidades** dele. **Mapear unidade**, no topo da página, também leva até lá.
 2. Clique em **Mapear como unidade** em um disco, uma pasta ou uma unidade compartilhada.
 3. Copie o comando e execute-o no seu computador.
 

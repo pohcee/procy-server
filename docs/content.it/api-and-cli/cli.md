@@ -2,7 +2,7 @@
 title: "procy-cli: la riga di comando di Procy"
 weight: 20
 slug: cli
-source_hash: bbb4dddca41de3c99564ace8654c56975a2ae4b005d8aa27e4918597ad1840a9
+source_hash: 8f80166a2ca7fcd3810790ff1d651737468ded647d73d032598dcebd687052af
 ---
 {{< toc >}}
 
@@ -88,7 +88,7 @@ stampano il messaggio del server, per esempio "NAME doesn't accept connections f
 accept_people setting).", e si fermano con codice di uscita 2. Non viene tentato nient’altro.
 
 Il nome utente SSH viene dalla [credenziale](/docs/remote-access/terminal/#credentials) SSH predefinita del
-dispositivo; aggiungine una nella scheda Metadati del dispositivo. Se manca, viene usata la voce `ssh-user` della
+dispositivo; aggiungine una nella scheda **Impostazioni → Credenziali e metadati** del dispositivo. Se manca, viene usata la voce `ssh-user` della
 cassaforte del dispositivo, poi il nome utente della sua credenziale RDP: un dispositivo Windows non ha bisogno di una
 credenziale SSH. Viene letto solo il nome utente: autenticati a SSH come al solito, per esempio con la tua chiave SSH.
 
@@ -428,4 +428,4 @@ procy credentials client-01
 * **Un proxy, o l’ispezione TLS:** imposta `HTTPS_PROXY`, e `PROCY_CA_FILE` per un proxy con un proprio certificato;
   vedi [proxy](/docs/remote-access/connecting-with-procy/#proxies).
 * **Nessun nome utente SSH per il dispositivo:** aggiungi una credenziale SSH, oppure su Windows una RDP, nella scheda
-  Metadati del dispositivo.
+  **Impostazioni → Credenziali e metadati** del dispositivo.

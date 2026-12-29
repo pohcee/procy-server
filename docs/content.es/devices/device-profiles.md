@@ -2,7 +2,7 @@
 title: "Perfiles de dispositivos"
 weight: 32
 slug: device-profiles
-source_hash: 1db5ab255e8018205f887b676308a46122e25670eea86408b19354f71f214677
+source_hash: a19fda4482d76cd41352aac0b511994c2b4f0fdd4ac2e327a5658c1959eef6a7
 ---
 {{< toc >}}
 
@@ -115,7 +115,7 @@ Una carpeta en la que un dispositivo ha escrito sigue siendo de ese dispositivo,
 Otro dispositivo con el mismo nombre recibe una carpeta con un número, así que sus archivos nunca se mezclan con los del
 primero.
 
-Son copias y unidades en la nube normales: cada una está en la pestaña **Almacenamiento en la nube** de su dispositivo, donde
+Son copias y unidades en la nube normales: cada una está en la pestaña **Archivos → Almacenamiento en la nube** de su dispositivo, donde
 también puedes ejecutar o pausar una copia. Solo las cambias y eliminas en el perfil. Las de varios perfiles se suman, y las que
 creaste tú siguen como están.
 
@@ -152,7 +152,7 @@ El perfil no indica cuándo se ejecutan las copias de seguridad. Cuando guardes 
 ejecuta en todos los dispositivos del perfil.
 
 Cada dispositivo cuyo cliente de Procy sea 0.50.0 o posterior recibe una copia de seguridad. Son copias de seguridad
-normales: cada una está en la página **Copias de seguridad** y en la pestaña **Almacenamiento en la nube** de su
+normales: cada una está en la página **Copias de seguridad** y en la pestaña **Archivos → Almacenamiento en la nube** de su
 dispositivo, donde también puedes ejecutarla y pausarla. Solo las cambias y eliminas en el perfil.
 
 {{< hint type=important >}}

@@ -2,7 +2,7 @@
 title: "Terminal im Browser: SSH ohne Client"
 weight: 5
 slug: terminal
-source_hash: 614cf86cc6136fb38c926d576d1ac4bd7390c29f7175a93b84364a4dcc9a7b85
+source_hash: e49020e767853b84725760de4a11215920a95751cf32ef572b29b4666905ee09
 ---
 {{< toc >}}
 
@@ -30,7 +30,7 @@ Wählen Sie im selben Menü **In meiner SSH-App öffnen**. Procy öffnet einen T
 
 ## Zugangsdaten {#credentials}
 
-Die Anmeldedaten eines Geräts stehen auf seinem Tab **Metadaten** in der Karte **Zugangsdaten**: ein Benutzername mit Passwort oder privatem Schlüssel oder nur ein Benutzername.
+Die Anmeldedaten eines Geräts stehen auf seinem Tab **Einstellungen → Zugangsdaten und Metadaten** in der Karte **Zugangsdaten**: ein Benutzername mit Passwort oder privatem Schlüssel oder nur ein Benutzername.
 
 | Sie möchten | Sie brauchen |
 | --- | --- |
@@ -52,7 +52,7 @@ Wer das Gerät kontrolliert, kann ein dorthin gesendetes Passwort abfangen. Ein 
 
 Frühere Versionen speicherten den SSH-Benutzernamen in einem [Vault](/docs/automation/vault/)-Eintrag namens `ssh-user`. Das funktioniert weiterhin: Ein Gerät ohne SSH-Zugangsdaten verwendet ihn. Gibt es auch einen Eintrag `ssh-pass`, wird er nur für Personen mit der Berechtigung `vault` verwendet.
 
-Um sie in Zugangsdaten umzuwandeln, wählen Sie auf dem Tab „Metadaten“ des Geräts **In Zugangsdaten übernehmen**. Für die ganze Organisation verwenden Sie die API. Sehen Sie sich zuerst das Ergebnis eines Probelaufs an:
+Um sie in Zugangsdaten umzuwandeln, wählen Sie auf dem Tab **Einstellungen → Zugangsdaten und Metadaten** des Geräts **In Zugangsdaten übernehmen**. Für die ganze Organisation verwenden Sie die API. Sehen Sie sich zuerst das Ergebnis eines Probelaufs an:
 
 ```shell
 curl -s -u "$CREDS" -X POST "$PROCY/credentials/convert-legacy" \

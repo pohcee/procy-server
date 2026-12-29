@@ -2,7 +2,7 @@
 title: "Desktop remoto nel browser"
 weight: 6
 slug: remote-desktop
-source_hash: 446abde28cb40daf096316d65bd5c9211593ef86564b0957054beb5c2abc0f1e
+source_hash: 6875b6253802b0891ca54e3142373c059d7af3533a0ea56d6c16639a671609df
 ---
 {{< toc >}}
 
@@ -91,7 +91,7 @@ Con NLA la password viene dimostrata alla macchina e verificata prima che venga 
 
 `xrdp` non ha NLA. In questo caso la password passa attraverso la connessione cifrata verso la macchina di cui è stato verificato il certificato. Procy lo accetta per un dispositivo Linux. Per un’altra macchina, o per un Windows senza NLA, consentilo nella credenziale (**Consenti una macchina senza NLA**) o in **Altra connessione…**. È meglio attivare NLA.
 
-Senza NLA, Procy non può sapere se una password che hai digitato era corretta. Se la salvi ed era sbagliata, il desktop la chiede di nuovo: modificala nella scheda **Metadati** del dispositivo. Per lo stesso motivo una password di questo tipo non sostituisce mai una già salvata.
+Senza NLA, Procy non può sapere se una password che hai digitato era corretta. Se la salvi ed era sbagliata, il desktop la chiede di nuovo: modificala nella scheda **Impostazioni → Credenziali e metadati** del dispositivo. Per lo stesso motivo una password di questo tipo non sostituisce mai una già salvata.
 
 Le macchine che offrono solo la vecchia cifratura RDP, senza TLS, vengono rifiutate.
 

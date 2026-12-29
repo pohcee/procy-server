@@ -98,7 +98,7 @@ Only addresses, ports, usernames, counts and timing are recorded. Nothing that p
 
 ## In the web interface
 
-Users with the **audit log** permission find **Tunnel activity** in the settings, next to the audit log. It shows
+Users with the **audit log** permission find **Tunnel activity** in the menu under **Tunnels**. It shows
 the last 24 hours (connections, denied attempts, failures, connections active now and unfamiliar sources), the
 connections per server, and the list of connections with filters by device, tunnel, outcome, state, server, source
 and person. A connection through `procy` shows the person in place of the public port, and whether it was encrypted to

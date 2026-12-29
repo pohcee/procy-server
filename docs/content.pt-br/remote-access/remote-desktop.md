@@ -2,7 +2,7 @@
 title: "Área de trabalho remota no navegador"
 weight: 6
 slug: remote-desktop
-source_hash: 446abde28cb40daf096316d65bd5c9211593ef86564b0957054beb5c2abc0f1e
+source_hash: 6875b6253802b0891ca54e3142373c059d7af3533a0ea56d6c16639a671609df
 ---
 {{< toc >}}
 
@@ -91,7 +91,7 @@ Com a NLA, a senha é comprovada para a máquina e verificada antes de uma área
 
 O `xrdp` não tem NLA. A senha passa então pela conexão criptografada até a máquina cujo certificado foi verificado. O Procy aceita isso para um dispositivo Linux. Para outra máquina, ou para um Windows sem NLA, permita isso na credencial (**Permitir uma máquina sem NLA**) ou em **Outra conexão…**. Ativar a NLA é melhor.
 
-Sem NLA, o Procy não consegue saber se a senha que você digitou estava certa. Se você salvá-la e ela estiver errada, a área de trabalho a pedirá de novo: altere-a na aba **Metadados** do dispositivo. Pelo mesmo motivo, uma senha assim nunca substitui uma que já esteja salva.
+Sem NLA, o Procy não consegue saber se a senha que você digitou estava certa. Se você salvá-la e ela estiver errada, a área de trabalho a pedirá de novo: altere-a na aba **Configurações → Credenciais e metadados** do dispositivo. Pelo mesmo motivo, uma senha assim nunca substitui uma que já esteja salva.
 
 Máquinas que oferecem somente a criptografia RDP antiga, sem TLS, são recusadas.
 

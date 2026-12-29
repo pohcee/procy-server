@@ -2,7 +2,7 @@
 title: "Archiviazione condivisa"
 weight: 8
 slug: shared-storage
-source_hash: 932ab47db08115db33ab0f355b21599c8c24e97be7bde05c2b0e61db86609e07
+source_hash: 58a97f9edd53cecd1b15f7df0e499346ae9a67e9ffbb61eb2b6ba6f691d385fe
 ---
 {{< toc >}}
 
@@ -227,7 +227,7 @@ con essa, così gli amministratori possono ancora disconnetterla nel frattempo.
 ## Copie e unità cloud sui dispositivi {#copies-and-cloud-drives-on-devices}
 
 I dispositivi copiano nell’archiviazione condivisa con le copie dell’archiviazione cloud. Apri il dispositivo, la sua
-scheda **Archiviazione cloud**, fai clic su **Aggiungi copia** e scegli l’archiviazione condivisa (ha il nome che le hai
+scheda **File → Archiviazione cloud**, fai clic su **Aggiungi copia** e scegli l’archiviazione condivisa (ha il nome che le hai
 dato) in **A**. La sua cartella predefinita è `devices/<nome del dispositivo>/<ultima parte della cartella>/`, così ogni dispositivo
 copia nella propria cartella. Funzionano tutte le direzioni: Carica, Scarica ed Entrambe le direzioni. Un dispositivo
 può anche avere l’archiviazione condivisa, o una sua cartella, come **unità cloud**.

@@ -21,7 +21,7 @@ after that you change them on the website or through the API, whether the device
 
 ## In the web interface
 
-Open the device, go to the **Inventory** tab and choose **Edit** on the **Tags & labels** card. You can add, change
+Open the device, go to the **Overview** tab and choose **Edit** on the **Tags & labels** card. You can add, change
 and remove tags and labels there, also while the device is offline.
 
 The change takes effect at once, for example on which device groups the device is in. When the device is online, Procy

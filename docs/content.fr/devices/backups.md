@@ -2,7 +2,7 @@
 title: "Sauvegardes"
 weight: 28
 slug: backups
-source_hash: a934b7ea35c5e79ea2b24e8e45744694c25e590c1d8f20100f17575b028c9f56
+source_hash: b6bbd8e75295c19c91f6e26fe42422209d664dcb503723a1f6e1e8e314cda001
 ---
 {{< toc >}}
 
@@ -88,7 +88,7 @@ ce qui a fonctionné (voir [les emplacements en ajout seul](#add-only-locations)
 ### 4. Ajouter la sauvegarde {#4-add-the-backup}
 
 Ouvrez **Sauvegardes** dans le menu et cliquez sur **Ajouter une sauvegarde**. Vous pouvez aussi cliquer sur **Ajouter
-une sauvegarde** dans l’onglet **Stockage cloud** d’un appareil.
+une sauvegarde** dans l’onglet **Fichiers → Stockage cloud** d’un appareil.
 
 | Réglage | Ce que c’est | Par défaut |
 | --- | --- | --- |

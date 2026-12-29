@@ -2,7 +2,7 @@
 title: "Tunnelaktivität: wer sich wann verbunden hat"
 weight: 60
 slug: tunnel-activity
-source_hash: 55c5e50437a01585dbcf41de346aa873bb63665ca7ac4b0fdbba1b1d3e46a927
+source_hash: 389b11e9ae4af94be4a3cd0b2c926c2ac86c92b8de27fd0ea2c416d09d3e5843
 ---
 {{< toc >}}
 
@@ -74,7 +74,7 @@ Festgehalten werden nur Adressen, Ports, Benutzernamen, Zählerstände und Zeita
 
 ## In der Weboberfläche {#in-the-web-interface}
 
-Benutzer mit der Berechtigung **Audit-Protokoll** finden **Tunnelaktivität** in den Einstellungen, neben dem Audit-Protokoll. Sie zeigt die letzten 24 Stunden (Verbindungen, abgelehnte Versuche, Fehler, derzeit aktive Verbindungen und unbekannte Quellen), die Verbindungen pro Server und die Liste der Verbindungen mit Filtern nach Gerät, Tunnel, Ergebnis, Zustand, Server, Quelle und Person. Eine Verbindung über `procy` zeigt anstelle des öffentlichen Ports die Person und ob sie bis zum Gerät verschlüsselt war. Unbekannte Quellen und Ablehnungen sind hervorgehoben.
+Benutzer mit der Berechtigung **Audit-Protokoll** finden **Tunnelaktivität** im Menü unter **Tunnel**. Sie zeigt die letzten 24 Stunden (Verbindungen, abgelehnte Versuche, Fehler, derzeit aktive Verbindungen und unbekannte Quellen), die Verbindungen pro Server und die Liste der Verbindungen mit Filtern nach Gerät, Tunnel, Ergebnis, Zustand, Server, Quelle und Person. Eine Verbindung über `procy` zeigt anstelle des öffentlichen Ports die Person und ob sie bis zum Gerät verschlüsselt war. Unbekannte Quellen und Ablehnungen sind hervorgehoben.
 
 Die Seite **Tunnel** und die Tunnelliste jedes Geräts kennzeichnen Tunnel ohne ACL als **Für jede Adresse offen**. Geben Sie solchen Tunneln eine ACL (siehe [Tunnel verwalten](/docs/remote-access/managing-tunnels/)), es sei denn, sie müssen wirklich von überall erreichbar sein.
 

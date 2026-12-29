@@ -2,7 +2,7 @@
 title: "Agendamentos: tarefas recorrentes com cron"
 weight: 30
 slug: schedules
-source_hash: 27ef750128b104c4788642c7266bf2933f6451d0c541fb28d358003bb5d7f3ba
+source_hash: 64fabf3bf4ae79bd54c0a328a3d9c01300f688b5cd5ad606981e41762b824635
 ---
 {{< toc >}}
 
@@ -17,7 +17,7 @@ da permissão **scheduler** (veja [permissões](/docs/hosted/permissions-model/)
 
 ## Criar um agendamento {#create-a-schedule}
 
-Abra **Agendamentos** no menu e clique em **Novo agendamento**.
+Abra **Comandos → Agendamentos** no menu e clique em **Novo agendamento**.
 
 1. **Nome do agendamento**, por exemplo "Limpeza noturna".
 2. **Expressão cron**: quando executar; veja [expressões cron](#cron-expressions).
@@ -38,8 +38,8 @@ Abra **Agendamentos** no menu e clique em **Novo agendamento**.
    * **Interromper em caso de erro**: com um dispositivo por vez, para no primeiro dispositivo que falhar.
 6. Salve.
 
-Para agendar código para um único dispositivo, escreva-o na aba **Executar** do dispositivo e clique em **Agendamento**. A aba
-**Agendamentos** de um dispositivo lista os agendamentos que o têm como destino.
+Para agendar código para um único dispositivo, escreva-o na aba **Comandos → Executar** do dispositivo e clique em **Agendamento**. A aba
+**Comandos → Agendamentos** de um dispositivo lista os agendamentos que o têm como destino.
 
 {{< hint type=tip >}}
 Para manter uma frota atualizada, agende os itens integrados **OS updates** e **Client update**. Cada um é um único item

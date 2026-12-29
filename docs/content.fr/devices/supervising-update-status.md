@@ -2,7 +2,7 @@
 title: "État des mises à jour du système"
 weight: 50
 slug: supervising-update-status
-source_hash: 1c6893d024d044c38ff6c43f1122d5223e435e69616da4e93b844987d1513e82
+source_hash: 8e007b04ea21681ac8ba004f74d41636f13da425372c8d220e45f1cb8d494855
 ---
 {{< toc >}}
 
@@ -15,7 +15,7 @@ Cette page concerne les mises à jour du système d’exploitation. Pour le rés
 
 ## Où le consulter {#where-to-see-it}
 
-Ouvrez un appareil et allez dans son onglet **Inventaire**. La carte **État des mises à jour** indique le nombre de mises à jour et de
+Ouvrez un appareil et allez dans son onglet **Vue d’ensemble**. La carte **Mises à jour** indique le nombre de mises à jour et de
 mises à jour de sécurité en attente, si un redémarrage est en attente et quand le client a vérifié pour la dernière fois. Elle liste aussi chaque mise à jour en attente.
 
 Par l’API, chaque appareil possède un objet `updates_status` :

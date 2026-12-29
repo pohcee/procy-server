@@ -2,7 +2,7 @@
 title: "Remotedesktop im Browser (RDP ohne App)"
 weight: 6
 slug: remote-desktop
-source_hash: 446abde28cb40daf096316d65bd5c9211593ef86564b0957054beb5c2abc0f1e
+source_hash: 6875b6253802b0891ca54e3142373c059d7af3533a0ea56d6c16639a671609df
 ---
 {{< toc >}}
 
@@ -91,7 +91,7 @@ Mit NLA wird das Passwort gegenüber dem Rechner nachgewiesen und geprüft, bevo
 
 `xrdp` hat kein NLA. Das Passwort geht dann über die verschlüsselte Verbindung an den Rechner, dessen Zertifikat geprüft wurde. Procy akzeptiert das bei einem Linux-Gerät. Für einen anderen Rechner oder ein Windows ohne NLA erlauben Sie es in den Zugangsdaten (**Rechner ohne NLA zulassen**) oder unter **Andere Verbindung…**. NLA einzuschalten ist besser.
 
-Ohne NLA kann Procy nicht erkennen, ob ein eingegebenes Passwort richtig war. Speichern Sie es und war es falsch, fragt der Desktop erneut danach: Ändern Sie es auf dem Tab **Metadaten** des Geräts. Aus demselben Grund ersetzt ein solches Passwort nie ein bereits gespeichertes.
+Ohne NLA kann Procy nicht erkennen, ob ein eingegebenes Passwort richtig war. Speichern Sie es und war es falsch, fragt der Desktop erneut danach: Ändern Sie es auf dem Tab **Einstellungen → Zugangsdaten und Metadaten** des Geräts. Aus demselben Grund ersetzt ein solches Passwort nie ein bereits gespeichertes.
 
 Rechner, die nur die alte RDP-Verschlüsselung ohne TLS anbieten, werden abgelehnt.
 

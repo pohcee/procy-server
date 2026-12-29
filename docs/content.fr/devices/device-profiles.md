@@ -2,7 +2,7 @@
 title: "Profils d’appareils"
 weight: 32
 slug: device-profiles
-source_hash: 1db5ab255e8018205f887b676308a46122e25670eea86408b19354f71f214677
+source_hash: a19fda4482d76cd41352aac0b511994c2b4f0fdd4ac2e327a5658c1959eef6a7
 ---
 {{< toc >}}
 
@@ -114,7 +114,7 @@ si une autre copie ou un autre lecteur utilise déjà ce dossier. Il reste le m�
 Un dossier dans lequel un appareil a écrit reste celui de cet appareil, même si vous le retirez du profil ou le supprimez. Un
 autre appareil du même nom reçoit un dossier avec un numéro : ses fichiers ne se mélangent donc jamais à ceux du premier.
 
-Ce sont des copies et des lecteurs cloud ordinaires : chacun figure dans l’onglet **Stockage cloud** de son appareil, où vous
+Ce sont des copies et des lecteurs cloud ordinaires : chacun figure dans l’onglet **Fichiers → Stockage cloud** de son appareil, où vous
 pouvez aussi lancer ou mettre en pause une copie. Vous ne les modifiez et ne les supprimez que dans le profil. Ceux de
 plusieurs profils s’additionnent, et ceux que vous avez créés vous-même restent tels quels.
 
@@ -150,7 +150,7 @@ planification de type **Sauvegarde** sur la page **Planifications** : choisisse
 exécuter**. Elle s’exécute sur tous les appareils du profil.
 
 Chaque appareil dont le client Procy est en version 0.50.0 ou ultérieure reçoit une sauvegarde. Ce sont des sauvegardes
-ordinaires : chacune figure sur la page **Sauvegardes** et dans l’onglet **Stockage cloud** de son appareil, où vous
+ordinaires : chacune figure sur la page **Sauvegardes** et dans l’onglet **Fichiers → Stockage cloud** de son appareil, où vous
 pouvez aussi l’exécuter et la mettre en pause. Vous ne les modifiez et ne les supprimez que dans le profil.
 
 {{< hint type=important >}}

@@ -2,7 +2,7 @@
 title: "Registrazione di terminali e desktop remoti"
 weight: 7
 slug: session-recording
-source_hash: bdfc8c98e06c89447f1a6e4e75b379bc1e852014d2905edb7fe29e8c9106ac05
+source_hash: 0324b151d3d0a12799e6aecde7b8ff4dd20d3be88b44da4dc77071c90bfeef4f
 ---
 {{< toc >}}
 
@@ -82,7 +82,7 @@ operatori, le ha attive per ogni organizzazione.
 
 ## Riproduzione {#replaying}
 
-**Registrazioni** nel menu le elenca, dalla più recente, con il dispositivo, chi lo ha usato e con quale account, quando, la durata e la dimensione. Aprine una per riprodurla: riproduci, metti in pausa, da 1× a 8×, salta le pause lunghe e vai a qualsiasi punto. La riproduzione di un desktop parte dall’immagine completa precedente al punto scelto.
+**Audit → Registrazioni** nel menu le elenca, dalla più recente, con il dispositivo, chi lo ha usato e con quale account, quando, la durata e la dimensione. Aprine una per riprodurla: riproduci, metti in pausa, da 1× a 8×, salta le pause lunghe e vai a qualsiasi punto. La riproduzione di un desktop parte dall’immagine completa precedente al punto scelto.
 
 * **Chi può riprodurle:** gli amministratori, tutte le registrazioni. I membri di un gruppo con il permesso `recordings`, le registrazioni dei dispositivi a cui hanno accesso in quel momento; le registrazioni dei dispositivi eliminati, solo gli amministratori. Il permesso è separato da tutti gli altri: poter aprire terminali non consente a nessuno di guardarli.
 * **Registrazioni di un’approvazione:** un terminale o un desktop aperto con un’approvazione di terminale o desktop registrato conserva l’ID dell’approvazione. La pagina della richiesta rimanda alle sue registrazioni, per chi può riprodurle (chi ha fatto la richiesta solo con il permesso `recordings`).

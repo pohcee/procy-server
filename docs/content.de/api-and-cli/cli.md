@@ -2,7 +2,7 @@
 title: "procy-cli: die Procy-Befehlszeile"
 weight: 20
 slug: cli
-source_hash: bbb4dddca41de3c99564ace8654c56975a2ae4b005d8aa27e4918597ad1840a9
+source_hash: 8f80166a2ca7fcd3810790ff1d651737468ded647d73d032598dcebd687052af
 ---
 {{< toc >}}
 
@@ -86,7 +86,7 @@ Servers aus, etwa „NAME doesn't accept connections from people's procy (its [c
 mit dem Exit-Code 2 ab. Es wird nichts anderes versucht.
 
 Der SSH-Benutzername stammt aus den Standard-SSH-[Zugangsdaten](/docs/remote-access/terminal/#credentials) des Geräts; fügen Sie
-welche auf der Registerkarte Metadaten des Geräts hinzu. Fehlen sie, wird der Tresoreintrag `ssh-user` des Geräts verwendet,
+welche auf der Registerkarte **Einstellungen → Zugangsdaten und Metadaten** des Geräts hinzu. Fehlen sie, wird der Tresoreintrag `ssh-user` des Geräts verwendet,
 danach der Benutzername seiner RDP-Zugangsdaten: Ein Windows-Gerät braucht keine SSH-Zugangsdaten. Gelesen wird nur der
 Benutzername: Bei SSH authentifizieren Sie sich wie gewohnt, zum Beispiel mit Ihrem SSH-Schlüssel.
 
@@ -421,5 +421,5 @@ procy credentials client-01
 * **Client is not connected:** Das Gerät ist offline.
 * **Ein Proxy oder TLS-Inspektion:** Setzen Sie `HTTPS_PROXY` und für einen Proxy mit eigenem Zertifikat `PROCY_CA_FILE`;
   siehe [Proxys](/docs/remote-access/connecting-with-procy/#proxies).
-* **Kein SSH-Benutzername für das Gerät:** Fügen Sie auf der Registerkarte Metadaten des Geräts SSH-Zugangsdaten hinzu, unter
+* **Kein SSH-Benutzername für das Gerät:** Fügen Sie auf der Registerkarte **Einstellungen → Zugangsdaten und Metadaten** des Geräts SSH-Zugangsdaten hinzu, unter
   Windows RDP-Zugangsdaten.

@@ -2,7 +2,7 @@
 title: "Sitzungsaufzeichnung: Terminals und Remotedesktops aufzeichnen"
 weight: 7
 slug: session-recording
-source_hash: bdfc8c98e06c89447f1a6e4e75b379bc1e852014d2905edb7fe29e8c9106ac05
+source_hash: 0324b151d3d0a12799e6aecde7b8ff4dd20d3be88b44da4dc77071c90bfeef4f
 ---
 {{< toc >}}
 
@@ -142,7 +142,7 @@ hat sie für jede Organisation eingeschaltet.
 
 ## Wiedergeben {#replaying}
 
-**Aufzeichnungen** im Menü listet sie auf, die neuesten zuerst, mit dem Gerät, wer es verwendet hat und mit welchem
+**Audit → Aufzeichnungen** im Menü listet sie auf, die neuesten zuerst, mit dem Gerät, wer es verwendet hat und mit welchem
 Konto, wann, wie lange und wie groß. Öffnen Sie eine, um sie wiederzugeben: abspielen, pausieren, 1× bis 8×, lange
 Pausen überspringen und zu jeder Stelle springen. Die Wiedergabe eines Desktops beginnt mit dem ganzen Bild vor der
 Stelle, zu der Sie springen.

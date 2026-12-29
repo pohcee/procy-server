@@ -125,7 +125,7 @@ Procy accepts that for a Linux device. For another machine, or a Windows without
 machine without NLA**) or in **Other connection…**. Turning on NLA is better.
 
 Without NLA, Procy can't see whether a password that you typed was right. If you save it and it was wrong, the desktop asks
-for it again: change it on the device's **Meta-data** tab. For the same reason such a password never replaces one that is
+for it again: change it on the device's **Settings → Credentials & meta-data** tab. For the same reason such a password never replaces one that is
 saved already.
 
 Machines that offer only the old RDP encryption, without TLS, are refused.

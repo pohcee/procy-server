@@ -2,7 +2,7 @@
 title: "Gravar sessões de terminal e de área de trabalho remota"
 weight: 7
 slug: session-recording
-source_hash: bdfc8c98e06c89447f1a6e4e75b379bc1e852014d2905edb7fe29e8c9106ac05
+source_hash: 0324b151d3d0a12799e6aecde7b8ff4dd20d3be88b44da4dc77071c90bfeef4f
 ---
 {{< toc >}}
 
@@ -82,7 +82,7 @@ todas as organizações.
 
 ## Reproduzir {#replaying}
 
-**Gravações**, no menu, lista as gravações, das mais recentes para as mais antigas, com o dispositivo, quem o usou e com qual conta, quando, por quanto tempo e com qual tamanho. Abra uma para reproduzi-la: reproduzir, pausar, de 1× a 8×, pular pausas longas e ir para qualquer ponto. A reprodução de uma área de trabalho começa pela imagem completa anterior ao ponto para o qual você vai.
+**Auditoria → Gravações**, no menu, lista as gravações, das mais recentes para as mais antigas, com o dispositivo, quem o usou e com qual conta, quando, por quanto tempo e com qual tamanho. Abra uma para reproduzi-la: reproduzir, pausar, de 1× a 8×, pular pausas longas e ir para qualquer ponto. A reprodução de uma área de trabalho começa pela imagem completa anterior ao ponto para o qual você vai.
 
 * **Quem pode reproduzir:** os administradores, todas as gravações. Os membros de um grupo com a permissão `recordings`, as gravações dos dispositivos que eles podem acessar agora; as gravações de dispositivos excluídos, somente os administradores. Essa permissão é separada de todas as outras: poder abrir terminais não permite que ninguém os assista.
 * **Gravações de uma aprovação:** um terminal ou uma área de trabalho aberto com a aprovação de um terminal ou de uma área de trabalho gravados guarda o ID da aprovação. A página da solicitação tem links para as gravações dela, para quem pode reproduzi-las (o solicitante, somente com a permissão `recordings`).

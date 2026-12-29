@@ -2,7 +2,7 @@
 title: "Scripts et bibliothèque de scripts"
 weight: 20
 slug: scripts
-source_hash: bd14a3c041fe3ea8cd11d16b49e54071da11369803883c9ddabbe10b01f0ff60
+source_hash: 954cdddf1b75c9be00b6c996660b9bc6f8b3b235fd2c5ef414de4083476fd6b4
 ---
 {{< toc >}}
 
@@ -21,7 +21,7 @@ Lorsque vous exécutez un élément, chaque appareil exécute l’implémentatio
 **ignoré** : rien ne lui est envoyé, il apparaît comme ignoré dans les résultats, et il ne compte pas comme un échec. Si aucune
 cible n’a d’implémentation correspondante, l’exécution est refusée.
 
-Ouvrez **Bibliothèque de scripts** dans le menu pour voir tous les éléments, avec leurs badges d’OS, leurs tags et leur version. Utilisez le champ de recherche pour
+Ouvrez **Commandes → Bibliothèque de scripts** dans le menu pour voir tous les éléments, avec leurs badges d’OS, leurs tags et leur version. Utilisez le champ de recherche pour
 filtrer par nom, tag ou type.
 
 ### Créer et modifier un élément {#create-and-edit-an-entry}
@@ -110,7 +110,7 @@ ou à défaut `[api] base_url`). Sans cela, l’exécution est refusée avec «�
 
 ### Exécuter un élément {#run-an-entry}
 
-* Page **Exécuter** ou onglet **Exécuter** d’un appareil : choisissez **Élément de la bibliothèque**, sélectionnez l’élément et les cibles, puis cliquez sur
+* Page **Exécuter** ou onglet **Commandes → Exécuter** d’un appareil : choisissez **Élément de la bibliothèque**, sélectionnez l’élément et les cibles, puis cliquez sur
   **Exécuter**. La page affiche la version active, les OS indiqués sous **Implémenté pour**, et la répartition des cibles, par
   exemple « 3 Linux, 1 Windows, 1 macOS ignoré ». La sortie arrive en direct, comme pour du code saisi.
 * **Insérer depuis la bibliothèque**, dans l’éditeur de code, copie plutôt une implémentation dans l’éditeur, pour la modifier avant de

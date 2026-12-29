@@ -2,7 +2,7 @@
 title: "Abrechnung, Tarife und Nutzung"
 weight: 50
 slug: billing-and-usage
-source_hash: d2b9c4523b1b5f0531b8c1989a3bd60992d1235bb60e3de405ca3f583fd88c36
+source_hash: d58ff828478d1c59e258f7844155590b10a4e3f45f07a58845d7573996553097
 ---
 {{< toc >}}
 
@@ -65,7 +65,7 @@ Wenn die Testphase endet:
 
 Zahlungen laufen über [Stripe](https://stripe.com). Procy sieht Ihre Kartendaten nie.
 
-Öffnen Sie **Abrechnung** in der Navigation. Dort können Sie:
+Öffnen Sie **Nutzung und Abrechnung → Abrechnung** in der Navigation. Dort können Sie:
 
 - **Zahlungsmethode hinzufügen**: öffnet den Bezahlvorgang von Stripe. Sobald er abgeschlossen ist, beginnt Ihr Abonnement.
 - **Tarif ändern**: Geben Sie die ID des Tarifs aus der Preisliste ein, zum Beispiel `team`. Der Tarif und seine Grenzen ändern
@@ -111,7 +111,7 @@ Sobald die überfällige Rechnung bezahlt ist, ist alles sofort wiederhergestell
 
 ## Die Seite Nutzung {#the-usage-page}
 
-**Nutzung** in der Navigation zeigt, was Ihre Organisation in einem Monat genutzt hat. Wählen Sie den Monat oben aus. Die
+**Nutzung und Abrechnung → Nutzung** in der Navigation zeigt, was Ihre Organisation in einem Monat genutzt hat. Wählen Sie den Monat oben aus. Die
 Seite wird alle paar Minuten aktualisiert.
 
 - **Datentransfer**: Datentransfer von Tunneln und Uploads, gemessen an Ihrem Kontingent.

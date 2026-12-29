@@ -2,7 +2,7 @@
 title: "Connecter un lecteur réseau à distance"
 weight: 8
 slug: drives
-source_hash: 72118f2ccb81f81b75c4daed6a93d51221943d637763402695460da7628ba401
+source_hash: f5ae3de70ec118f7da72e95120fc8e81c49c78fc4565199e752cb26fcfddd57c
 ---
 {{< toc >}}
 
@@ -27,7 +27,7 @@ ouvre comme lecteur, sans appareil intermédiaire, voir le [stockage partagé](/
 
 ## Connecter un lecteur {#map-a-drive}
 
-1. Ouvrez l’appareil, puis son onglet **Lecteurs**. **Connecter un lecteur**, en haut de la page, y mène aussi.
+1. Ouvrez l’appareil, puis son onglet **Fichiers → Lecteurs**. **Connecter un lecteur**, en haut de la page, y mène aussi.
 2. Cliquez sur **Connecter comme lecteur** sur un disque, un dossier ou un lecteur partagé.
 3. Copiez la commande et exécutez-la sur votre ordinateur.
 

@@ -2,7 +2,7 @@
 title: "Eseguire comandi remoti su più dispositivi"
 weight: 10
 slug: command-execution
-source_hash: f98cbe9dc6da6ae66a41653a30ecac3785891ba20c9e4e64e101424f9392cf5f
+source_hash: f8b29aa28f00e184db3b731c9da5e8ccb46f0ded55913811305bb2f859661699
 ---
 {{< toc >}}
 
@@ -26,7 +26,7 @@ rispetto alle proprie regole, lo esegue e restituisce il codice di uscita, lo st
 
 ## Eseguire dall’interfaccia web {#run-from-the-web-interface}
 
-Apri **Esegui** nel menu per eseguire su più dispositivi, oppure la pagina di un dispositivo, scheda **Esegui**, per
+Apri **Comandi → Esegui** nel menu per eseguire su più dispositivi, oppure la pagina di un dispositivo, scheda **Comandi → Esegui**, per
 quel solo dispositivo.
 
 1. **Destinazioni** (solo nella pagina Esegui): scegli **Dispositivi**, **Gruppi** o **Tag** e aggiungi le

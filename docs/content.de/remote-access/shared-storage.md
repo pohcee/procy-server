@@ -2,7 +2,7 @@
 title: "Gemeinsamer Speicher"
 weight: 8
 slug: shared-storage
-source_hash: 932ab47db08115db33ab0f355b21599c8c24e97be7bde05c2b0e61db86609e07
+source_hash: 58a97f9edd53cecd1b15f7df0e499346ae9a67e9ffbb61eb2b6ba6f691d385fe
 ---
 {{< toc >}}
 
@@ -227,7 +227,7 @@ da sein Computer damit zurückkommen kann, sodass Administratoren es in der Zwis
 ## Kopien und Cloud-Laufwerke auf Geräten {#copies-and-cloud-drives-on-devices}
 
 Geräte kopieren mit den Kopien des Cloud-Speichers in den gemeinsamen Speicher. Öffnen Sie das Gerät und seinen Tab
-**Cloud-Speicher**, klicken Sie auf **Kopie hinzufügen** und wählen Sie unter **Nach** den gemeinsamen Speicher (er hat
+**Dateien → Cloud-Speicher**, klicken Sie auf **Kopie hinzufügen** und wählen Sie unter **Nach** den gemeinsamen Speicher (er hat
 den Namen, den Sie ihm gegeben haben). Sein Ordner ist standardmäßig `devices/<Gerätename>/<letzter Teil des Ordners>/`,
 sodass jedes Gerät in einen eigenen Ordner kopiert. Jede Richtung funktioniert: Hochladen, Herunterladen und Beide
 Richtungen. Ein Gerät kann den gemeinsamen Speicher oder einen Ordner darin auch als **Cloud-Laufwerk** haben.

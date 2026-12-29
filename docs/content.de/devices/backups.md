@@ -2,7 +2,7 @@
 title: "Backups"
 weight: 28
 slug: backups
-source_hash: a934b7ea35c5e79ea2b24e8e45744694c25e590c1d8f20100f17575b028c9f56
+source_hash: b6bbd8e75295c19c91f6e26fe42422209d664dcb503723a1f6e1e8e314cda001
 ---
 {{< toc >}}
 
@@ -87,7 +87,7 @@ funktioniert hat (siehe [Speicherorte, an denen Geräte nur hinzufügen können]
 
 ### 4. Das Backup hinzufügen {#4-add-the-backup}
 
-Öffnen Sie **Backups** im Menü und klicken Sie auf **Backup hinzufügen**. Sie können auch auf dem Tab **Cloud-Speicher**
+Öffnen Sie **Backups** im Menü und klicken Sie auf **Backup hinzufügen**. Sie können auch auf dem Tab **Dateien → Cloud-Speicher**
 eines Geräts auf **Backup hinzufügen** klicken.
 
 | Einstellung | Was es ist | Voreinstellung |

@@ -2,7 +2,7 @@
 title: "Ejecutar comandos remotos en dispositivos"
 weight: 10
 slug: command-execution
-source_hash: f98cbe9dc6da6ae66a41653a30ecac3785891ba20c9e4e64e101424f9392cf5f
+source_hash: f8b29aa28f00e184db3b731c9da5e8ccb46f0ded55913811305bb2f859661699
 ---
 {{< toc >}}
 
@@ -26,7 +26,7 @@ propias reglas, lo ejecuta y devuelve el código de salida, la salida estándar 
 
 ## Ejecutar desde la interfaz web {#run-from-the-web-interface}
 
-Abre **Ejecutar** en el menú para ejecutar en varios dispositivos, o la página de un dispositivo, pestaña **Ejecutar**, para ese dispositivo.
+Abre **Comandos → Ejecutar** en el menú para ejecutar en varios dispositivos, o la página de un dispositivo, pestaña **Comandos → Ejecutar**, para ese dispositivo.
 
 1. **Destinos** (solo en la página Ejecutar): elige **Dispositivos**, **Grupos** o **Etiquetas** y añade destinos. Con etiquetas, elige
    si un dispositivo debe tener **Todas las etiquetas** o **Cualquier etiqueta**. El número junto a Destinos muestra cuántos dispositivos coinciden.

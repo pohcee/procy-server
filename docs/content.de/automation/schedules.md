@@ -2,7 +2,7 @@
 title: "Zeitpläne: Befehle und Skripte zeitgesteuert ausführen"
 weight: 30
 slug: schedules
-source_hash: 27ef750128b104c4788642c7266bf2933f6451d0c541fb28d358003bb5d7f3ba
+source_hash: 64fabf3bf4ae79bd54c0a328a3d9c01300f688b5cd5ad606981e41762b824635
 ---
 {{< toc >}}
 
@@ -18,7 +18,7 @@ Benutzergruppe braucht die Berechtigung **scheduler** (siehe [Berechtigungen](/d
 
 ## Einen Zeitplan anlegen {#create-a-schedule}
 
-Öffnen Sie **Zeitpläne** im Menü und klicken Sie auf **Neuer Zeitplan**.
+Öffnen Sie **Befehle → Zeitpläne** im Menü und klicken Sie auf **Neuer Zeitplan**.
 
 1. **Name des Zeitplans**, zum Beispiel „Nächtliches Aufräumen“.
 2. **Cron-Ausdruck**: wann ausgeführt wird, siehe [Cron-Ausdrücke](#cron-expressions).
@@ -41,8 +41,8 @@ Benutzergruppe braucht die Berechtigung **scheduler** (siehe [Berechtigungen](/d
    * **Bei Fehler abbrechen**: Bei „Ein Gerät nach dem anderen“ beim ersten fehlgeschlagenen Gerät anhalten.
 6. Speichern Sie.
 
-Um Code für ein einzelnes Gerät zu planen, schreiben Sie ihn auf der Registerkarte **Ausführen** des Geräts und klicken Sie auf
-**Zeitplan**. Die Registerkarte **Zeitpläne** eines Geräts listet die Zeitpläne auf, die es als Ziel haben.
+Um Code für ein einzelnes Gerät zu planen, schreiben Sie ihn auf der Registerkarte **Befehle → Ausführen** des Geräts und klicken Sie auf
+**Zeitplan**. Die Registerkarte **Befehle → Zeitpläne** eines Geräts listet die Zeitpläne auf, die es als Ziel haben.
 
 {{< hint type=tip >}}
 Um eine Geräteflotte aktuell zu halten, planen Sie die integrierten Einträge **OS updates** und **Client update**. Jeder ist

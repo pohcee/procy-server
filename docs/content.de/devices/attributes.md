@@ -2,7 +2,7 @@
 title: "Tags und Labels für Geräte"
 weight: 40
 slug: attributes
-source_hash: bc1548440a0db43a45b53070c983a003550cd85e9b8a78477580df53f636cd19
+source_hash: 4016f3af899002e0e73b928545e94fce2f2596702b30b6207066ed8d70bd279e
 ---
 {{< toc >}}
 
@@ -19,7 +19,7 @@ Gerät mit dem Tag `workstation` zu geben. Siehe [Wer ein Gerät erreichen kann]
 
 ## In der Weboberfläche {#in-the-web-interface}
 
-Öffnen Sie das Gerät, wechseln Sie zur Registerkarte **Inventar** und wählen Sie auf der Karte **Tags & Labels** die Option
+Öffnen Sie das Gerät, wechseln Sie zur Registerkarte **Übersicht** und wählen Sie auf der Karte **Tags & Labels** die Option
 **Bearbeiten**. Dort können Sie Tags und Labels hinzufügen, ändern und entfernen, auch während das Gerät offline ist.
 
 Die Änderung wirkt sofort, zum Beispiel darauf, in welchen Gerätegruppen das Gerät ist. Ist das Gerät online, schreibt Procy
