@@ -16,31 +16,25 @@ import (
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/clientconfig"
 	"github.com/pohcee/procy-server/share/logger"
+	"github.com/pohcee/procy-server/share/logger/logtest"
 	"github.com/pohcee/procy-server/share/session"
 	"github.com/pohcee/procy-server/share/test"
 )
 
-// keyClient is a client with dataDir, logging to a file that the test reads.
+// keyClient is a client with dataDir, with a log that the test reads.
 func keyClient(t *testing.T, dataDir string) (*Client, func() string) {
 	t.Helper()
-	logPath := filepath.Join(t.TempDir(), "client.log")
-	f, err := os.Create(logPath)
-	require.NoError(t, err)
-	t.Cleanup(func() { f.Close() })
+	var log logtest.Log
 	config := &ClientConfigHolder{Config: &clientconfig.Config{
 		Client:  clientconfig.ClientConfig{ID: "id", Name: "name", DataDir: dataDir},
-		Logging: clientconfig.LogConfig{LogOutput: logger.LogOutput{File: f}, LogLevel: logger.LogLevelInfo},
+		Logging: clientconfig.LogConfig{LogOutput: log.Output(), LogLevel: logger.LogLevelInfo},
 	}}
 	c, err := NewClient(config, test.NewFileAPIMock())
 	require.NoError(t, err)
 	e := errors.New("test error")
 	c.systemInfo = &system.MockSystemInfo{ReturnGoArch: "test-arch", ReturnHostnameError: e, ReturnUnameError: e,
 		ReturnHostInfoError: e, ReturnInterfaceAddrsError: e, ReturnCPUInfoError: e, ReturnMemoryError: e}
-	return c, func() string {
-		b, err := os.ReadFile(logPath)
-		require.NoError(t, err)
-		return string(b)
-	}
+	return c, log.String
 }
 
 func TestConnectionRequestHasDeviceKey(t *testing.T) {

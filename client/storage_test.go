@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -18,21 +17,19 @@ import (
 	"github.com/pohcee/procy-server/share/clientconfig"
 	"github.com/pohcee/procy-server/share/comm"
 	"github.com/pohcee/procy-server/share/logger"
+	"github.com/pohcee/procy-server/share/logger/logtest"
 	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/storage"
 	"github.com/pohcee/procy-server/share/test"
 )
 
-// storageClient is a client with dataDir and s, logging to a file that the test reads.
+// storageClient is a client with dataDir and s, with a log that the test reads.
 func storageClient(t *testing.T, dataDir string, s clientconfig.StorageConfig) (*Client, func() string) {
 	t.Helper()
-	logPath := filepath.Join(t.TempDir(), "client.log")
-	f, err := os.Create(logPath)
-	require.NoError(t, err)
-	t.Cleanup(func() { f.Close() })
+	var log logtest.Log
 	config := &ClientConfigHolder{Config: &clientconfig.Config{
 		Client:  clientconfig.ClientConfig{ID: "id", Name: "name", DataDir: dataDir},
-		Logging: clientconfig.LogConfig{LogOutput: logger.LogOutput{File: f}, LogLevel: logger.LogLevelInfo},
+		Logging: clientconfig.LogConfig{LogOutput: log.Output(), LogLevel: logger.LogLevelInfo},
 		Storage: s,
 	}}
 	c, err := NewClient(config, test.NewFileAPIMock())
@@ -41,11 +38,7 @@ func storageClient(t *testing.T, dataDir string, s clientconfig.StorageConfig) (
 	e := errors.New("test error")
 	c.systemInfo = &system.MockSystemInfo{ReturnGoArch: "test-arch", ReturnHostnameError: e, ReturnUnameError: e,
 		ReturnHostInfoError: e, ReturnInterfaceAddrsError: e, ReturnCPUInfoError: e, ReturnMemoryError: e}
-	return c, func() string {
-		b, err := os.ReadFile(logPath)
-		require.NoError(t, err)
-		return string(b)
-	}
+	return c, log.String
 }
 
 func encodedRequest(t *testing.T, c *Client) (*chshare.ConnectionRequest, string) {

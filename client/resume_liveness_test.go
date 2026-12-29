@@ -201,7 +201,7 @@ func livenessClient(t *testing.T, server string, keepAlive time.Duration) *Clien
 		Connection: clientconfig.ConnectionConfig{KeepAlive: keepAlive, KeepAliveTimeout: 30 * time.Second,
 			MaxRetryCount: -1, MaxRetryInterval: time.Minute},
 		RemoteCommands: clientconfig.CommandsConfig{Order: allowDenyOrder},
-		Logging:        clientconfig.LogConfig{LogOutput: logger.LogOutput{File: discardLog()}, LogLevel: logger.LogLevelDebug},
+		Logging:        clientconfig.LogConfig{LogOutput: logger.NewWriterOutput(io.Discard), LogLevel: logger.LogLevelDebug},
 	}}
 	require.NoError(t, config.ParseAndValidate(true))
 	c, err := NewClient(&config, test.NewFileAPIMock())

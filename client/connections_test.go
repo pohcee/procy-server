@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +21,7 @@ import (
 	"github.com/pohcee/procy-server/share/comm"
 	"github.com/pohcee/procy-server/share/doors"
 	"github.com/pohcee/procy-server/share/logger"
+	"github.com/pohcee/procy-server/share/logger/logtest"
 	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/session"
 	"github.com/pohcee/procy-server/share/test"
@@ -139,16 +140,16 @@ func TestDefaultsAcceptBothChannels(t *testing.T) {
 	assert.Eventually(t, func() bool { return target.conns.Load() == 1 }, 5*time.Second, 10*time.Millisecond)
 }
 
-func newRefusingClient(t *testing.T, cfg *clientconfig.Config) (*Client, *os.File) {
+func newRefusingClient(t *testing.T, cfg *clientconfig.Config) (*Client, *logtest.Log) {
 	t.Helper()
-	logFile := testLogFile(t)
+	log := new(logtest.Log)
 	cfg.Client.ID = "test-client-id"
-	cfg.Logging = clientconfig.LogConfig{LogOutput: logger.LogOutput{File: logFile}, LogLevel: logger.LogLevelInfo}
+	cfg.Logging = clientconfig.LogConfig{LogOutput: log.Output(), LogLevel: logger.LogLevelInfo}
 	cfg.Client.DataDir = t.TempDir()
 	c, err := NewClient(&ClientConfigHolder{Config: cfg}, test.NewFileAPIMock())
 	require.NoError(t, err)
 	c.systemInfo = &system.MockSystemInfo{ReturnHostInfo: &host.InfoStat{OS: "linux"}}
-	return c, logFile
+	return c, log
 }
 
 func TestRefusesInRequest(t *testing.T) {
@@ -179,17 +180,16 @@ func TestRefuseServerDropsRemotes(t *testing.T) {
 	remote := &models.Remote{LocalHost: "0.0.0.0", LocalPort: "2000", RemoteHost: "127.0.0.1", RemotePort: "22"}
 	cfg := connectionsConfig(false, true)
 	cfg.Client.Tunnels = []*models.Remote{remote}
-	c, logFile := newRefusingClient(t, cfg)
+	c, log := newRefusingClient(t, cfg)
 
 	for range 2 { // every connect
 		req, err := c.connectionRequest(context.Background())
 		require.NoError(t, err)
 		assert.Empty(t, req.Remotes)
 	}
-	logged, err := os.ReadFile(logFile.Name())
-	require.NoError(t, err)
-	assert.Equal(t, 1, strings.Count(string(logged), "remotes are ignored: [connections] accept_from_server = false"),
-		string(logged))
+	logged := log.String()
+	assert.Equal(t, 1, strings.Count(logged, "remotes are ignored: [connections] accept_from_server = false"),
+		logged)
 
 	// accepting the server, the remotes are sent as before
 	cfg = connectionsConfig(true, false)
@@ -212,7 +212,7 @@ func TestRefuseServerCheckTunnel(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := &Client{
-				Logger:       logger.NewLogger("client", logger.LogOutput{File: testLogFile(t)}, logger.LogLevelDebug),
+				Logger:       logger.NewLogger("client", logger.NewWriterOutput(io.Discard), logger.LogLevelDebug),
 				configHolder: &ClientConfigHolder{Config: tc.cfg},
 			}
 			res, err := c.checkTunnelAllowed(payload)
