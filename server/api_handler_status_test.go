@@ -71,7 +71,8 @@ func TestStatusCapabilities(t *testing.T) {
 				"scheduled_jobs": true,
 				"library": true,
 				"device_access": true,
-				"server_attributes": true
+				"server_attributes": true,
+				"filter_values": true
 			}`,
 		},
 		{
@@ -99,7 +100,8 @@ func TestStatusCapabilities(t *testing.T) {
 				"scheduled_jobs": true,
 				"library": true,
 				"device_access": true,
-				"server_attributes": true
+				"server_attributes": true,
+				"filter_values": true
 			}`,
 		},
 		{
@@ -122,7 +124,8 @@ func TestStatusCapabilities(t *testing.T) {
 				"scheduled_jobs": true,
 				"library": true,
 				"device_access": true,
-				"server_attributes": true
+				"server_attributes": true,
+				"filter_values": true
 			}`,
 		},
 		{
@@ -144,7 +147,8 @@ func TestStatusCapabilities(t *testing.T) {
 				"scheduled_jobs": true,
 				"library": true,
 				"device_access": true,
-				"server_attributes": true
+				"server_attributes": true,
+				"filter_values": true
 			}`,
 		},
 		{
@@ -166,7 +170,8 @@ func TestStatusCapabilities(t *testing.T) {
 				"scheduled_jobs": true,
 				"library": true,
 				"device_access": true,
-				"server_attributes": true
+				"server_attributes": true,
+				"filter_values": true
 			}`,
 		},
 	}
@@ -209,7 +214,8 @@ func TestStatusCapabilitiesOverride(t *testing.T) {
 		"scheduled_jobs": true,
 		"library": true,
 		"device_access": true,
-		"server_attributes": true
+		"server_attributes": true,
+		"filter_values": true
 	}`, string(data["capabilities"]))
 }
 

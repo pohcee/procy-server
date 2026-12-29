@@ -1,10 +1,7 @@
 package auditlog
 
 import (
-	"context"
 	"net/http"
-
-	"github.com/jmoiron/sqlx"
 
 	"github.com/pohcee/procy-server/server/api"
 	"github.com/pohcee/procy-server/server/api/users"
@@ -34,28 +31,16 @@ type Values struct {
 	Truncated bool `json:"truncated"`
 }
 
-// SelectValues reads the Values of a tenant from the table auditlog, of the entries of username only unless it is "".
-// It reads both SQLite and Postgres.
-func SelectValues(ctx context.Context, db sqlx.ExtContext, tenantID, username string) (Values, error) {
-	v := Values{Usernames: []string{}, Operations: []Operation{}, Devices: []Device{}}
-	where, args := " WHERE tenant_id = ?", []any{tenantID}
-	if username != "" {
-		where, args = where+" AND username = ?", append(args, username)
+// Cut keeps MaxValues of each kind and sets Truncated if there were more. Kinds without a value are empty, not nil.
+func (v Values) Cut() Values {
+	if v.Usernames == nil {
+		v.Usernames = []string{}
 	}
-	args = append(args, MaxValues+1)
-	const latest = " ORDER BY max(timestamp) DESC LIMIT ?"
-	for _, q := range []struct {
-		into any
-		sql  string
-	}{
-		{&v.Usernames, "SELECT username FROM auditlog" + where + " AND username <> '' GROUP BY username" + latest},
-		{&v.Operations, "SELECT application, action FROM auditlog" + where + " GROUP BY application, action" + latest},
-		{&v.Devices, "SELECT client_id, coalesce(max(client_hostname), '') AS client_hostname FROM auditlog" + where +
-			" AND client_id <> '' GROUP BY client_id" + latest},
-	} {
-		if err := sqlx.SelectContext(ctx, db, q.into, db.Rebind(q.sql), args...); err != nil {
-			return Values{}, err
-		}
+	if v.Operations == nil {
+		v.Operations = []Operation{}
+	}
+	if v.Devices == nil {
+		v.Devices = []Device{}
 	}
 	if len(v.Usernames) > MaxValues {
 		v.Usernames, v.Truncated = v.Usernames[:MaxValues], true
@@ -66,14 +51,14 @@ func SelectValues(ctx context.Context, db sqlx.ExtContext, tenantID, username st
 	if len(v.Devices) > MaxValues {
 		v.Devices, v.Truncated = v.Devices[:MaxValues], true
 	}
-	return v, nil
+	return v
 }
 
 // Values returns what the entries that user may see can be filtered by: administrators see all of the tenant, others
 // their own, as in List.
 func (a *AuditLog) Values(r *http.Request, user *users.User) (*api.SuccessPayload, error) {
 	if a == nil || a.provider == nil { // turned off
-		return &api.SuccessPayload{Data: Values{Usernames: []string{}, Operations: []Operation{}, Devices: []Device{}}}, nil
+		return &api.SuccessPayload{Data: Values{}.Cut()}, nil
 	}
 	username := ""
 	if !user.IsAdmin() {

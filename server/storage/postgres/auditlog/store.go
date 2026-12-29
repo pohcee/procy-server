@@ -100,10 +100,23 @@ func (s *Store) Count(ctx context.Context, options *query.ListOptions) (int, err
 // Values returns what the entries can be filtered by, of the entries of username only unless it is "".
 func (s *Store) Values(ctx context.Context, username string) (v auditlog.Values, err error) {
 	err = s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
-		v, err = auditlog.SelectValues(ctx, tx, string(tid), username)
-		return err
+		where, args := " WHERE tenant_id = $1", []any{string(tid), auditlog.MaxValues + 1}
+		if username != "" {
+			where, args = where+" AND username = $3", append(args, username)
+		}
+		const latest = " ORDER BY max(timestamp) DESC LIMIT $2"
+		if err := tx.SelectContext(ctx, &v.Usernames, "SELECT username FROM auditlog"+where+
+			" AND username <> '' GROUP BY username"+latest, args...); err != nil {
+			return err
+		}
+		if err := tx.SelectContext(ctx, &v.Operations, "SELECT application, action FROM auditlog"+where+
+			" GROUP BY application, action"+latest, args...); err != nil {
+			return err
+		}
+		return tx.SelectContext(ctx, &v.Devices, "SELECT client_id, coalesce(max(client_hostname), '') AS client_hostname FROM auditlog"+where+
+			" AND client_id <> '' GROUP BY client_id"+latest, args...)
 	})
-	return v, err
+	return v.Cut(), err
 }
 
 // Close does nothing: the database is shared and closed by its owner.

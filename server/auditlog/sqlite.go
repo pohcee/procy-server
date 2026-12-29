@@ -135,7 +135,26 @@ func (p *SQLiteProvider) Values(ctx context.Context, username string) (Values, e
 	if err != nil {
 		return Values{}, err
 	}
-	return SelectValues(ctx, p.db, string(tid), username)
+	where, args := " WHERE tenant_id = ?", []any{string(tid)}
+	if username != "" {
+		where, args = where+" AND username = ?", append(args, username)
+	}
+	args = append(args, MaxValues+1)
+	const latest = " ORDER BY max(timestamp) DESC LIMIT ?"
+	var v Values
+	if err := p.db.SelectContext(ctx, &v.Usernames, "SELECT username FROM auditlog"+where+
+		" AND username <> '' GROUP BY username"+latest, args...); err != nil {
+		return Values{}, err
+	}
+	if err := p.db.SelectContext(ctx, &v.Operations, "SELECT application, action FROM auditlog"+where+
+		" GROUP BY application, action"+latest, args...); err != nil {
+		return Values{}, err
+	}
+	if err := p.db.SelectContext(ctx, &v.Devices, "SELECT client_id, coalesce(max(client_hostname), '') AS client_hostname FROM auditlog"+where+
+		" AND client_id <> '' GROUP BY client_id"+latest, args...); err != nil {
+		return Values{}, err
+	}
+	return v.Cut(), nil
 }
 
 // OldestTimestamp returns the oldest entry of any tenant: rotation works on the whole file.
