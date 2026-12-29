@@ -1,0 +1,47 @@
+get:
+  tags:
+    - Recordings
+  summary: List what recordings can be filtered by
+  operationId: RecordingsValuesGet
+  description: >-
+    The users and devices that have recordings, latest first: administrators get those of every device, others those of
+    the devices they can access. Servers with the capability `filter_values`.
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: object
+                properties:
+                  usernames:
+                    type: array
+                    items:
+                      type: string
+                  devices:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        name:
+                          type: string
+                  truncated:
+                    type: boolean
+                    description: There are more than 1000 values of a kind; the oldest are missing.
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: The user lacks the recordings permission
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

@@ -57,6 +57,8 @@ type Provider interface {
 	Save(ctx context.Context, e *Entry) error
 	List(context.Context, *query.ListOptions) ([]*Entry, error)
 	Count(context.Context, *query.ListOptions) (int, error)
+	// Values returns what the entries can be filtered by, of the entries of username only unless it is "".
+	Values(ctx context.Context, username string) (Values, error)
 }
 
 type AuditLog struct {

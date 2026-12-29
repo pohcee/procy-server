@@ -239,4 +239,8 @@ func (p *mockProvider) List(_ context.Context, _ *query.ListOptions) ([]*Entry, 
 func (p *mockProvider) Count(_ context.Context, _ *query.ListOptions) (int, error) {
 	return 0, nil
 }
+
+func (p *mockProvider) Values(context.Context, string) (Values, error) {
+	return Values{}, nil
+}
 func (p mockProvider) Close() error { return nil }

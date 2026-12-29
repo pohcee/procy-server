@@ -172,6 +172,8 @@ paths:
     $ref: paths/recordings_settings.yaml
   /recordings:
     $ref: paths/recordings.yaml
+  /recordings/values:
+    $ref: paths/recordings_values.yaml
   /recordings/{recording_id}:
     $ref: paths/recordings_{recording_id}.yaml
   /recordings/{recording_id}/events:
@@ -512,8 +514,12 @@ paths:
     $ref: paths/library_entries_{entry_id}_versions_{version}_restore.yaml
   /auditlog:
     $ref: paths/auditlog.yaml
+  /auditlog/values:
+    $ref: paths/auditlog_values.yaml
   /tunnel-activity:
     $ref: paths/tunnel-activity.yaml
+  /tunnel-activity/values:
+    $ref: paths/tunnel-activity_values.yaml
   /tunnel-activity/summary:
     $ref: paths/tunnel-activity_summary.yaml
   /me/totp-secret:

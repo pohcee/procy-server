@@ -195,6 +195,22 @@ func (s *SQLiteStore) List(ctx context.Context, f Filter) ([]Entry, int64, error
 	return out, total, nil
 }
 
+// Values returns what the context's tenant's connections can be filtered by.
+func (s *SQLiteStore) Values(ctx context.Context) (Values, error) {
+	tid, err := tenant.FromContext(ctx)
+	if err != nil {
+		return Values{}, fmt.Errorf("tunnel activity: %w", err)
+	}
+	var v Values
+	for col, into := range map[string]*[]string{"username": &v.Usernames, "source_ip": &v.SourceIPs, "node_id": &v.NodeIDs} {
+		if err := s.db.SelectContext(ctx, into, "SELECT "+col+" FROM tunnel_connections WHERE tenant_id = ? AND "+col+" <> '' GROUP BY "+col+
+			" ORDER BY max(started_at) DESC LIMIT ?", string(tid), MaxValues+1); err != nil {
+			return Values{}, fmt.Errorf("tunnel activity: values: %w", err)
+		}
+	}
+	return v.Cut(), nil
+}
+
 // Summary returns the context's tenant's activity since since; Active counts the connections open now.
 func (s *SQLiteStore) Summary(ctx context.Context, since time.Time) (Summary, error) {
 	sum := Summary{Since: since, ByNode: []NodeCount{}}

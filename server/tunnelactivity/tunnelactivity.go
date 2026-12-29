@@ -144,11 +144,37 @@ type Summary struct {
 	ByNode            []NodeCount `json:"by_node"`
 }
 
+// MaxValues is the most values of one kind that Values has: the latest.
+const MaxValues = 1000
+
+// Values are what the context's tenant's connections can be filtered by, latest first.
+type Values struct {
+	Usernames []string `json:"usernames"`
+	SourceIPs []string `json:"source_ips"`
+	NodeIDs   []string `json:"node_ids"`
+	// Truncated: there are more than MaxValues of a kind; the oldest are missing.
+	Truncated bool `json:"truncated"`
+}
+
+// Cut keeps MaxValues of each kind and sets Truncated if there were more. Kinds without a value are empty, not nil.
+func (v Values) Cut() Values {
+	for _, l := range []*[]string{&v.Usernames, &v.SourceIPs, &v.NodeIDs} {
+		if *l == nil {
+			*l = []string{}
+		}
+		if len(*l) > MaxValues {
+			*l, v.Truncated = (*l)[:MaxValues], true
+		}
+	}
+	return v
+}
+
 // Reader reads the context's tenant's connections for the API.
 type Reader interface {
 	// List returns a page of connections, newest first, and how many match.
 	List(ctx context.Context, f Filter) ([]Entry, int64, error)
 	Summary(ctx context.Context, since time.Time) (Summary, error)
+	Values(ctx context.Context) (Values, error)
 }
 
 // Discard is a Writer that stores nothing: for nodes that hold no tunnels (storage role "api"), so that no SQLite

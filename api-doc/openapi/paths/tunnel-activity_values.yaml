@@ -1,0 +1,46 @@
+get:
+  tags:
+    - Clients and Tunnels
+  summary: List what the organization's tunnel connections can be filtered by
+  operationId: TunnelActivityValuesGet
+  description: >-
+    The users, source addresses and servers that the organization's tunnel connections have, latest first. Needs the
+    `auditlog` permission. Servers with the capability `filter_values`.
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: object
+                properties:
+                  usernames:
+                    type: array
+                    items:
+                      type: string
+                  source_ips:
+                    type: array
+                    items:
+                      type: string
+                  node_ids:
+                    type: array
+                    items:
+                      type: string
+                  truncated:
+                    type: boolean
+                    description: There are more than 1000 values of a kind; the oldest are missing.
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: The user lacks the auditlog permission
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

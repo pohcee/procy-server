@@ -139,6 +139,9 @@ type Capabilities struct {
 	ProfileTunnels bool `json:"profile_tunnels,omitempty"`
 	// ProfileStorage: device profiles have copies and cloud drives (storage in /device-profiles).
 	ProfileStorage bool `json:"profile_storage,omitempty"`
+	// FilterValues: what lists can be filtered by (GET /auditlog/values, /tunnel-activity/values, /recordings/values).
+	// Reported only when true.
+	FilterValues bool `json:"filter_values,omitempty"`
 }
 
 // FromConfig returns the capabilities offered by a server running with cfg.

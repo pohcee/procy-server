@@ -71,6 +71,14 @@ func TestSQLiteStore(t *testing.T) {
 	assert.Equal(t, 7, byKey["denied"].Attempts)
 	assert.Equal(t, "old", all[len(all)-1].Key, "newest first")
 
+	v, err := s.Values(ctxA)
+	require.NoError(t, err)
+	assert.Equal(t, []string{}, v.Usernames)
+	assert.Equal(t, []string{}, v.NodeIDs)
+	assert.ElementsMatch(t, []string{"203.0.113.7", "198.51.100.3"}, v.SourceIPs)
+	_, err = s.Values(context.Background())
+	assert.ErrorIs(t, err, tenant.ErrMissing)
+
 	page, total, err := s.List(ctxA, Filter{Status: []Status{StatusDenied, StatusFailed}, Limit: 1})
 	require.NoError(t, err)
 	assert.EqualValues(t, 2, total)

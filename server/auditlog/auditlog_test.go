@@ -170,6 +170,43 @@ func TestList(t *testing.T) {
 
 }
 
+// Administrators get what all entries can be filtered by, others what their own can be.
+func TestValues(t *testing.T) {
+	db, err := sqlite.New(":memory:", auditlog.FS, DataSourceOptions)
+	require.NoError(t, err)
+	auditLog := &AuditLog{config: config.Config{Enable: true}, provider: NewSQLiteProvider(db)}
+	defer auditLog.Close()
+	ctx := ctxFor(tenant.Default)
+	for _, e := range []*Entry{
+		{Username: "admin", Application: ApplicationVault, Action: ActionCreate, ClientID: "c1", ClientHostName: "web"},
+		{Username: "sam", Application: ApplicationSchedule, Action: ActionDelete},
+	} {
+		require.NoError(t, auditLog.provider.Save(ctx, e))
+	}
+	values := func(u users.User) Values {
+		t.Helper()
+		res, err := auditLog.Values(httptest.NewRequest("GET", "/auditlog/values", nil).WithContext(ctx), &u)
+		require.NoError(t, err)
+		return res.Data.(Values)
+	}
+	all := values(users.User{Username: "admin", Groups: []string{"Administrators"}})
+	assert.ElementsMatch(t, []string{"admin", "sam"}, all.Usernames)
+	assert.Len(t, all.Operations, 2)
+	assert.Equal(t, []Device{{ID: "c1", Hostname: "web"}}, all.Devices)
+
+	own := values(users.User{Username: "sam", Groups: []string{"Losers"}})
+	assert.Equal(t, []string{"sam"}, own.Usernames)
+	assert.Equal(t, []Operation{{ApplicationSchedule, ActionDelete}}, own.Operations)
+	assert.Empty(t, own.Devices)
+
+	_, err = auditLog.Values(httptest.NewRequest("GET", "/auditlog/values", nil).WithContext(ctx), &users.User{})
+	assert.Error(t, err, "without a name, nobody's entries")
+
+	off, err := (&AuditLog{}).Values(httptest.NewRequest("GET", "/auditlog/values", nil).WithContext(ctx), &users.User{Username: "sam"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{}, off.Data.(Values).Usernames)
+}
+
 func TestNewWithProvider(t *testing.T) {
 	p := &mockProvider{}
 	auditLog, err := New(context.Background(), nil, nil, config.Config{Enable: true}, p)

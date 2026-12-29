@@ -313,6 +313,32 @@ func (s *SQLiteStore) List(ctx context.Context, f Filter) ([]Recording, int, err
 	return res, count, nil
 }
 
+func (s *SQLiteStore) Values(ctx context.Context, clientIDs []string) (Values, error) {
+	tid, err := tenantOf(ctx)
+	if err != nil {
+		return Values{}, err
+	}
+	from, args := " FROM session_recordings WHERE tenant_id = ? AND deleting_at IS NULL", []any{tid}
+	if clientIDs != nil {
+		ids, err := json.Marshal(clientIDs)
+		if err != nil {
+			return Values{}, err
+		}
+		from, args = from+" AND client_id IN (SELECT value FROM json_each(?))", append(args, string(ids))
+	}
+	args = append(args, MaxValues+1)
+	var v Values
+	if err := s.db.SelectContext(ctx, &v.Usernames, "SELECT username"+from+
+		" AND username <> '' GROUP BY username ORDER BY max(started_at) DESC LIMIT ?", args...); err != nil {
+		return Values{}, err
+	}
+	if err := s.db.SelectContext(ctx, &v.Devices, "SELECT client_id, max(client_name) AS client_name"+from+
+		" GROUP BY client_id ORDER BY max(started_at) DESC LIMIT ?", args...); err != nil {
+		return Values{}, err
+	}
+	return v.Cut(), nil
+}
+
 func (s *SQLiteStore) Chunks(ctx context.Context, id string, from, limit int) ([]Chunk, error) {
 	tid, err := tenantOf(ctx)
 	if err != nil {

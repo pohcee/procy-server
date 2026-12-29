@@ -753,6 +753,11 @@ func (s *Service) List(ctx context.Context, f Filter) ([]Recording, int, error) 
 	return s.store.List(ctx, f)
 }
 
+// Values returns what the recordings of clientIDs (nil: of every device) can be filtered by.
+func (s *Service) Values(ctx context.Context, clientIDs []string) (Values, error) {
+	return s.store.Values(ctx, clientIDs)
+}
+
 // Delete deletes a recording that has ended. Of a desktop recording, the blobs go first; ErrDeleting says that the
 // recording is gone from the list, but its blobs couldn't all be deleted now.
 func (s *Service) Delete(ctx context.Context, id string) error {
