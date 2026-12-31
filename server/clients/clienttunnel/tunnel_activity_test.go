@@ -154,7 +154,11 @@ func TestTCPRecordsDenials(t *testing.T) {
 	require.Eventually(t, func() bool {
 		rec.Flush(context.Background(), false)
 		got = w.ended(rec)
-		return len(got) == 1 && got[0].Attempts == 3
+		attempts := 0
+		for _, c := range got { // two entries when a new minute began meanwhile (DenyWindow)
+			attempts += c.Attempts
+		}
+		return len(got) <= 2 && attempts == 3
 	}, 2*time.Second, 10*time.Millisecond)
 	assert.Equal(t, tunnelactivity.StatusDenied, got[0].Status)
 	assert.Equal(t, "acl", got[0].Reason)
