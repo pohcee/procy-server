@@ -5,6 +5,7 @@ import (
 	"io"
 
 	"github.com/pohcee/procy-server/share/devicesettings"
+	"github.com/pohcee/procy-server/share/direct/introduce"
 	"github.com/pohcee/procy-server/share/session"
 	"github.com/pohcee/procy-server/share/storage"
 
@@ -61,3 +62,7 @@ var (
 	_ dispatch.Dispatcher = externalDispatcher{}
 	_ dispatch.Dispatcher = (*dispatch.Local)(nil)
 )
+
+func (externalDispatcher) DirectOffer(context.Context, string, introduce.OfferRequest) (*introduce.Answer, error) {
+	return nil, nil
+}

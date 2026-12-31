@@ -394,6 +394,7 @@ type Config struct {
 	Connect       ConnectConfig        `mapstructure:"connect"`
 	PublicPorts   PublicPortsConfig    `mapstructure:"public_ports"`
 	Doors         DoorsConfig          `mapstructure:"doors"`
+	Direct        DirectConfig         `mapstructure:"direct"`
 	CloudStorage  CloudStorageConfig   `mapstructure:"cloud_storage"`
 	Recordings    RecordingsConfig     `mapstructure:"recordings"`
 }
@@ -461,6 +462,9 @@ func (c *Config) ParseAndValidate(mLog *logger.MemLogger) error {
 		return err
 	}
 	if err := c.PublicPorts.validate(); err != nil {
+		return err
+	}
+	if err := c.Direct.validate(); err != nil {
 		return err
 	}
 	if err := c.parseAndValidateRecordings(); err != nil {

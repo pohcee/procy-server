@@ -105,8 +105,11 @@ type Client struct {
 	// SettingsVersion is what the client said at connect about settings kept on the server
 	// (chshare.ConnectionRequest.SettingsVersion): devicesettings.Refused when it refuses them, 0 for clients before
 	// that. ConnectedAt is when it connected; nil in details stored before. Neither is in the API's client.
-	SettingsVersion int        `json:"-"`
-	ConnectedAt     *time.Time `json:"-"`
+	SettingsVersion int `json:"-"`
+	// DirectVersion is what the client said at connect about direct connections (chshare.ConnectionRequest.DirectVersion);
+	// 0 without them.
+	DirectVersion int        `json:"-"`
+	ConnectedAt   *time.Time `json:"-"`
 
 	Connection   ssh.Conn        `json:"-"`
 	Context      context.Context `json:"-"`
@@ -431,6 +434,14 @@ func (c *Client) SettingsConnection() (conn ssh.Conn, ok bool) {
 	c.flock.RLock()
 	defer c.flock.RUnlock()
 	return c.Connection, c.SettingsVersion >= 1
+}
+
+// DirectConnection is the client's connection and whether the client said on that very connection that it takes direct
+// connections. Only then may direct_offer be sent on it.
+func (c *Client) DirectConnection() (conn ssh.Conn, ok bool) {
+	c.flock.RLock()
+	defer c.flock.RUnlock()
+	return c.Connection, c.DirectVersion >= 1
 }
 
 // GetSettingsCapability is what the client said at its last connect about settings from the server, and when that was
@@ -961,6 +972,7 @@ func NewClientFromConnRequest(ctx context.Context, existingClient *Client, clien
 	client.StorageVersion = req.StorageVersion
 	client.SecretsKey = req.SecretsKey
 	client.SettingsVersion = req.SettingsVersion
+	client.DirectVersion = req.DirectVersion
 	now := time.Now().UTC()
 	client.ConnectedAt = &now
 	client.Refuses = req.Refuses

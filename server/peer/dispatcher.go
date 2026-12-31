@@ -17,6 +17,7 @@ import (
 	"github.com/pohcee/procy-server/server/jobrunner"
 	"github.com/pohcee/procy-server/share/comm"
 	"github.com/pohcee/procy-server/share/devicesettings"
+	"github.com/pohcee/procy-server/share/direct/introduce"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/storage"
@@ -519,4 +520,21 @@ func (d *Dispatcher) PutSettings(ctx context.Context, clientID string, put devic
 		return nil, err
 	}
 	return reply, nil
+}
+
+// DirectOffer is careful: the browser tries again by itself.
+func (d *Dispatcher) DirectOffer(ctx context.Context, clientID string, offer introduce.OfferRequest) (*introduce.Answer, error) {
+	var answer *introduce.Answer
+	err := d.onClient(ctx, clientID, careful, func(loc *Location, local dispatch.Dispatcher) (err error) {
+		if local != nil {
+			answer, err = local.DirectOffer(ctx, clientID, offer)
+			return err
+		}
+		answer = &introduce.Answer{}
+		return d.client.call(ctx, loc, targetOf(ctx, clientID), opDirectOffer, offer, answer)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return answer, nil
 }

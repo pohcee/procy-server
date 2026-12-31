@@ -80,6 +80,7 @@ func TestAPIRouteSnapshot(t *testing.T) {
 				al.doors = &doorsAPI{}
 				al.storage = &storageAPI{}
 				al.deviceProfiles = &deviceprofiles.Service{}
+				al.direct = &directAPI{}
 			}
 			al.initRouter()
 			got := routeTable(t, al.router)

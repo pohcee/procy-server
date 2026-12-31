@@ -21,6 +21,7 @@ import (
 	"github.com/pohcee/procy-server/server/doors"
 	"github.com/pohcee/procy-server/share/comm"
 	"github.com/pohcee/procy-server/share/devicesettings"
+	"github.com/pohcee/procy-server/share/direct/introduce"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -295,6 +296,12 @@ func (s *Server) call(ctx context.Context, req callRequest) (any, error) {
 			return nil, err
 		}
 		return d.PutSettings(ctx, id, a)
+	case opDirectOffer:
+		var a introduce.OfferRequest
+		if err := decode(&a); err != nil {
+			return nil, err
+		}
+		return d.DirectOffer(ctx, id, a)
 	default:
 		return nil, fmt.Errorf("unknown peer call %q", req.Op)
 	}

@@ -112,6 +112,8 @@ DELETE /api/v1/users/{user_id}
 GET /api/v1/users/{user_id}/ssh-keys
 DELETE /api/v1/users/{user_id}/ssh-keys/{ssh_key_id}
 DELETE /api/v1/users/{user_id}/totp-secret
+GET /api/v1/organization/direct
+PUT /api/v1/organization/direct
 GET /api/v1/users/{user_id}/sessions
 DELETE /api/v1/users/{user_id}/sessions
 DELETE /api/v1/users/{user_id}/sessions/{session_id}
@@ -205,6 +207,8 @@ POST /api/v1/monitoring/notification-templates
 PUT /api/v1/monitoring/notification-templates/{template_id}
 PUT /api/v1/monitoring/rules/test
 GET /api/v1/monitoring/rules/sample-data/{sample_data_choice}
+POST /api/v1/direct/{organization}/connect [direct-connect]
+OPTIONS /api/v1/direct/{organization}/connect
 GET /api/v1/login
 POST /api/v1/login
 DELETE /api/v1/logout

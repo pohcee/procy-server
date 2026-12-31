@@ -1,0 +1,43 @@
+package dispatch
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/pohcee/procy-server/server/clients"
+	"github.com/pohcee/procy-server/share/direct/introduce"
+	"github.com/pohcee/procy-server/share/test"
+)
+
+func TestLocalDirectOffer(t *testing.T) {
+	offer := introduce.OfferRequest{Token: "t", Offers: []string{"v=0"}}
+	send := func(version int, reply string) (*introduce.Answer, *recordingConn, error) {
+		conn := &recordingConn{ConnMock: test.NewConnMock(), reply: []byte(reply)}
+		cl := clients.New(t).ID("c1").Logger(testLog).Connection(conn).Build()
+		cl.DirectVersion = version
+		d, _ := newLocal(t, cl)
+		a, err := d.DirectOffer(defaultCtx(), "c1", offer)
+		return a, conn, err
+	}
+	a, conn, err := send(1, `{"status":503,"body":{"code":"busy"}}`)
+	require.NoError(t, err)
+	assert.Equal(t, 503, a.Status)
+	assert.JSONEq(t, `{"code":"busy"}`, string(a.Body))
+	assert.Equal(t, []string{introduce.RequestType}, conn.types)
+	var sent introduce.OfferRequest
+	require.NoError(t, json.Unmarshal(conn.payload, &sent))
+	assert.Equal(t, offer, sent)
+
+	for _, bad := range []string{"", "{}", `{"status":7,"body":{}}`, "no"} {
+		_, _, err = send(1, bad)
+		assert.Error(t, err, bad)
+	}
+
+	// nothing to a client without direct connections, or before them
+	_, conn, err = send(0, `{"status":200,"body":{}}`)
+	assert.ErrorIs(t, err, ErrDirectUnsupported)
+	assert.Empty(t, conn.types)
+}

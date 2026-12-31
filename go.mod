@@ -123,7 +123,6 @@ require (
 	github.com/pion/stun/v4 v4.0.1 // indirect
 	github.com/pion/transport/v5 v5.1.7 // indirect
 	github.com/pion/turn/v5 v5.1.5 // indirect
-	github.com/pion/webrtc/v4 v4.2.32 // indirect
 	github.com/sagikazarmark/locafero v0.3.0 // indirect
 	github.com/sagikazarmark/slog-shim v0.1.0 // indirect
 	github.com/shopspring/decimal v1.4.0 // indirect
@@ -156,6 +155,7 @@ require (
 	github.com/googleapis/gax-go/v2 v2.27.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/pelletier/go-toml/v2 v2.4.3
+	github.com/pion/webrtc/v4 v4.2.32
 	github.com/stripe/stripe-go/v87 v87.1.0
 	go.etcd.io/bbolt v1.3.7
 	golang.org/x/image v0.47.0

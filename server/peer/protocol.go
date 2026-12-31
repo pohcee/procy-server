@@ -48,6 +48,9 @@ const (
 	// opPutSettings carries a devicesettings.Put; its result is the device's devicesettings.Reply. A device process
 	// before it answers "unknown peer call".
 	opPutSettings = "put_settings"
+	// opDirectOffer carries an introduce.OfferRequest; its result is the device's introduce.Answer. A device process
+	// before it answers "unknown peer call".
+	opDirectOffer = "direct_offer"
 )
 
 // target names the client a peer call is for.
@@ -147,6 +150,8 @@ const (
 	kindSecretsKeyChanged  = "secrets_key_changed"
 	// kindSettingsUnsupported is dispatch.ErrSettingsUnsupported.
 	kindSettingsUnsupported = "settings_unsupported"
+	// kindDirectUnsupported is dispatch.ErrDirectUnsupported.
+	kindDirectUnsupported = "direct_unsupported"
 	// kindDeviceRefuses is dispatch.ErrDeviceRefuses; its message says what the device refuses
 	// (clienttunnel.RefusedWhat). A node before it reads it as kindOther.
 	kindDeviceRefuses = "device_refuses"
@@ -183,6 +188,8 @@ func toWire(err error) *wireError {
 		return &wireError{Kind: kindSecretsKeyChanged, Message: err.Error()}
 	case errors.Is(err, dispatch.ErrSettingsUnsupported):
 		return &wireError{Kind: kindSettingsUnsupported, Message: err.Error()}
+	case errors.Is(err, dispatch.ErrDirectUnsupported):
+		return &wireError{Kind: kindDirectUnsupported, Message: err.Error()}
 	case errors.Is(err, dispatch.ErrTunnelNotFound):
 		return &wireError{Kind: kindTunnelNotFound, Message: err.Error()}
 	case errors.Is(err, errors3.ErrUploadsDisabled):
@@ -227,6 +234,8 @@ func (w *wireError) err() error {
 		return dispatch.ErrSecretsKeyChanged
 	case kindSettingsUnsupported:
 		return dispatch.ErrSettingsUnsupported
+	case kindDirectUnsupported:
+		return dispatch.ErrDirectUnsupported
 	case kindTunnelNotFound:
 		return dispatch.ErrTunnelNotFound
 	case kindUploadsDisabled:

@@ -53,3 +53,6 @@ const AgentMCPRoute = AllRoutesPrefix + "/mcp"
 // DeviceProfileWriteRouteName is the start of the names of the routes that write device profiles and device settings,
 // which may name many devices and paths.
 const DeviceProfileWriteRouteName = "device-profile-write"
+
+// DirectConnectRouteName is the route that brings offers to a device: larger than other requests.
+const DirectConnectRouteName = "direct-connect"

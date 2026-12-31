@@ -49,6 +49,7 @@ import (
 	"github.com/pohcee/procy-server/server/cloudstorage"
 	"github.com/pohcee/procy-server/server/credentials"
 	"github.com/pohcee/procy-server/server/deviceprofiles"
+	"github.com/pohcee/procy-server/server/directconn"
 	"github.com/pohcee/procy-server/server/doors"
 	"github.com/pohcee/procy-server/server/features"
 	"github.com/pohcee/procy-server/server/knownhosts"
@@ -559,6 +560,9 @@ func openSQLiteClients(ctx context.Context, config *chconfig.Config, d sqliteFil
 		if err := openSQLitePublicPorts(ctx, config, db, r, existed); err != nil {
 			return nil, err
 		}
+	}
+	if r.DirectConnections == nil {
+		r.DirectConnections = directconn.NewSQLiteStore(db)
 	}
 	if r.StoredTunnels == nil {
 		r.StoredTunnels = storedtunnels.NewSQLiteProvider(db)
