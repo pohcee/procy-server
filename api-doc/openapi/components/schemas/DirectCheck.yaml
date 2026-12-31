@@ -28,7 +28,8 @@ properties:
       doesn't allow it. `no_keys`: the organization has no key. `program`: nothing takes connections at the target.
       `device`: the device can't (`detail`). `not_checked`, `no_answer`: with `unknown`. `device_udp`: no STUN server
       answers the device, so UDP is probably blocked there. `port_not_reached`: the forwarded port can't be reached from
-      the server. `network`: the device's router uses another port for each destination.
+      the server. `network`: the device's router uses another port for
+      each destination, or that isn't known (`same_port`).
   detail:
     type: string
   program:

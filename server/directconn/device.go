@@ -86,7 +86,7 @@ const (
 	ReasonNoAnswer     = "no_answer"         // the device didn't answer the check
 	ReasonDeviceUDP    = "device_udp"        // the STUN servers don't answer it: UDP is probably blocked there
 	ReasonPort         = "port_not_reached"  // the forwarded port can't be reached from outside
-	ReasonNetwork      = "network"           // its router uses another port for each destination
+	ReasonNetwork      = "network"           // its router uses another port for each destination, or that isn't known
 )
 
 // Check is whether browsers can reach a device's tunnel, as far as can be told without one.

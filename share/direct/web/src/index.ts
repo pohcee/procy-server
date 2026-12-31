@@ -1,7 +1,7 @@
-import { DirectError, type Code } from './errors';
+import { DirectError, type Code, type Detail } from './errors';
 import { DirectStream, channelWire, join } from './stream';
 
-export { DirectError, type Code } from './errors';
+export { DirectError, type Code, type Detail } from './errors';
 export { DirectStream, portStream } from './stream';
 
 /** What the application's server says about a connection. */
@@ -52,6 +52,21 @@ export interface ConnectionStats {
 	path?: string;
 }
 
+/** Whether a direct connection can be made. As JSON it can be kept or sent. */
+export interface TestResult {
+	ok: boolean;
+	/** Why not. */
+	reason?: Code;
+	detail?: Detail;
+	/** The reason in English, for logs. */
+	message?: string;
+	/** As in ConnectionStats, of the connection that was made. */
+	way?: ConnectionStats['way'];
+	rtt?: number;
+	/** How long it took, in ms. */
+	ms: number;
+}
+
 /**
  * A direct connection to one local port of a device. Events: "connections" when another one opened or one
  * of several broke, "close" at the end
@@ -62,6 +77,7 @@ export class DirectClient extends EventTarget {
 	/** Why it closed. */
 	error?: DirectError;
 	private links: Link[] = [];
+	private gather = 2000;
 
 	/** How many of the connections are open now. */
 	get openConnections(): number { return this.links.filter((l) => l.open).length; }
@@ -79,6 +95,26 @@ export class DirectClient extends EventTarget {
 		} catch (e) {
 			this.shut(e instanceof DirectError ? e : new DirectError('signaling', e instanceof Error ? e.message : String(e)));
 			throw this.error;
+		}
+	}
+
+	/**
+	 * Finds out whether a connection can be made, with a token as connect() needs, and closes it. It opens no stream, so the
+	 * program on the device isn't asked anything. It never fails: the result says why. The client is closed then.
+	 */
+	async test(): Promise<TestResult> {
+		const start = performance.now();
+		this.o = { ...this.o, connections: 1 };
+		this.gather = 5000; // a STUN server that doesn't answer in 2 seconds may still do
+		try {
+			await this.connect();
+			const { way, rtt } = (await this.stats())[0] ?? {};
+			return { ok: true, way, rtt, ms: Math.round(performance.now() - start) };
+		} catch (e) {
+			const { code, detail, message } = e instanceof DirectError ? e : new DirectError('signaling', String(e));
+			return { ok: false, reason: code, detail, message, ms: Math.round(performance.now() - start) };
+		} finally {
+			this.close();
 		}
 	}
 
@@ -114,6 +150,7 @@ export class DirectClient extends EventTarget {
 	}
 
 	private async dial() {
+		if (typeof RTCPeerConnection === 'undefined') throw new DirectError('unsupported', 'this browser has no WebRTC');
 		const cert = await RTCPeerConnection.generateCertificate({ name: 'ECDSA', namedCurve: 'P-256' } as EcKeyGenParams);
 		const cfg: RTCConfiguration = { certificates: [cert], iceServers: this.o.stun?.length ? [{ urls: this.o.stun }] : [] };
 		let why: Code | undefined;
@@ -126,7 +163,7 @@ export class DirectClient extends EventTarget {
 			else this.shut(new DirectError(why ?? 'lost'));
 		}));
 		const links = this.links;
-		const offers = await Promise.all(links.map((l) => l.offer(2000)));
+		const offers = await Promise.all(links.map((l) => l.offer(this.gather)));
 		const auth = await this.o.authorize({ fingerprint: fingerprint(offers[0]!) });
 		const answers = await (this.o.signal ?? post)(auth, offers);
 		if (answers?.length !== offers.length) throw new DirectError('signaling', 'not an answer for each offer');
@@ -136,7 +173,10 @@ export class DirectClient extends EventTarget {
 		await Promise.all(links.map((l, i) => l.answer(answers[i]!)));
 		setTimeout(() => { for (const l of links) if (!l.open) l.close(); }, this.o.timeout ?? 10_000);
 		const any = await Promise.any(links.map(async (l) => (await l.opened) || Promise.reject(new Error()))).catch(() => false);
-		if (!any) throw new DirectError(why ?? 'no_direct_connection');
+		if (any) return;
+		if (why) throw new DirectError(why);
+		const detail = this.o.stun?.length ? blocked(links[0]!.outside, hasPublic(answers[0]!)) : 'no_path';
+		throw new DirectError('no_direct_connection', `no direct connection (${detail})`, undefined, detail);
 	}
 }
 
@@ -151,6 +191,8 @@ class Link {
 	private timer?: ReturnType<typeof setTimeout>;
 	private forwarded = new Set<string>();
 	private last: Partial<ConnectionStats> = {};
+	/** Whether the outside address is known: a STUN server answered, or none was needed. */
+	outside = false;
 
 	constructor(cfg: RTCConfiguration, opened: () => void, private closed: (code?: Code) => void) {
 		this.pc = new RTCPeerConnection(cfg);
@@ -174,8 +216,15 @@ class Link {
 
 	/** The offer with every address in it. It waits for the STUN servers `wait` ms at most. */
 	async offer(wait: number): Promise<string> {
+		let failed = false;
+		this.pc.onicecandidateerror = () => { failed = true; };
+		this.pc.onicecandidate = (e) => { if (e.candidate?.type === 'srflx') this.outside = true; };
 		const gathered = new Promise<void>((r) => {
-			this.pc.onicegatheringstatechange = () => { if (this.pc.iceGatheringState === 'complete') r(); };
+			this.pc.onicegatheringstatechange = () => {
+				if (this.pc.iceGatheringState !== 'complete') return;
+				if (!failed) this.outside = true; // a computer whose own address is the outside one has no other
+				r();
+			};
 			setTimeout(r, wait);
 		});
 		await this.pc.setLocalDescription();
@@ -224,6 +273,16 @@ class Link {
 		}
 		return { ...this.last, open: this.open, streams: this.streams };
 	}
+}
+
+function blocked(browser: boolean, device: boolean): Detail {
+	return browser ? (device ? 'no_path' : 'device_udp') : device ? 'browser_udp' : 'both_udp';
+}
+
+/** Whether an SDP has an address that isn't one of a private network. */
+function hasPublic(sdp: string): boolean {
+	return Array.from(sdp.matchAll(/^a=candidate:\S+ \d+ \S+ \d+ (\S+) \d+ typ (\S+)/gm)).some(([, ip, typ]) => typ === 'srflx'
+		|| !/^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|f[cd]|fe[89ab]|::1$)/i.test(ip!));
 }
 
 function normal(fp: string) { return fp.trim().replace(/^sha-256\s+/i, '').toUpperCase(); }

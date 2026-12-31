@@ -190,6 +190,21 @@ export const scenarios = {
 		if (process.env.WAY) assert.deepEqual([...new Set(out.ways)], [process.env.WAY]);
 		return { ms: out.ms, ways: out.ways.join(' ') };
 	},
+	// What test() says. WANT: the detail when there is no connection.
+	async test({ page }) {
+		const out = await page.evaluate(async () => {
+			const one = (o = {}) => new DirectClient({ stun: window.stun, authorize: async ({ fingerprint }) => ({ ...await auth('dev', fingerprint), device: window.fp }), ...o });
+			const c = one(), r = await c.test();
+			return { r, state: c.state, wrong: await one({ authorize: async ({ fingerprint }) => ({ ...await auth('dev', fingerprint), device: 'AA' }) }).test(),
+				gone: await one({ authorize: async () => { throw new Error('no'); } }).test() };
+		});
+		assert.equal(out.state, 'closed');
+		assert.equal(out.wrong.reason, 'wrong_device');
+		assert.equal(out.gone.reason, 'signaling');
+		if (process.env.WANT) assert.deepEqual([out.r.ok, out.r.reason, out.r.detail], [false, 'no_direct_connection', process.env.WANT], JSON.stringify(out.r));
+		else assert.ok(out.r.ok && out.r.way, JSON.stringify(out.r));
+		return out.r;
+	},
 	async nodirect({ page }) {
 		const out = await page.evaluate(async () => { const t = performance.now(); return { code: await code(client()), ms: Math.round(performance.now() - t) }; });
 		assert.equal(out.code, 'no_direct_connection');

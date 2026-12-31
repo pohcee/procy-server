@@ -2,7 +2,7 @@
 # Two private networks behind their own routers and an internet between them, as network namespaces of an ordinary user:
 #   devices 10.1.0.2, 10.1.0.3 - natA 203.0.113.10 = internet, STUN 203.0.113.1 = natB 203.0.113.20 - browser 10.2.0.2
 # Run through run.sh. NAT_A, NAT_B: easy (a port stays the same for every destination) or hard (another random one for
-# each). BLOCK_UDP=1: the browser's router lets no UDP out. DELAY: round trip in ms. RATE: the device's upload, such as
+# each). BLOCK_UDP=1: the browser's router lets no UDP out; BLOCK_UDP_A=1: that of the devices. DELAY: round trip in ms. RATE: the device's upload, such as
 # 50mbit. LOSS: percent. QUEUE: how many packets wait at the RATE; else what takes 100 ms. FORWARD=1: natA forwards UDP port 4001 to port 4000 of the first device and 4002 to that of the
 # second; FORWARD=full also lets what the devices send from there leave from the same outside port. IPV6=1: every network
 # has IPv6 too, behind firewalls that let only answers in.
@@ -39,7 +39,7 @@ table ip t {
 }
 X
 }
-nat natA "${NAT_A:-easy}"
+nat natA "${NAT_A:-easy}" "${BLOCK_UDP_A:+meta l4proto udp drop;}"
 nat natB "${NAT_B:-easy}" "${BLOCK_UDP:+meta l4proto udp drop;}"
 if [ -n "$IPV6" ]; then
 	six() { ip -n "$1" -6 addr add "$2" dev "$3" nodad; }

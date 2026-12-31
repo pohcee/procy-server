@@ -31,15 +31,15 @@ if [ -n "$PROCY" ]; then
 	echo "{\"keys\":[{\"id\":\"k1\",\"key\":\"$key\"}],\"origins\":[\"http://127.0.0.1:8000\"]}" >"$T/setting"
 	printf '[server]\naddress = "203.0.113.1:8080"\nkey_seed = "test"\nauth = "test:test-password"\ndata_dir = "%s"\nallow_root = true
 [logging]\nlog_level = "debug"\nlog_file = "%s"\n[api]\naddress = "203.0.113.1:3000"\nauth = "admin:test-password"
-jwt_secret = "test-secret-0123456789abcdef-0123456789"\n[direct]\nstun_listen = "%s"\n' "$T/server" "$T/log-server" "${IPV6:+[::]}:3478" >"$T/rportd.conf"
+jwt_secret = "test-secret-0123456789abcdef-0123456789"\n[direct]\nstun_listen = "%s"\nstun_servers = [%s]\n' "$T/server" "$T/log-server" \
+		"${IPV6:+[::]}:3478" "${stun//stun:/}" >"$T/rportd.conf"
 	for d in dev dev2; do
 		n=1; [ $d = dev2 ] && n=2
-		mkdir -p "$T/data-$d"
+		forwarded=null; [ -z "$PORT" ] || forwarded="{\"udp_port\":4000,\"outside_port\":400$n}"
+		mkdir -p "$T/data-$d/direct"; rm -rf "${T:?}/$d"; ln -s "data-$d/direct" "$T/$d" # /var/lib/procy-direct can't be made here
 		printf '[client]\nserver = "203.0.113.1:8080"\nauth = "test:test-password"\nid = "%s"\nname = "%s"\ndata_dir = "%s"
-allow_root = true\n[logging]\nlog_level = "debug"\nlog_file = "%s"\n[direct]\nenabled = true\ntarget = "127.0.0.1:8090"
-dir = "%s"\nkeys = ["k1:%s"]\nstun = [%s]\nmax_browsers = %s\n' $d $d "$T/data-$d" "$T/log-$d" "$T/$d" "$key" "${stun//stun:/}" \
-			"${MAX_BROWSERS:-16}" >"$T/rport-$d.conf"
-		[ -z "$PORT" ] || printf 'udp_port = 4000\noutside_port = 400%s\n' $n >>"$T/rport-$d.conf"
+allow_root = true\n[logging]\nlog_level = "debug"\nlog_file = "%s"\n' $d $d "$T/data-$d" "$T/log-$d" >"$T/rport-$d.conf"
+		echo "{\"tunnel\":{\"name\":\"test\",\"target\":\"127.0.0.1:8090\",\"enabled\":true},\"forwarded\":$forwarded}" >"$T/direct-$d"
 	done
 	rm -f "$T"/log-*
 	export PROCY="$T"
@@ -48,10 +48,11 @@ export T
 unshare -Urnm test/net.sh bash -c '
 	if [ -n "$PROCY" ]; then
 		ip netns exec inet "$T/rportd" -c "$T/rportd.conf" >"$T/out-server" 2>&1 &
-		put() { ip netns exec inet curl -sf -u admin:test-password -X PUT -H "Content-Type: application/json" --data "@$T/setting" http://203.0.113.1:3000/api/v1/organization/direct; }
-		for i in $(seq 50); do put >/dev/null && break; sleep 0.2; done
+		put() { ip netns exec inet curl -sf -u admin:test-password -X PUT -H "Content-Type: application/json" --data "@$T/$1" http://203.0.113.1:3000/api/v1/$2; }
+		for i in $(seq 50); do put setting organization/direct >/dev/null && break; sleep 0.2; done
 		for d in dev dev2; do ip netns exec $d "$T/rport" -c "$T/rport-$d.conf" >"$T/out-$d" 2>&1 & done
 		for i in $(seq 100); do [ $(grep -l "Connected" "$T"/log-dev "$T"/log-dev2 2>/dev/null | wc -l) = 2 ] && break; sleep 0.2; done
+		for d in dev dev2; do put direct-$d clients/$d/direct >"$T/set-$d"; done
 	else
 		ip netns exec inet "$T/lab" stun &
 		for d in dev dev2; do ip netns exec $d "$T/procy-direct" -config "$T/config-$d" 2>"$T/log-$d" & done
@@ -61,5 +62,6 @@ unshare -Urnm test/net.sh bash -c '
 		ip netns exec $d "$T/lab" agent /run/$d.sock 127.0.0.1:8090 "$T/files" "$T/$d/program.json" 2>"$T/agent-$d.log" &
 	done
 	sleep 0.5
+	[ -z "$PROCY" ] || { echo -n "check: "; ip netns exec inet curl -s -u admin:test-password -X POST http://203.0.113.1:3000/api/v1/clients/dev/direct/check; echo; }
 	ip netns exec ${BROWSER:-br} node test/browser.mjs /run "$T/sums" "$@"; r=$?
 	kill $(jobs -p); exit $r' x "$@"

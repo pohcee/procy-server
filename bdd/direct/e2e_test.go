@@ -1,4 +1,4 @@
-// Package direct_test runs this tree's rportd and rport with [direct], and connects a browser (pion's WebRTC in its
+// Package direct_test runs this tree's rportd and rport, and connects a browser (pion's WebRTC in its
 // place; share/direct/web/test has Chrome) to a program on the device: the server introduces the two, and the bytes go
 // between them alone.
 package direct_test
@@ -142,19 +142,15 @@ func TestDirectConnection(t *testing.T) {
 	stunPort := helpers.FreeFixedPort(t)
 	p := helpers.StartPairWith(t, rportd, rport, helpers.PairOptions{ServerConf: fmt.Sprintf("\n[direct]\n  stun_listen = \"127.0.0.1:%d\"\n", stunPort)})
 
-	dir := t.TempDir()
+	programFile := ""
 	prog := func() (out direct.Program) {
-		b, _ := os.ReadFile(filepath.Join(dir, "program.json"))
+		b, _ := os.ReadFile(programFile)
 		_ = json.Unmarshal(b, &out)
 		return out
 	}
 	target := program(t, func() string { return prog().Secret })
 	dev := p.NewClient(rport, "direct-1")
-	conf := func(target string) string {
-		return fmt.Sprintf("\n[direct]\n  enabled = true\n  target = %q\n  keys = [\"k1:%s\"]\n  listen = \"127.0.0.1:%d\"\n  dir = '%s'\n",
-			target, public, helpers.FreePort(t), dir)
-	}
-	dev.Configure(conf(target))
+	dev.Configure("")
 	dev.Start()
 
 	b := newBrowser(t)
@@ -171,6 +167,24 @@ func TestDirectConnection(t *testing.T) {
 	require.Equal(t, http.StatusOK, p.Get("/organization/direct", &set))
 	assert.Equal(t, "/api/v1/direct/default/connect", set.Path)
 	assert.Len(t, set.Keys, 1)
+	setTunnel := func(target string) int {
+		return p.Do(http.MethodPut, "/clients/"+dev.ID+"/direct", strings.NewReader(
+			`{"tunnel":{"name":"test","target":"`+target+`","enabled":true}}`), "application/json", nil)
+	}
+	require.Equal(t, http.StatusOK, setTunnel(target))
+	assert.Equal(t, http.StatusBadRequest, setTunnel("192.0.2.1:80"))
+	var got struct {
+		State struct {
+			State       string
+			ProgramFile string `json:"program_file"`
+		}
+		Check struct{ Result string }
+	}
+	p.WaitFor("the device to have its settings", 30*time.Second, func() bool {
+		return p.Get("/clients/"+dev.ID+"/direct", &got) == http.StatusOK && got.State.State == introduce.StateReady
+	})
+	programFile = got.State.ProgramFile
+	assert.Equal(t, target, prog().Target)
 
 	p.WaitFor("the device to answer", 30*time.Second, func() bool {
 		status, out = ask(t, p, tok, b.offer)
@@ -217,7 +231,7 @@ func TestDirectConnection(t *testing.T) {
 		dev.WaitConnected()
 		echo()
 	})
-	t.Run("the pair's own client has no direct connections", func(t *testing.T) {
+	t.Run("a device without a tunnel", func(t *testing.T) {
 		b := newBrowser(t)
 		var clients []struct{ ID string }
 		require.Equal(t, http.StatusOK, p.Get("/clients", &clients))
@@ -225,15 +239,13 @@ func TestDirectConnection(t *testing.T) {
 			if c.ID == dev.ID {
 				continue
 			}
-			var status int
 			var out map[string]any
 			p.WaitFor("the pair's client to be back after the restart", 30*time.Second, func() bool {
 				another := newBrowser(t) // one browser may only try ten times a minute
-				status, out = ask(t, p, sign.sign(c.ID, another.fp), another.offer)
+				_, out = ask(t, p, sign.sign(c.ID, another.fp), another.offer)
 				return out["code"] != "offline"
 			})
-			assert.Equal(t, http.StatusBadGateway, status)
-			assert.Equal(t, "unavailable", out["code"])
+			assert.Equal(t, "not_set_up", out["code"])
 		}
 		status, out := ask(t, p, sign.sign("nobody", b.fp), b.offer)
 		assert.Equal(t, http.StatusBadGateway, status)
@@ -251,12 +263,14 @@ func TestDirectConnection(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []byte{1, 1}, buf[:n][:2])
 	})
-	t.Run("a mistake in the settings leaves the client working", func(t *testing.T) {
-		dev.Stop()
-		dev.WaitDisconnected()
-		dev.Configure(conf("192.0.2.1:80"))
-		dev.Start()
-		assert.Positive(t, dev.Logged("Direct connections are off"))
+	t.Run("the check", func(t *testing.T) {
+		var c struct {
+			Result  string
+			Program *bool
+		}
+		require.Equal(t, http.StatusOK, p.Do(http.MethodPost, "/clients/"+dev.ID+"/direct/check", nil, "", &c))
+		require.NotNil(t, c.Program, c.Result)
+		assert.True(t, *c.Program)
 	})
 	for _, log := range []string{p.ServerLog(), dev.Log} {
 		b, err := os.ReadFile(log)
