@@ -2,7 +2,7 @@
 title: "Conexiones directas"
 weight: 28
 slug: direct-connections
-source_hash: 69fc39782a367b7207a7de5a9ee05e586061b51abac820efd21d970c5bd0f8fd
+source_hash: 1f4bb6fd2b058af759f68b58d132829c95d19027793a2729e115b7bc59ed21bf
 ---
 {{< toc >}}
 
@@ -165,10 +165,11 @@ Tienes que ser **administrador** en Procy, y la aplicación tiene que [admitirlo
 2. **Para cada dispositivo:** abre **Túneles**, elige **Nuevo túnel** y haz que empiece desde páginas web. Elige el
    dispositivo e introduce un nombre y el **puerto** en el que escucha el programa en el dispositivo.
 
-El programa debe escuchar en el propio dispositivo (`127.0.0.1`), para que el puerto no esté abierto en la red del dispositivo.
-Debe escuchar siempre, también cuando no hay ninguna página conectada: si no, la comprobación dice que el programa no responde
-(`unavailable` con el motivo `program`). Un dispositivo puede tener un túnel desde páginas web, y hasta 64 navegadores pueden estar conectados a él a la vez. Una página
-puede estar conectada a varios dispositivos, cada uno con su propio túnel.
+El programa debe escuchar en el propio dispositivo (`127.0.0.1`), para que el puerto no esté abierto en la red del
+dispositivo. Debe escuchar siempre, también cuando no hay ninguna página conectada: si no, la comprobación dice que el
+programa no responde (`unavailable` con el motivo `program`). Un dispositivo puede tener un túnel desde páginas web, y hasta
+64 navegadores pueden estar conectados a él a la vez. Una página puede estar conectada a varios dispositivos, cada uno con su
+propio túnel.
 
 {{< hint type=important >}}
 **Comprueba el puerto.** Las páginas llegan a cualquier programa que escuche en él. El programa debe comprobar

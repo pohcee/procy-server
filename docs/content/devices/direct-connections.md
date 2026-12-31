@@ -159,10 +159,10 @@ You need to be an **administrator** in Procy, and the application must [support 
 2. **For each device:** open **Tunnels**, choose **New tunnel**, and let it start from web pages. Choose the device, and enter
    a name and the **port** on which the program listens on the device.
 
-The program must listen on the device itself (`127.0.0.1`), so the port isn't open in the device's network. It must
-listen all the time, also while no page is connected: otherwise the check says that the program doesn't answer
-(`unavailable` with the reason `program`). A device can have one tunnel from web pages, and up to 64 browsers can be connected to it at once. One page can be connected to several
-devices, each with its own tunnel.
+The program must listen on the device itself (`127.0.0.1`), so the port isn't open in the device's network. It must listen
+all the time, also while no page is connected: otherwise the check says that the program doesn't answer (`unavailable` with
+the reason `program`). A device can have one tunnel from web pages, and up to 64 browsers can be connected to it at once. One
+page can be connected to several devices, each with its own tunnel.
 
 {{< hint type=important >}}
 **Check the port.** Pages reach whatever program listens there. The program must check

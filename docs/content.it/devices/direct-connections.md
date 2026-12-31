@@ -2,7 +2,7 @@
 title: "Connessioni dirette"
 weight: 28
 slug: direct-connections
-source_hash: 69fc39782a367b7207a7de5a9ee05e586061b51abac820efd21d970c5bd0f8fd
+source_hash: 1f4bb6fd2b058af759f68b58d132829c95d19027793a2729e115b7bc59ed21bf
 ---
 {{< toc >}}
 
@@ -167,8 +167,9 @@ Devi essere **amministratore** in Procy, e l’applicazione deve [supportarlo](#
 
 Il programma deve essere in ascolto sul dispositivo stesso (`127.0.0.1`), così la porta non è aperta nella rete del
 dispositivo. Deve restare sempre in ascolto, anche quando nessuna pagina è connessa: altrimenti la verifica dice che il
-programma non risponde (`unavailable` con il motivo `program`). Un dispositivo può avere un solo tunnel da pagine web, e fino a 64 browser possono esservi connessi
-contemporaneamente. Una pagina può essere connessa a più dispositivi, ciascuno con il proprio tunnel.
+programma non risponde (`unavailable` con il motivo `program`). Un dispositivo può avere un solo tunnel da pagine web, e fino
+a 64 browser possono esservi connessi contemporaneamente. Una pagina può essere connessa a più dispositivi, ciascuno con il
+proprio tunnel.
 
 {{< hint type=important >}}
 **Controlla la porta.** Le pagine raggiungono qualunque programma sia in ascolto lì. Il programma deve verificare

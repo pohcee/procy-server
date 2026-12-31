@@ -2,7 +2,7 @@
 title: "Direkte Verbindungen"
 weight: 28
 slug: direct-connections
-source_hash: 69fc39782a367b7207a7de5a9ee05e586061b51abac820efd21d970c5bd0f8fd
+source_hash: 1f4bb6fd2b058af759f68b58d132829c95d19027793a2729e115b7bc59ed21bf
 ---
 {{< toc >}}
 
@@ -167,9 +167,8 @@ Sie müssen in Procy **Administrator** sein, und die Anwendung muss es [unterst�
 
 Das Programm muss auf dem Gerät selbst lauschen (`127.0.0.1`), damit der Port im Netzwerk des Geräts nicht offen ist. Es muss
 ständig lauschen, auch wenn keine Seite verbunden ist: Sonst meldet die Prüfung, dass das Programm nicht antwortet
-(`unavailable` mit dem Grund `program`). Ein Gerät
-kann einen Tunnel von Webseiten haben, und bis zu 64 Browser können gleichzeitig mit ihm verbunden sein. Eine Seite kann mit
-mehreren Geräten verbunden sein, jedes mit seinem eigenen Tunnel.
+(`unavailable` mit dem Grund `program`). Ein Gerät kann einen Tunnel von Webseiten haben, und bis zu 64 Browser können
+gleichzeitig mit ihm verbunden sein. Eine Seite kann mit mehreren Geräten verbunden sein, jedes mit seinem eigenen Tunnel.
 
 {{< hint type=important >}}
 **Prüfen Sie den Port.** Seiten erreichen jedes Programm, das dort lauscht. Das Programm muss
