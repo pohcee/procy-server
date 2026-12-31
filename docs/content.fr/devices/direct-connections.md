@@ -2,7 +2,7 @@
 title: "Connexions directes"
 weight: 28
 slug: direct-connections
-source_hash: f402bbdf631e2bab524b06b44292588feca717a9f0ae3ac5693c115058aef29f
+source_hash: 69fc39782a367b7207a7de5a9ee05e586061b51abac820efd21d970c5bd0f8fd
 ---
 {{< toc >}}
 
@@ -166,7 +166,8 @@ Vous devez être **administrateur** dans Procy, et l’application doit [le pren
    l’appareil, puis saisissez un nom et le **port** sur lequel le programme écoute sur l’appareil.
 
 Le programme doit écouter sur l’appareil lui-même (`127.0.0.1`), afin que le port ne soit pas ouvert dans le réseau de
-l’appareil. Un appareil peut avoir un seul tunnel depuis des pages web, et jusqu’à 64 navigateurs peuvent y être connectés en
+l’appareil. Il doit écouter en permanence, même quand aucune page n’est connectée : sinon, la vérification indique que le
+programme ne répond pas (`unavailable` avec la raison `program`). Un appareil peut avoir un seul tunnel depuis des pages web, et jusqu’à 64 navigateurs peuvent y être connectés en
 même temps. Une page peut être connectée à plusieurs appareils, chacun avec son propre tunnel.
 
 {{< hint type=important >}}
@@ -349,11 +350,11 @@ comme une connexion, et n’ouvre pas de flux vers le programme. Il répond par 
 | `update_needed` | Le client Procy de l’appareil est trop ancien |
 | `refused_by_device` | Le `rport.conf` de l’appareil lui-même ne le permet pas |
 | `unavailable` | Les connexions directes ne fonctionnent pas sur l’appareil ; sa page dans Procy indique pourquoi |
-| `refused` | Le jeton n’est pas valable, ou la page ne fait pas partie de celles de l’organisation |
+| `refused` | Le jeton n’est pas valable |
 | `wrong_device` | La réponse est venue d’un autre appareil que celui qu’attendait l’application |
 | `busy`, `rate_limited` | Trop de connexions ou de tentatives. Réessayez plus tard |
 | `unsupported` | Le navigateur ne peut pas établir de connexions directes, ou ses réglages les désactivent |
-| `signaling` | Le serveur de Procy n’a pas pu être joint |
+| `signaling` | Le serveur de Procy n’a pas pu être joint, ou la page ne fait pas partie de celles de l’organisation : le navigateur cache à une telle page le refus du serveur |
 
 Avec `no_direct_connection`, `detail` indique ce qui bloque probablement, dans la mesure où on peut le savoir : l’UDP est bloqué
 du côté du navigateur (`browser_udp`), du côté de l’appareil (`device_udp`) ou des deux (`both_udp`), ou les routeurs sont trop

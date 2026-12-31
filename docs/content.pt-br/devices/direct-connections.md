@@ -2,7 +2,7 @@
 title: "Conexões diretas"
 weight: 28
 slug: direct-connections
-source_hash: f402bbdf631e2bab524b06b44292588feca717a9f0ae3ac5693c115058aef29f
+source_hash: 69fc39782a367b7207a7de5a9ee05e586061b51abac820efd21d970c5bd0f8fd
 ---
 {{< toc >}}
 
@@ -164,7 +164,9 @@ Você precisa ser **administrador** no Procy, e o aplicativo precisa [ter suport
 2. **Para cada dispositivo:** abra **Túneis**, escolha **Novo túnel** e faça-o começar de páginas web. Escolha o dispositivo e
    informe um nome e a **porta** em que o programa escuta no dispositivo.
 
-O programa precisa escutar no próprio dispositivo (`127.0.0.1`), para que a porta não fique aberta na rede do dispositivo. Um
+O programa precisa escutar no próprio dispositivo (`127.0.0.1`), para que a porta não fique aberta na rede do dispositivo. Ele
+precisa escutar o tempo todo, mesmo sem nenhuma página conectada: caso contrário, a verificação diz que o programa não responde
+(`unavailable` com o motivo `program`). Um
 dispositivo pode ter um túnel de páginas web, e até 64 navegadores podem estar conectados a ele ao mesmo tempo. Uma página pode
 estar conectada a vários dispositivos, cada um com o seu próprio túnel.
 
@@ -343,11 +345,11 @@ não abre um fluxo até o programa. Ele responde com um JSON como
 | `update_needed` | O cliente do Procy do dispositivo é antigo demais |
 | `refused_by_device` | O próprio `rport.conf` do dispositivo não permite |
 | `unavailable` | As conexões diretas não funcionam no dispositivo; a página dele no Procy diz por quê |
-| `refused` | O token não é válido, ou a página não é uma das da organização |
+| `refused` | O token não é válido |
 | `wrong_device` | A resposta veio de um dispositivo diferente do que o aplicativo esperava |
 | `busy`, `rate_limited` | Conexões ou tentativas demais. Tente de novo mais tarde |
 | `unsupported` | O navegador não consegue fazer conexões diretas, ou as configurações dele as desativam |
-| `signaling` | Não foi possível alcançar o servidor do Procy |
+| `signaling` | Não foi possível alcançar o servidor do Procy, ou a página não é uma das da organização: o navegador esconde dessa página a recusa do servidor |
 
 Com `no_direct_connection`, `detail` diz o que provavelmente está no caminho, até onde isso pode ser determinado: o UDP está
 bloqueado na ponta do navegador (`browser_udp`), na do dispositivo (`device_udp`) ou nas duas (`both_udp`), ou os roteadores são

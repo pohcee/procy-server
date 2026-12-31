@@ -14,7 +14,7 @@
  * - no_direct_connection: the networks don't allow one; use another way. `detail` says more
  * - unsupported: this browser has no WebRTC, or it is turned off
  * - wrong_device: the answer isn't from the expected device
- * - signaling: the introducing server can't be reached
+ * - signaling: the introducing server can't be reached, or the page's origin may not ask it
  * - lost: the connection broke
  * - cancelled: by this side
  */

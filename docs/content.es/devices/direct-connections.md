@@ -2,7 +2,7 @@
 title: "Conexiones directas"
 weight: 28
 slug: direct-connections
-source_hash: f402bbdf631e2bab524b06b44292588feca717a9f0ae3ac5693c115058aef29f
+source_hash: 69fc39782a367b7207a7de5a9ee05e586061b51abac820efd21d970c5bd0f8fd
 ---
 {{< toc >}}
 
@@ -166,7 +166,8 @@ Tienes que ser **administrador** en Procy, y la aplicación tiene que [admitirlo
    dispositivo e introduce un nombre y el **puerto** en el que escucha el programa en el dispositivo.
 
 El programa debe escuchar en el propio dispositivo (`127.0.0.1`), para que el puerto no esté abierto en la red del dispositivo.
-Un dispositivo puede tener un túnel desde páginas web, y hasta 64 navegadores pueden estar conectados a él a la vez. Una página
+Debe escuchar siempre, también cuando no hay ninguna página conectada: si no, la comprobación dice que el programa no responde
+(`unavailable` con el motivo `program`). Un dispositivo puede tener un túnel desde páginas web, y hasta 64 navegadores pueden estar conectados a él a la vez. Una página
 puede estar conectada a varios dispositivos, cada uno con su propio túnel.
 
 {{< hint type=important >}}
@@ -347,11 +348,11 @@ conexión, y no abre ningún flujo hacia el programa. Responde con un JSON como
 | `update_needed` | El cliente de Procy del dispositivo es demasiado antiguo |
 | `refused_by_device` | El propio `rport.conf` del dispositivo no lo permite |
 | `unavailable` | Las conexiones directas no funcionan en el dispositivo; su página en Procy indica por qué |
-| `refused` | El token no es válido, o la página no es de la organización |
+| `refused` | El token no es válido |
 | `wrong_device` | La respuesta vino de un dispositivo distinto del que esperaba la aplicación |
 | `busy`, `rate_limited` | Demasiadas conexiones o intentos. Vuelve a intentarlo más tarde |
 | `unsupported` | El navegador no puede establecer conexiones directas, o sus ajustes las desactivan |
-| `signaling` | No se pudo llegar al servidor de Procy |
+| `signaling` | No se pudo llegar al servidor de Procy, o la página no es de la organización: el navegador oculta a esa página el rechazo del servidor |
 
 Con `no_direct_connection`, `detail` indica lo que probablemente lo impide, en la medida en que se puede saber: UDP está
 bloqueado en el extremo del navegador (`browser_udp`), en el del dispositivo (`device_udp`) o en ambos (`both_udp`), o los

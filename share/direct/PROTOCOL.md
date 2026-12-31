@@ -138,7 +138,8 @@ Errors are `{"code", "message"}`.
 
 ## Your program
 
-It listens on `target` and gets one TCP connection for each stream. The first line is JSON:
+It listens on `target` and gets one TCP connection for each stream. It listens all the time, also while no page is connected: a
+check connects to it, and says `unavailable` with the reason `program` when it can't. The first line of a stream is JSON:
 
 ```json
 {"v":1,"secret":"…","connection":"0f62f9f1…","fingerprint":"AB:CD:…"}
@@ -239,11 +240,11 @@ const data = await new Response(stream.readable).arrayBuffer();
 | `update_needed` | Its Procy client is before 0.52.0 |
 | `refused_by_device` | Its own configuration doesn't allow the target |
 | `unavailable` | The program can't be reached or broke off, or the device's part doesn't work |
-| `refused` | The token isn't good, or the page's origin may not ask |
+| `refused` | The token isn't good |
 | `wrong_device` | The answer isn't from the expected device |
 | `busy`, `rate_limited` | Too many browsers or streams; too many attempts (`error.retryAfter`, in seconds) |
 | `unsupported` | The browser has no WebRTC, or it is turned off |
-| `signaling` | The introducer can't be reached |
+| `signaling` | The introducer can't be reached, or the page's origin may not ask: the browser doesn't show the page such an answer |
 | `bad_request` | Something that can't be used |
 | `idle`, `closed`, `lost`, `cancelled` | The end of a connection: unused, by the device, it broke, by the page |
 

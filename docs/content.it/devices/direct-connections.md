@@ -2,7 +2,7 @@
 title: "Connessioni dirette"
 weight: 28
 slug: direct-connections
-source_hash: f402bbdf631e2bab524b06b44292588feca717a9f0ae3ac5693c115058aef29f
+source_hash: 69fc39782a367b7207a7de5a9ee05e586061b51abac820efd21d970c5bd0f8fd
 ---
 {{< toc >}}
 
@@ -166,7 +166,8 @@ Devi essere **amministratore** in Procy, e l’applicazione deve [supportarlo](#
    inserisci un nome e la **porta** su cui il programma è in ascolto sul dispositivo.
 
 Il programma deve essere in ascolto sul dispositivo stesso (`127.0.0.1`), così la porta non è aperta nella rete del
-dispositivo. Un dispositivo può avere un solo tunnel da pagine web, e fino a 64 browser possono esservi connessi
+dispositivo. Deve restare sempre in ascolto, anche quando nessuna pagina è connessa: altrimenti la verifica dice che il
+programma non risponde (`unavailable` con il motivo `program`). Un dispositivo può avere un solo tunnel da pagine web, e fino a 64 browser possono esservi connessi
 contemporaneamente. Una pagina può essere connessa a più dispositivi, ciascuno con il proprio tunnel.
 
 {{< hint type=important >}}
@@ -344,11 +345,11 @@ e non apre un flusso verso il programma. Risponde con un JSON come
 | `update_needed` | Il client Procy del dispositivo è troppo vecchio |
 | `refused_by_device` | Il `rport.conf` del dispositivo stesso non lo consente |
 | `unavailable` | Le connessioni dirette non funzionano sul dispositivo; la sua pagina in Procy dice perché |
-| `refused` | Il token non è valido, oppure la pagina non è una di quelle dell’organizzazione |
+| `refused` | Il token non è valido |
 | `wrong_device` | La risposta è arrivata da un dispositivo diverso da quello che l’applicazione si aspettava |
 | `busy`, `rate_limited` | Troppe connessioni o tentativi. Riprova più tardi |
 | `unsupported` | Il browser non può creare connessioni dirette, oppure le sue impostazioni le disattivano |
-| `signaling` | Non è stato possibile raggiungere il server di Procy |
+| `signaling` | Non è stato possibile raggiungere il server di Procy, oppure la pagina non è una di quelle dell’organizzazione: il browser nasconde a una pagina simile il rifiuto del server |
 
 Con `no_direct_connection`, `detail` indica che cosa probabilmente lo impedisce, per quanto lo si possa stabilire: UDP è bloccato
 al capo del browser (`browser_udp`), a quello del dispositivo (`device_udp`) o a entrambi (`both_udp`), oppure i router sono troppo

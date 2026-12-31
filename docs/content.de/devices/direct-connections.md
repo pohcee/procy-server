@@ -2,7 +2,7 @@
 title: "Direkte Verbindungen"
 weight: 28
 slug: direct-connections
-source_hash: f402bbdf631e2bab524b06b44292588feca717a9f0ae3ac5693c115058aef29f
+source_hash: 69fc39782a367b7207a7de5a9ee05e586061b51abac820efd21d970c5bd0f8fd
 ---
 {{< toc >}}
 
@@ -165,7 +165,9 @@ Sie müssen in Procy **Administrator** sein, und die Anwendung muss es [unterst�
 2. **Für jedes Gerät:** Öffnen Sie **Tunnel**, wählen Sie **Neuer Tunnel** und lassen Sie ihn bei Webseiten beginnen. Wählen
    Sie das Gerät und geben Sie einen Namen und den **Port** ein, auf dem das Programm auf dem Gerät lauscht.
 
-Das Programm muss auf dem Gerät selbst lauschen (`127.0.0.1`), damit der Port im Netzwerk des Geräts nicht offen ist. Ein Gerät
+Das Programm muss auf dem Gerät selbst lauschen (`127.0.0.1`), damit der Port im Netzwerk des Geräts nicht offen ist. Es muss
+ständig lauschen, auch wenn keine Seite verbunden ist: Sonst meldet die Prüfung, dass das Programm nicht antwortet
+(`unavailable` mit dem Grund `program`). Ein Gerät
 kann einen Tunnel von Webseiten haben, und bis zu 64 Browser können gleichzeitig mit ihm verbunden sein. Eine Seite kann mit
 mehreren Geräten verbunden sein, jedes mit seinem eigenen Tunnel.
 
@@ -347,11 +349,11 @@ Verbindung, und öffnet keinen Stream zum Programm. Es antwortet mit JSON wie
 | `update_needed` | Der Procy-Client des Geräts ist zu alt |
 | `refused_by_device` | Die eigene `rport.conf` des Geräts erlaubt es nicht |
 | `unavailable` | Direkte Verbindungen funktionieren auf dem Gerät nicht; seine Seite in Procy sagt, warum |
-| `refused` | Das Token ist nicht gültig, oder die Seite gehört nicht zu denen der Organisation |
+| `refused` | Das Token ist nicht gültig |
 | `wrong_device` | Die Antwort kam von einem anderen Gerät, als die Anwendung erwartet hat |
 | `busy`, `rate_limited` | Zu viele Verbindungen oder Versuche. Versuchen Sie es später erneut |
 | `unsupported` | Der Browser kann keine direkten Verbindungen aufbauen, oder seine Einstellungen schalten sie aus |
-| `signaling` | Der Server von Procy war nicht erreichbar |
+| `signaling` | Der Server von Procy war nicht erreichbar, oder die Seite gehört nicht zu denen der Organisation: Der Browser verbirgt die Ablehnung des Servers vor einer solchen Seite |
 
 Bei `no_direct_connection` sagt `detail`, was vermutlich im Weg ist, soweit sich das erkennen lässt: UDP ist am Ende des Browsers
 blockiert (`browser_udp`), am Ende des Geräts (`device_udp`) oder an beiden (`both_udp`), oder die Router sind zu streng

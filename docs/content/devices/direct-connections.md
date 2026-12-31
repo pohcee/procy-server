@@ -159,8 +159,9 @@ You need to be an **administrator** in Procy, and the application must [support 
 2. **For each device:** open **Tunnels**, choose **New tunnel**, and let it start from web pages. Choose the device, and enter
    a name and the **port** on which the program listens on the device.
 
-The program must listen on the device itself (`127.0.0.1`), so the port isn't open in the device's network. A device can
-have one tunnel from web pages, and up to 64 browsers can be connected to it at once. One page can be connected to several
+The program must listen on the device itself (`127.0.0.1`), so the port isn't open in the device's network. It must
+listen all the time, also while no page is connected: otherwise the check says that the program doesn't answer
+(`unavailable` with the reason `program`). A device can have one tunnel from web pages, and up to 64 browsers can be connected to it at once. One page can be connected to several
 devices, each with its own tunnel.
 
 {{< hint type=important >}}
@@ -333,11 +334,11 @@ to the program. It answers with JSON such as
 | `update_needed` | The device's Procy client is too old |
 | `refused_by_device` | The device's own `rport.conf` doesn't allow it |
 | `unavailable` | Direct connections don't work on the device; its page in Procy says why |
-| `refused` | The token isn't good, or the page isn't one of the organization's |
+| `refused` | The token isn't good |
 | `wrong_device` | The answer came from another device than the application expected |
 | `busy`, `rate_limited` | Too many connections or attempts. Try again later |
 | `unsupported` | The browser can't make direct connections, or its settings turn them off |
-| `signaling` | Procy's server couldn't be reached |
+| `signaling` | Procy's server couldn't be reached, or the page isn't one of the organization's: the browser keeps the server's refusal from such a page |
 
 With `no_direct_connection`, `detail` says what is probably in the way, as far as that can be told: UDP is blocked at the browser's end
 (`browser_udp`), at the device's (`device_udp`) or at both (`both_udp`), or the routers are too strict (`no_path`).
