@@ -42,7 +42,8 @@ To reach a device from your own computer, use a [tunnel to a device](/docs/remot
 
 ## What is encrypted
 
-Procy servers relay this traffic encrypted and don't see its contents. Procy doesn't encrypt the two other parts of
+Procy servers relay this traffic encrypted and don't see its contents. With [How the data goes](#how-the-data-goes) it can
+also go straight from device to device, encrypted in the same way. Procy doesn't encrypt the two other parts of
 the path: from the LAN machine to the entry device, and from the exit device to the target.
 
 | Part of the path | Encrypted |
@@ -134,6 +135,8 @@ Open **Tunnels**, choose **New tunnel**, and let it start at an address on a dev
 In the API and in `rport.conf`, the address and the port are one value, with IPv6 addresses in brackets:
 `[2001:db8::20]:11112`.
 
+* **How the data goes**: through the Procy server, unless you choose something else. See [below](#how-the-data-goes).
+
 The devices take the tunnel within seconds. You can also create it [through the API](#api).
 
 If many devices need the same tunnel, set it up once in a [device profile](/docs/devices/device-profiles/#tunnels): Procy
@@ -184,6 +187,25 @@ organization has [public ports](/docs/hosted/organizations/#public-ports) off.
    This shows that the entry device answers, not that the target does.
 3. Look at the connection in [tunnel activity](/docs/remote-access/tunnel-activity/). `allowed` means that the exit
    device reached the target.
+
+## How the data goes
+
+The data of a tunnel can go straight from the entry device to the exit device, without the Procy server in between. That is
+often faster, and it doesn't count as traffic of your organization. Choose it in the tunnel's form:
+
+| Choice | What it does |
+| --- | --- |
+| **Through the Procy server** | As always. Works on every network that lets the devices reach Procy. |
+| **Directly when possible** | Direct where the two networks allow it, else through the Procy server. |
+| **Only directly** | Never through the Procy server. Where the networks don't allow it, connections are refused. |
+
+Both devices need the Procy client 0.52.0, and the server too if you host it yourself. Nothing is set on the devices. The first
+connection takes a moment longer while the two find each other: with **Directly when possible** at most 4 seconds, after which it
+goes through the server. If there was no direct way, the next try is after 2 minutes. An open connection stays on the way it
+started on; when a direct one breaks, the application has to connect again.
+
+The tunnel's page and the **Map** show how many of the open connections are direct. What the networks have to allow, and how to
+check it, is under [direct connections](/docs/devices/direct-connections/).
 
 ## Lines in rport.conf
 
@@ -367,6 +389,7 @@ values in this table.
 | Connection closed | `wrong_key` | The exit device's key isn't the one that the entry device expects: from `exit_key` in its lines, or from Procy. |
 | Connection closed | `exit_unknown` | The entry device asked for an exit device that the tunnel doesn't have (any more). |
 | Connection closed | `not_configured` | `tunnel_allowed` or the `[[doors.exit]]` lines of the exit device don't allow this target for the entry device. |
+| Connection closed | `no_direct_connection` | The tunnel goes [only directly](#how-the-data-goes), and the two networks don't allow it. See [direct connections](/docs/devices/direct-connections/#what-the-network-must-allow). |
 | Connection closed | `door limit: …` | The tunnel reached a [limit](#limits). |
 | Connection closed | `the organization's transfer limit` | The organization reached its [transfer cap](/docs/hosted/billing-and-usage/). |
 
@@ -572,7 +595,8 @@ You can [change them](/docs/self-hosting/fine-tuning-the-server/#tunnels-between
   hosted Procy, expect this at least once a day. The application has to connect again. With
   [failover](#failover-several-entry-or-exit-devices), its new connection works at once.
 * A tunnel has at most 8 entry devices and 8 exit devices.
-* The bytes count as tunnel traffic of the entry device that took the connection, once per connection.
+* The bytes count as tunnel traffic of the entry device that took the connection, once per connection. Those of
+  [direct](#how-the-data-goes) connections don't count.
 
 ## API
 
@@ -601,6 +625,8 @@ doesn't allow it) or `needs_update` (its client is older than 0.46.0).
 * `GET /doors` lists them; `filter[client_id]` limits the list to one device. `GET /doors/{id}` returns one.
 * `PUT /doors/{id}` replaces the **whole** tunnel, so send every field. `"enabled": false` turns it off; without
   `enabled`, the tunnel is turned on.
+* `path` says [how the data goes](#how-the-data-goes): `relay` (the default), `direct_first` or `direct`. Left out of a `PUT`, it
+  stays as it is. `open_direct` in the answer is how many of the open connections are direct.
 * `DELETE /doors/{id}` deletes it.
 * For [failover](#failover-several-entry-or-exit-devices), send `entry_client_ids` and `exit_client_ids` with all the
   devices, in order, instead of `entry_client_id` and `exit_client_id`. The answer has both lists and `devices`, the

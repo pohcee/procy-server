@@ -20,8 +20,8 @@ the Procy client, or the application's own server.
 
 ## What it promises
 
-- **The port is the device's choice.** `target` is in the device's configuration. Nothing that a browser or a token says
-  can name another port or address.
+- **One port, chosen beforehand.** `target` is a setting, in Procy or in the device's configuration without it. Nothing that a
+  browser or a token says can name another port or address.
 - **Direct only.** The device takes no relay address from an offer and uses no relay of its own.
 - **The token comes first.** The device answers no offer whose token isn't good for this device and this browser's key.
 - **The page knows the device.** The client compares the key in the answer with the one that the application's server
@@ -35,27 +35,22 @@ Your program still has to check that the browser may have what it asks for: the 
 
 ## With Procy
 
-The Procy client runs the device's part as a process of its own, with the settings in its `rport.conf`:
+The Procy client (0.52.0 or later) runs the device's part as a process of its own. Everything is set in Procy, and nothing on the
+device: the target, whether it is on, the program's group and a forwarded port for each device, and for the organization the
+public keys and the pages that may ask. [The docs](https://procy.sh/docs/devices/direct-connections/) say where. In the API:
 
-```toml
-[direct]
-  enabled = true
-  target = '127.0.0.1:8090'
-  keys = ['2026-12:public key, 32 bytes in base64url']
-  stun = ['stun.example.com:3478']
-```
+- `PUT /api/v1/organization/direct` with `{"keys": [{"id": "2026-12", "key": "…"}], "origins": ["https://app.example.com"]}`. The
+  answer also has `path`, where pages send their offers, and `stun_servers`, which they need too.
+- `PUT /api/v1/clients/DEVICE/direct` with `{"tunnel": {"name": "Files", "target": "127.0.0.1:8090", "enabled": true}}`. The `target`
+  is a loopback address. `"forwarded": {"udp_port": 4000}` sets the forwarded port. A part that is left out stays as it is.
+- `GET /api/v1/clients/DEVICE/direct/check` has the last check of the device at once, and `POST` checks now.
 
-`rport.example.conf` has the others; they are those of the next section, but `max_browsers`, `idle` (such as `'15m'`) and
-`dir` (the folder `direct` in the client's `data_dir` by default). The device's ID is the client's. A mistake turns
-direct connections off and is in the client's log; everything else works.
+Pages send their offers to `/api/v1/direct/ORGANIZATION/connect` there: that is the `url` to answer in `authorize`. Both check
+every token, the server and the device. Per minute and server node, 300 attempts of one address, 10 of one browser key and 120 to
+one device are let through. `max_browsers` is 64.
 
-An administrator of the organization gives Procy's server the same public keys and the pages that may ask:
-`PUT /api/v1/organization/direct` with `{"keys": [{"id": "2026-12", "key": "…"}], "origins": ["https://app.example.com"]}`.
-Pages then send their offers to `/api/v1/direct/ORGANIZATION/connect` there: that is the `url` to answer in `authorize`.
-Both check every token, the server and the device. Per minute and server node, 300 attempts of one address, 10 of one
-browser key and 120 to one device are let through.
-
-With `stun_listen = "0.0.0.0:3478"` in its `[direct]`, Procy's server is a STUN server too.
+With `stun_listen = "0.0.0.0:3478"` in the `[direct]` of its `rportd.conf`, Procy's server is a STUN server too. `stun_servers` names
+those that devices and pages use.
 
 ## The device without Procy
 
@@ -96,11 +91,19 @@ With `stun_listen = "0.0.0.0:3478"` in its `[direct]`, Procy's server is a STUN 
 `program.json` tells your program and the introducer's end on the device what they need. More fields may follow:
 
 ```json
-{"v": 1, "device": "…", "fingerprint": "AB:CD:…", "secret": "…", "api": "http://127.0.0.1:7650"}
+{"v": 1, "device": "…", "target": "127.0.0.1:8090", "fingerprint": "AB:CD:…", "secret": "…", "api": "http://127.0.0.1:7650"}
 ```
 
 `fingerprint` is that of the device's key, the SHA-256 of its certificate. Your program reports it to the application's
-server, over a way that the server trusts. The secret stays the same until the file is removed.
+server, over a way that the server trusts. `target` is where streams go: a program that finds another address than its own there
+gets none. The secret stays the same until the file is removed.
+
+The Procy client puts the file into `dir`'s default when that folder is there or can be made, and else into the folder `direct` in
+its data directory; Procy shows where it is. The folder must belong to the client's user or root, and nobody else may write to it.
+
+Without a group, the file gets that of the folder, if it isn't the client's own: an installer can make the folder for its program's
+group beforehand (`install -d -o rport -g myprogram -m 2750 /var/lib/procy-direct`). On Windows, whoever has the right to read the
+folder, given on the folder itself, may read the file. Groups that everybody is in are refused by name and ignored on the folder.
 
 ### A forwarded port
 
@@ -140,6 +143,9 @@ It listens on `target` and gets one TCP connection for each stream. The first li
 ```json
 {"v":1,"secret":"…","connection":"0f62f9f1…","fingerprint":"AB:CD:…"}
 ```
+
+Every stream starts with this line. It comes from the device's side and not from the browser, and it stays: later versions may add
+fields, but won't leave it out or change these as long as `v` is 1.
 
 Check `secret` before anything else, and close the connection when it's wrong: other programs on the device can connect
 to the port too. Ignore fields that you don't know. After the newline come the browser's bytes. Closing the sending side ends that direction only, and a
@@ -202,6 +208,10 @@ await w.close();
 const data = await new Response(stream.readable).arrayBuffer();
 ```
 
+- `await client.test()` in place of `connect()` finds out whether a connection can be made, and closes it. It needs a token as
+  `connect()` does, opens no stream, and never fails: `{"ok": true, "way": "local", "rtt": 0.002, "ms": 210}`, or
+  `{"ok": false, "reason": "no_direct_connection", "detail": "device_udp", "message": "…", "ms": 10480}`. A client tests or connects
+  once; make a new one for the next.
 - `signal(authorization, offers)` in the options takes the place of the POST to `url`, and returns the answers. To try it
   without Procy, have your server pass token and offers on to the device's `/v1/offer`.
 - `client.stats()` has the round trip time (`rtt`, in seconds), the bytes and the `way` of each connection: `local`, `ipv6`,
@@ -216,6 +226,26 @@ const data = await new Response(stream.readable).arrayBuffer();
   most `window` per round trip.
 - In a worker: make a `MessageChannel`, call `client.openTo(port1)`, send `port2` to the worker, and use
   `portStream(port2)` there.
+
+### Codes
+
+`error.code` of the client, `reason` of a test:
+
+| | |
+|---|---|
+| `no_direct_connection` | The networks don't allow one. `detail`: UDP is blocked at the browser's end (`browser_udp`), at the device's (`device_udp`), at both (`both_udp`), or the routers are too strict (`no_path`), as far as can be told |
+| `offline` | The device isn't connected to Procy |
+| `not_set_up` | It has no tunnel, or the tunnel is off |
+| `update_needed` | Its Procy client is before 0.52.0 |
+| `refused_by_device` | Its own configuration doesn't allow the target |
+| `unavailable` | The program can't be reached or broke off, or the device's part doesn't work |
+| `refused` | The token isn't good, or the page's origin may not ask |
+| `wrong_device` | The answer isn't from the expected device |
+| `busy`, `rate_limited` | Too many browsers or streams; too many attempts (`error.retryAfter`, in seconds) |
+| `unsupported` | The browser has no WebRTC, or it is turned off |
+| `signaling` | The introducer can't be reached |
+| `bad_request` | Something that can't be used |
+| `idle`, `closed`, `lost`, `cancelled` | The end of a connection: unused, by the device, it broke, by the page |
 
 ## On the wire
 

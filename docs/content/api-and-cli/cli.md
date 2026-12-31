@@ -85,6 +85,9 @@ the device's **Settings → Credentials & meta-data** tab. Without one, the devi
 credential: a Windows device needs no SSH credential. Only the username is read: authenticate to SSH as usual, for
 example with your SSH key.
 
+With `--path direct-first` or `--path direct`, or with `PROCY_PATH`, the data goes straight to the device instead of through the
+Procy server. See [straight to the device](/docs/remote-access/connecting-with-procy/#straight-to-the-device).
+
 ## Commands
 
 All commands print help with `-h` or `--help`.
@@ -116,6 +119,7 @@ $ procy forward --local 8443 web-01 192.168.1.50:443
 
 * `--local PORT` listens on another local port than the device's. A port in use is an error.
 * `--end-to-end` refuses connections that wouldn't be encrypted to the device.
+* `--path` says how the connections go: `relay`, `direct-first` or `direct`.
 * `--wait SECONDS` is how long it waits for a server or device that is away for a moment (60 unless
   `PROCY_CONNECT_WAIT` says another time; `0` doesn't wait).
 
@@ -144,6 +148,7 @@ procy connect --check -- web-01 22
   `PROCY_RESUME=0` turns that off. See
   [connections that go on after a break](/docs/remote-access/connecting-with-procy/#connections-that-go-on-after-a-break).
 * `--end-to-end` refuses a connection that wouldn't be encrypted to the device.
+* `--path` says how the connection goes: `relay`, `direct-first` or `direct`.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -152,6 +157,7 @@ procy connect --check -- web-01 22
 | `2` | refused (no access, device offline, not allowed on the device, ...); nothing else is tried |
 | `3` | the Procy server is too old for this; the caller may open a tunnel instead |
 | `4` | `--end-to-end`, and the connection would not be encrypted to the device |
+| `5` | `--path direct`, and there is no direct connection |
 
 An `ssh_config` example is in [connecting with procy](/docs/remote-access/connecting-with-procy/#your-own-ssh-configuration).
 
@@ -350,6 +356,22 @@ procy operator requests --decline ID --answer "TEXT"       # the administrators 
 organization keeps its limit, or the server's default. Turning Procy storage off stops its access at once, and its
 files are deleted after 30 days unless it is turned on again before then. `--json` prints what the server answered.
 Anybody else gets "Only Procy's operators (administrators of the organization _system) may do this."
+
+### procy direct
+
+For administrators: [direct connections](/docs/devices/direct-connections/).
+
+```text
+procy direct                                      # what is set for the organization
+procy direct path direct-first                    # how procy connects unless a command says otherwise
+procy direct key add 2026-a public.pem            # the key that your web application signs with
+procy direct page add https://app.example.com     # its pages
+procy direct tunnel DEVICE 8090                   # let the pages reach this one port of the device
+procy direct port DEVICE 7651                     # a UDP port that the site's router forwards to the device
+procy direct check DEVICE                         # whether direct connections can work there
+```
+
+`procy direct --help` lists all commands. `--json` prints what the server answered.
 
 ### procy-tunnel
 

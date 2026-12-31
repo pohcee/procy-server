@@ -19,10 +19,10 @@ properties:
     description: The server that carried it
   protocol:
     type: string
-    enum: [tcp, udp, proxy, connect]
+    enum: [tcp, udp, proxy, connect, door]
     description: >-
       proxy: through the server's HTTPS proxy, a browser terminal or a drive; connect: a person's connection through
-      a sign-in, without a public port (local_port 0, tunnel_id empty)
+      a sign-in, without a public port (local_port 0, tunnel_id empty); door: a tunnel between devices
   scheme:
     type: string
     description: The tunnel's scheme (ssh, rdp, ...)
@@ -82,3 +82,8 @@ properties:
     description: >-
       device: encrypted from the person's computer to the device, the server relays it unread; server: readable on
       the server (browser terminals, drives, devices that can't take encrypted connections); empty: a public port
+  path:
+    type: string
+    enum: ['', direct]
+    description: >-
+      direct: the data went straight between the two ends, which say how much it was; empty: through the server

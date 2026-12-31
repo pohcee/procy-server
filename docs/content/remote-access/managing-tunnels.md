@@ -10,16 +10,18 @@ aliases:
 {{< toc >}}
 
 A tunnel leads to one port behind a device, without a VPN and without opening a port on the device's network. There are
-two kinds. They differ in where they start:
+three kinds. They differ in where they start:
 
 | Tunnel | Starts at | Leads to | Use it when |
 | --- | --- | --- | --- |
 | **To a device** | a port on the Procy server | a port on or behind a device | you need SSH, remote desktop or a web page of a device from another computer |
 | **Between devices** (beta) | an address on one device | a port on or behind a second device | a machine without Procy must reach one service elsewhere |
+| **From web pages** (beta) | the browser of somebody using your web application | one program on a device | your application uses data kept on a device |
 
 This page covers tunnels **to a device**: creating, using and closing them in the web interface and through the API. For
-the other kind, see [tunnels between devices](/docs/remote-access/tunnels-between-devices/). Both work on hosted Procy and
-on self-hosted servers.
+the others, see [tunnels between devices](/docs/remote-access/tunnels-between-devices/) and
+[tunnels from web pages](/docs/devices/direct-connections/#tunnels-from-web-pages). All work on hosted Procy and on self-hosted
+servers.
 
 ![On-demand tunnels: the device connects out and waits; you request a tunnel; the server opens a port and tells the device over its existing connection; you connect to that port and land on the device's port](/docs/images/procy-on-demand-tunnel.svg)
 
@@ -34,7 +36,8 @@ port on the server. Use a port tunnel when a program on another computer must co
 your organization allows public ports.
 {{< /hint >}}
 
-The **Tunnels** page lists both kinds. Its **Map** shows your devices with their tunnels to a device. The map, and the
+The **Tunnels** page lists all kinds. Its **Map** shows your devices with their tunnels. Data that goes
+[directly](/docs/devices/direct-connections/), without the Procy server, is a line straight between the two ends. The map, and the
 **Drives** choice of the list, also show the [mapped drives](/docs/remote-access/drives/), [cloud drives and copies](/docs/remote-access/cloud-storage/#the-tunnels-page)
 of each device.
 

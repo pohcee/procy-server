@@ -94,6 +94,41 @@ to add it (Settings → System → Optional features → OpenSSH Client).
 
 `procy rsync` and `procy sshfs` are on Linux and macOS.
 
+## Straight to the device
+
+Normally the data goes through the Procy server, encrypted to the device. It can also go straight from your computer to the
+device, without the server in between, encrypted with the same keys. That is often faster, above all for large copies, and it
+doesn't count as traffic of your organization:
+
+```shell
+procy scp --path direct-first backup.tar web-01:/srv/
+procy --path direct forward web-01 8443
+export PROCY_PATH=direct-first
+```
+
+| `--path` | What it does |
+| --- | --- |
+| `relay` | Through the Procy server. |
+| `direct-first` | Direct where the networks allow it, else through the server. |
+| `direct` | Only direct. If that isn't possible, `procy` stops with exit code 5 after 15 seconds at most. |
+
+* With `direct-first`, the first connection waits up to 4 seconds for the direct way. After a failure, connections to that device
+  go through the server for 2 minutes without trying.
+* It works for `ssh`, `scp`, `rsync`, `sshfs`, `rdp`, `forward` and `connect`. Put `--path` first among the options, or before the
+  command. `PROCY_PATH` sets it for all commands.
+* Without either, your organization's choice applies: **Settings → Organization → Direct connections → People's
+  connections**, or `procy direct path` for administrators. It is `relay` unless an administrator changed it.
+* The first line of a command says which way it went.
+* It needs `procy` 1.17.0, and 0.52.0 of the device's Procy client and of a server you host yourself. The connection must be one that
+  is encrypted to the device.
+* Your access counts as always: the server introduces the two ends, and a direct connection ends when your sign-in or your access
+  does.
+* A direct connection [goes on after a break](#connections-that-go-on-after-a-break) like the others: directly again, or with
+  `direct-first` through the server if there is no direct way any more.
+* `procy mount` always goes through the server, which signs in to the device for it.
+
+What the networks have to allow is under [direct connections](/docs/devices/direct-connections/#what-the-network-must-allow).
+
 ## Your own SSH configuration
 
 `procy connect --stdio DEVICE [HOST:]PORT` connects its standard input and output to the device's port. Use it as
@@ -120,8 +155,9 @@ through Procy. `--scheme` only names the service in [tunnel activity](/docs/remo
 | `2` | the server or the device refused the connection; `procy` doesn't try another way |
 | `3` | the Procy server is too old for this (see [older servers](#older-servers-and-devices)) |
 | `4` | `--end-to-end` was given, and the connection would not be encrypted to the device |
+| `5` | `--path direct` was given, and there is no direct connection |
 
-`procy ssh`, `scp`, `rsync` and `sshfs` stop with the same codes `2` and `4` when they can't connect; otherwise they
+`procy ssh`, `scp`, `rsync` and `sshfs` stop with the same codes `2`, `4` and `5` when they can't connect; otherwise they
 end with the code of `ssh`, `scp`, `rsync` or `sshfs`.
 
 ## When the server or the device is away for a moment
@@ -284,5 +320,6 @@ With an [API token](/docs/api-and-cli/api-authentication/) instead of a sign-in,
   24 hours; `procy forward` keeps listening, and the next connection is a new one.
 * TCP only. For UDP, use a [port tunnel](/docs/remote-access/managing-tunnels/), where your organization allows
   public ports.
-* Your computer needs outgoing port 443 to the Procy server, nothing else. See
+* Your computer needs outgoing port 443 to the Procy server, nothing else, unless the data goes
+  [straight to the device](#straight-to-the-device). See
   [network requirements](/docs/hosted/network-requirements/).

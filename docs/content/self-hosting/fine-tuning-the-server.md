@@ -136,6 +136,11 @@ The other settings are their limits. These are the defaults:
 
 In a cluster, use the same settings on every node.
 
+## Direct connections
+
+For [direct connections](/docs/devices/direct-connections/) (from version 0.52.0), name STUN servers under `[direct]`; this server can
+be one itself. See [on your own server](/docs/devices/direct-connections/#on-your-own-server).
+
 ## Cloud storage
 
 [Cloud storage](/docs/remote-access/cloud-storage/) (beta, from version 0.44.0) is on by default. File contents go

@@ -63,6 +63,10 @@ own. Procy gives each device a free port of the range, and the device keeps it. 
 **Allowed sources** starts with the private networks (`10.0.0.0/8`, `172.16.0.0/12` and `192.168.0.0/16`), since the sites'
 networks differ. Enter narrower ones if you can.
 
+**How the data goes**: through the Procy server, directly between the two devices when possible, or only directly. It applies to the
+tunnel of every device. Directly needs the Procy client 0.52.0 on both; see
+[direct connections](/docs/devices/direct-connections/).
+
 These are ordinary tunnels: they are on the **Tunnels** page with their status and activity, and named after the
 profile's tunnel and the device, such as "Orders (branch-12)". You change them in the profile only. Tunnels of several
 profiles add up, and tunnels that you created yourself stay as they are. Like every device with a tunnel between devices,
@@ -208,7 +212,8 @@ curl -s -u admin@example.com:$TOKEN -X POST https://procy.sh/api/v1/device-profi
       "listen_host": "lan",
       "port": 8080,
       "sources": ["192.168.0.0/16"],
-      "target": "127.0.0.1:80"
+      "target": "127.0.0.1:80",
+      "path": "direct_first"
     }]
   }'
 ```
