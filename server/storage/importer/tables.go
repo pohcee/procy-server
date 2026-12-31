@@ -18,6 +18,7 @@ const (
 	entCredentials       = "client credentials"
 	entKnownHosts        = "known hosts"
 	entDoors             = "tunnels between devices"
+	entDirect            = "direct connections"
 	entStorageLocations  = "storage locations"
 	entStorageCopies     = "storage copies"
 	entStorageDrives     = "cloud drives"

@@ -4,7 +4,7 @@ package importer
 
 var doorCols = []col{
 	c("id", kText), c("name", kText), c("entry_client_id", kText), c("listen", kText), c("sources", kText), c("exit_client_id", kText),
-	c("target", kText), c("enabled", kBool), c("created_at", kTime), c("created_by", kText), c("updated_at", kTime), c("updated_by", kText),
+	c("target", kText), c("path", kText), c("enabled", kBool), c("created_at", kTime), c("created_by", kText), c("updated_at", kTime), c("updated_by", kText),
 	c("profile_id", kText), c("profile_tunnel_id", kText), c("profile_client_id", kText),
 }
 
