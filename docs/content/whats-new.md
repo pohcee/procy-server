@@ -10,7 +10,7 @@ working with every change listed here: where a feature needs a newer client, it 
 
 ## December 2026
 
-### Direct connections: web pages that reach a program on a device without a server in between (beta)
+### Direct connections: web pages straight to a program on a device (beta)
 
 The pages of your own web application can now exchange data with one program on a device straight, encrypted from end to
 end, and not through a server. Procy only introduces the browser and the device to each other. The device's settings name
