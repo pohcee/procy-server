@@ -6,7 +6,7 @@ slug: direct-connections
 {{< toc >}}
 
 {{< hint type=note >}}
-**Beta.** Direct connections need version 0.51.0 or later of the Procy client.
+**Beta.** Direct connections need version 0.52.0 or later of the Procy client.
 {{< /hint >}}
 
 This page is for the IT and network administrators of a site where a web application uses direct connections. It
@@ -17,12 +17,13 @@ explains what they are, what to allow in the firewall, and what that opens.
 Some web applications show or load data that is kept on a computer at your site: the **device**. Without a direct
 connection, that data takes a detour through a server on the internet. With one, a person's browser and the device
 exchange it straight with each other, encrypted from end to end. When both are in the same network, the data stays in it.
+A browser may then ask the person once whether the page may reach devices on the local network.
 
 Procy is the software on the device that makes this possible. Its server only introduces the browser and the device to each
 other: it passes on one short request and its answer. **The data itself never goes through Procy.**
 
-When the two can't reach each other directly, there is no direct connection, and the browser learns that after about
-10 seconds. The application then uses its other way, if it has one. Ask its provider what that is.
+When the two can't reach each other directly, there is no direct connection, and the browser learns that after
+10 to 12 seconds. The application then uses its other way, if it has one. Ask its provider what that is.
 
 ## Do you need to change anything?
 
@@ -86,7 +87,7 @@ They are in the `[direct]` section of the client's configuration file: `/etc/rpo
 | `udp_port` | any free port | The device's port that you forward to. Not set: nothing needs to be forwarded |
 | `outside_port` | same as `udp_port` | The forwarded port on the outside, if it is another one |
 | `outside_addresses` | what the STUN server sees | Your outside IP addresses that the port is forwarded from |
-| `program_group` | none | The group that the program runs in, so that it may read `program.json`. On Windows also a user |
+| `program_group` | none | The group that the program runs in, see [below](#the-programs-access). On Windows also a user |
 | `max_browsers` | `16` | The most browsers connected at once |
 | `idle` | `'15m'` | How long a connection that isn't used stays open |
 | `listen` | `'127.0.0.1:7650'` | Where programs on the device ask about connections. Only an address on the device itself |
@@ -98,6 +99,22 @@ what is wrong. Everything else keeps working.
 **Several outside addresses or internet lines:** list every address that the port is forwarded from in
 `outside_addresses`. Without it, the device names only the one that it uses to go out, which can be another one than the
 forwarded one.
+
+### The program's access
+
+The program on the device reads its address and secret from `program.json`. Administrators can read the file. A program
+that runs as another user gets access with `program_group`. On Linux the client's own folder is closed to others, so give
+the files a folder of their own, here for a program in the group `example-app`:
+
+```sh
+sudo usermod -aG example-app rport
+sudo install -d -o rport -g example-app -m 750 /var/lib/procy-direct
+```
+
+```toml
+  dir = '/var/lib/procy-direct'
+  program_group = 'example-app'
+```
 
 ## Examples
 
@@ -167,7 +184,7 @@ The packet must show up at the device. There is no answer, and that is right.
 **3. A connection.** Open the application from outside your network and use it. Then list the connections on the device:
 
 ```sh
-S=$(sudo sed -n 's/.*"secret": *"\([^"]*\)".*/\1/p' /var/lib/rport/direct/program.json)
+S=$(sudo sed -n 's/.*"secret": *"\([^"]*\)".*/\1/p' /var/lib/rport/direct/program.json) # or in your dir
 curl -s -H "Authorization: Bearer $S" http://127.0.0.1:7650/v1/connections
 ```
 
@@ -175,9 +192,9 @@ A connection with `links` above 0 is open. Those that ended in the last hour are
 
 | What you see | Likely reason |
 | --- | --- |
-| No line with `msg=ready` | `enabled` isn't `true`, or the client is older than 0.51.0 |
+| No line with `msg=ready` | `enabled` isn't `true`, or the client is older than 0.52.0 |
 | The test packet doesn't arrive | The forwarding rule, or a firewall before the device |
-| The packet arrives, but there is no connection | The device's own firewall, a wrong `outside_port` or `outside_addresses`, or what the device sends leaves from another outside address or port |
+| The packet arrives, but there is no connection | The device's own firewall, a wrong `outside_port` or `outside_addresses`, or a missing outgoing rule |
 | It works from some places only | The other network blocks UDP. The application uses its other way there |
 
 ## For developers of an application

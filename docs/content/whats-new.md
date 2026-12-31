@@ -10,6 +10,14 @@ working with every change listed here: where a feature needs a newer client, it 
 
 ## December 2026
 
+### Direct connections: web pages that reach a program on a device without a server in between (beta)
+
+The pages of your own web application can now exchange data with one program on a device straight, encrypted from end to
+end, and not through a server. Procy only introduces the browser and the device to each other. The device's settings name
+the one program that can be reached, and your application signs a short-lived pass for each browser. Most networks need no
+change; for the others, one UDP port can be forwarded to the device. Off by default. It needs the Procy client 0.52.0 on
+the devices, and server 0.52.0 if you host it yourself. See [direct connections](/docs/devices/direct-connections/).
+
 ### Fewer menu items and device tabs
 
 What you use together now shares one place. In the menu, **Run** holds Execute, Schedules and the Script library;

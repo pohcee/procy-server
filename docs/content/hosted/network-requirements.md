@@ -12,7 +12,8 @@ IT and network administrators of the sites where your devices and users are. If 
 same rules apply with your own server's names and ports.
 
 Everything is **outbound** from your network. Procy never needs an inbound port or a port forward on your side:
-the device connects out and keeps the connection open.
+the device connects out and keeps the connection open. The one exception is optional: a web application that uses
+[direct connections](/docs/devices/direct-connections/) may ask you to forward one UDP port to a device.
 
 ## Devices (the Procy client)
 
