@@ -112,7 +112,7 @@ func TestFeedTracksEveryCachedTable(t *testing.T) {
 	require.NoError(t, d.Owner.Select(&tables, `SELECT c.relname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
 		WHERE t.tgname = 'record_change' ORDER BY 1`))
 	assert.Equal(t, []string{"access_request_policies", "api_sessions", "api_tokens", "client_groups", "client_state", "clients", "clients_auth", "device_profiles",
-		"device_settings", "groups", "library_entries", "public_ports", "schedules", "storage_backup_reports", "storage_pushes", "stored_tunnels", "user_groups", "users", "vault_wrapped_keys"}, tables)
+		"device_settings", "direct_connections", "direct_devices", "groups", "library_entries", "public_ports", "schedules", "storage_backup_reports", "storage_pushes", "stored_tunnels", "user_groups", "users", "vault_wrapped_keys"}, tables)
 }
 
 func TestFeedAppRoleCannotWriteIt(t *testing.T) {

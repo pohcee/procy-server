@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -451,7 +452,7 @@ func TestDoorExitOnNodeWithoutDoors(t *testing.T) {
 // A device process that may not read the doors starts, serves none and says once what to grant.
 func TestDeviceNodeWithoutDoorsGrant(t *testing.T) {
 	s := newDoorSite(t)
-	for _, f := range postgres.DoorsDeviceFunctions {
+	for _, f := range slices.Concat(postgres.DoorsDeviceFunctions, postgres.DoorPathsDeviceFunctions) {
 		_, err := s.db.Owner.Exec(fmt.Sprintf("REVOKE EXECUTE ON FUNCTION %s FROM %s", f, pgtest.DeviceRole))
 		require.NoError(t, err)
 	}
