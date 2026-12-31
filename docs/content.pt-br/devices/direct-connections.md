@@ -2,7 +2,7 @@
 title: "Conexões diretas"
 weight: 28
 slug: direct-connections
-source_hash: 1f4bb6fd2b058af759f68b58d132829c95d19027793a2729e115b7bc59ed21bf
+source_hash: 906ce2b348618046e483f0974906434b5d66777d7b9ea71120a0c69de5c09816
 ---
 {{< toc >}}
 
@@ -303,6 +303,31 @@ O pacote precisa aparecer no dispositivo. Não há resposta, e isso está certo.
 - A [atividade dos túneis](/docs/remote-access/tunnel-activity/) mostra **Direto** para cada conexão de um túnel entre
   dispositivos e do `procy` que foi diretamente. As duas pontas informam os bytes dela, e eles não contam como tráfego da sua
   organização. As conexões de páginas web não aparecem ali; a página do túnel mostra quantos navegadores estão conectados.
+
+## Qual é a velocidade {#how-fast-it-is}
+
+Uma conexão direta nem sempre é a mais rápida. Na mesma distância, ela costuma transferir arquivos grandes mais devagar do que o
+caminho pelo servidor, porque as conexões que os navegadores conseguem criar desaceleram mais quando pacotes se perdem.
+
+Veja quanto a conexão direta foi **mais lenta** do que pelo servidor, com um arquivo de 100 MB entre dois dispositivos com
+100 Mbit/s cada:
+
+| Ida e volta entre as pontas | Nenhum pacote perdido | 1 em 10.000 perdido | 1 em 1.000 perdido |
+| --- | --- | --- | --- |
+| < 1 ms (uma mesma rede) | 4% | 4% | 4% |
+| 10 ms | 4% | 4% | 19% |
+| 30 ms | 4% | 8% | 57% |
+| 80 ms | 2% | 56% | 73% |
+
+- **Com 1 Gbit/s**, a direta foi de 28% a 88% mais lenta. Uma conexão chegou a no máximo cerca de 30 MB/s, e a mais em um
+  computador mais rápido.
+- **São valores de laboratório** da versão 0.52, com um servidor no meio do caminho entre as pontas e sem outra carga. Se o servidor
+  estiver longe ou ocupado, a direta pode ser mais rápida. Para comparar nas suas próprias linhas, copie um arquivo grande com
+  `procy --path direct` e com `procy --path relay`.
+- **Estabelecer a conexão** leva até cerca de um segundo a mais do que pelo servidor.
+
+Escolha a direta para que os dados não passem pelo servidor, ou porque as pontas estão próximas. Para arquivos grandes em longas
+distâncias, o caminho pelo servidor costuma ser mais rápido. Os túneis de páginas web são sempre diretos.
 
 ## No seu próprio servidor {#on-your-own-server}
 

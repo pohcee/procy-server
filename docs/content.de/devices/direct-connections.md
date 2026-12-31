@@ -2,7 +2,7 @@
 title: "Direkte Verbindungen"
 weight: 28
 slug: direct-connections
-source_hash: 1f4bb6fd2b058af759f68b58d132829c95d19027793a2729e115b7bc59ed21bf
+source_hash: 906ce2b348618046e483f0974906434b5d66777d7b9ea71120a0c69de5c09816
 ---
 {{< toc >}}
 
@@ -305,6 +305,30 @@ Das Paket muss am Gerät erscheinen. Eine Antwort kommt nicht, und das ist richt
 - Die [Tunnelaktivität](/docs/remote-access/tunnel-activity/) zeigt **Direkt** für jede Verbindung eines Tunnels zwischen Geräten
   und von `procy`, die direkt lief. Die beiden Enden melden ihre Bytes, und sie zählen nicht als Datenverkehr Ihrer Organisation.
   Verbindungen von Webseiten werden dort nicht aufgeführt; die Seite des Tunnels zeigt, wie viele Browser verbunden sind.
+
+## Wie schnell es ist {#how-fast-it-is}
+
+Eine direkte Verbindung ist nicht immer die schnellere. Über dieselbe Entfernung überträgt sie große Dateien oft langsamer als
+der Weg über den Server, weil die Verbindungen, die Browser aufbauen können, bei verlorenen Paketen stärker abbremsen.
+
+So viel **langsamer** war direkt als über den Server, bei einer Datei von 100 MB zwischen zwei Geräten mit je 100 Mbit/s:
+
+| Umlaufzeit zwischen den Enden | Keine Pakete verloren | 1 von 10.000 verloren | 1 von 1.000 verloren |
+| --- | --- | --- | --- |
+| < 1 ms (ein Netzwerk) | 4 % | 4 % | 4 % |
+| 10 ms | 4 % | 4 % | 19 % |
+| 30 ms | 4 % | 8 % | 57 % |
+| 80 ms | 2 % | 56 % | 73 % |
+
+- **Mit 1 Gbit/s** war direkt 28 % bis 88 % langsamer. Eine Verbindung erreichte höchstens etwa 30 MB/s, auf einem schnelleren
+  Computer mehr.
+- **Das sind Laborwerte** der Version 0.52, mit einem sonst unbeschäftigten Server genau in der Mitte zwischen den Enden. Ist der
+  Server weit entfernt oder ausgelastet, kann direkt schneller sein. Zum Vergleich auf Ihren eigenen Leitungen kopieren Sie eine
+  große Datei mit `procy --path direct` und mit `procy --path relay`.
+- **Der Aufbau der Verbindung** dauert bis zu etwa eine Sekunde länger als über den Server.
+
+Wählen Sie direkt, damit die Daten nicht über den Server laufen, oder weil die Enden nah beieinander sind. Für große Dateien über
+weite Entfernungen ist der Weg über den Server meist schneller. Tunnel von Webseiten sind immer direkt.
 
 ## Auf Ihrem eigenen Server {#on-your-own-server}
 

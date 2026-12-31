@@ -2,7 +2,7 @@
 title: "Conexiones directas"
 weight: 28
 slug: direct-connections
-source_hash: 1f4bb6fd2b058af759f68b58d132829c95d19027793a2729e115b7bc59ed21bf
+source_hash: 906ce2b348618046e483f0974906434b5d66777d7b9ea71120a0c69de5c09816
 ---
 {{< toc >}}
 
@@ -306,6 +306,31 @@ El paquete debe aparecer en el dispositivo. No hay respuesta, y así debe ser.
   dispositivos y de `procy` que fue directamente. Los dos extremos informan de sus bytes, y no cuentan como tráfico de tu
   organización. Las conexiones desde páginas web no aparecen ahí; la página del túnel muestra cuántos navegadores están
   conectados.
+
+## Qué velocidad alcanza {#how-fast-it-is}
+
+Una conexión directa no siempre es la más rápida. A la misma distancia, suele transferir archivos grandes más despacio que el
+camino por el servidor, porque las conexiones que pueden crear los navegadores frenan más cuando se pierden paquetes.
+
+Esto es cuánto **más lenta** fue la conexión directa que por el servidor, con un archivo de 100 MB entre dos dispositivos con
+100 Mbit/s cada uno:
+
+| Ida y vuelta entre los extremos | Sin paquetes perdidos | 1 de cada 10 000 perdido | 1 de cada 1000 perdido |
+| --- | --- | --- | --- |
+| < 1 ms (una misma red) | 4 % | 4 % | 4 % |
+| 10 ms | 4 % | 4 % | 19 % |
+| 30 ms | 4 % | 8 % | 57 % |
+| 80 ms | 2 % | 56 % | 73 % |
+
+- **Con 1 Gbit/s**, la directa fue entre un 28 % y un 88 % más lenta. Una conexión alcanzó como máximo unos 30 MB/s, y más en un
+  ordenador más rápido.
+- **Son valores de laboratorio** de la versión 0.52, con un servidor a medio camino entre los extremos y sin más trabajo. Si el
+  servidor está lejos u ocupado, la directa puede ser más rápida. Para comparar en tus propias líneas, copia un archivo grande
+  con `procy --path direct` y con `procy --path relay`.
+- **Establecer la conexión** tarda hasta un segundo más, aproximadamente, que por el servidor.
+
+Elige la directa para que los datos no pasen por el servidor, o porque los extremos están cerca. Para archivos grandes a larga
+distancia, el camino por el servidor suele ser más rápido. Los túneles desde páginas web son siempre directos.
 
 ## En tu propio servidor {#on-your-own-server}
 

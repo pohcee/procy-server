@@ -2,7 +2,7 @@
 title: "Connexions directes"
 weight: 28
 slug: direct-connections
-source_hash: 1f4bb6fd2b058af759f68b58d132829c95d19027793a2729e115b7bc59ed21bf
+source_hash: 906ce2b348618046e483f0974906434b5d66777d7b9ea71120a0c69de5c09816
 ---
 {{< toc >}}
 
@@ -308,6 +308,33 @@ Le paquet doit apparaître sur l’appareil. Il n’y a pas de réponse, et c’
   appareils et de `procy` qui est passée en direct. Les deux extrémités en signalent les octets, qui ne comptent pas comme trafic
   de votre organisation. Les connexions depuis des pages web n’y figurent pas ; la page du tunnel indique combien de navigateurs
   sont connectés.
+
+## Quelle vitesse attendre {#how-fast-it-is}
+
+Une connexion directe n’est pas toujours la plus rapide. À distance égale, elle transfère souvent les gros fichiers plus lentement
+que le passage par le serveur, car les connexions que les navigateurs peuvent établir ralentissent davantage quand des paquets se
+perdent.
+
+Voici de combien la connexion directe était **plus lente** que par le serveur, pour un fichier de 100 Mo entre deux appareils
+disposant chacun de 100 Mbit/s :
+
+| Aller-retour entre les extrémités | Aucun paquet perdu | 1 sur 10 000 perdu | 1 sur 1 000 perdu |
+| --- | --- | --- | --- |
+| < 1 ms (un même réseau) | 4 % | 4 % | 4 % |
+| 10 ms | 4 % | 4 % | 19 % |
+| 30 ms | 4 % | 8 % | 57 % |
+| 80 ms | 2 % | 56 % | 73 % |
+
+- **Avec 1 Gbit/s**, la connexion directe était de 28 % à 88 % plus lente. Une connexion atteignait au plus environ 30 Mo/s, et
+  davantage sur un ordinateur plus rapide.
+- **Ce sont des valeurs de laboratoire** de la version 0.52, avec un serveur à mi-chemin entre les extrémités et sans autre
+  charge. Si le serveur est loin ou occupé, la connexion directe peut être plus rapide. Pour comparer sur vos propres lignes,
+  copiez un gros fichier avec `procy --path direct` et avec `procy --path relay`.
+- **L’établissement de la connexion** prend jusqu’à une seconde environ de plus que par le serveur.
+
+Choisissez la connexion directe pour que les données ne passent pas par le serveur, ou parce que les extrémités sont proches. Pour
+de gros fichiers sur de longues distances, le passage par le serveur est généralement plus rapide. Les tunnels depuis des pages web
+sont toujours directs.
 
 ## Sur votre propre serveur {#on-your-own-server}
 
