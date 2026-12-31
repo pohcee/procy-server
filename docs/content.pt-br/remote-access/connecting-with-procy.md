@@ -2,7 +2,7 @@
 title: "Conectar-se com o procy: SSH, RDP e encaminhamento de portas"
 weight: 9
 slug: connecting-with-procy
-source_hash: eaa10135c196b2f04307f8f653d2d0ed6be7608002ef8eb83d92d0aebb9b7c8c
+source_hash: 5df833705cfd6e45d75c5c52bd65c2b5c6b0b8910d1ce9ae433e27ba362095a5
 ---
 {{< toc >}}
 
@@ -80,6 +80,33 @@ O `procy rdp` escuta em uma porta local livre, abre nela o seu aplicativo de ár
 
 `procy rsync` e `procy sshfs` estão disponíveis no Linux e no macOS.
 
+## Direto para o dispositivo {#straight-to-the-device}
+
+Normalmente os dados passam pelo servidor Procy, criptografados até o dispositivo. Eles também podem ir direto do seu computador para o dispositivo, sem o servidor no meio, criptografados com as mesmas chaves. Muitas vezes isso é mais rápido, principalmente em cópias grandes, e não conta como tráfego da sua organização:
+
+```shell
+procy scp --path direct-first backup.tar web-01:/srv/
+procy --path direct forward web-01 8443
+export PROCY_PATH=direct-first
+```
+
+| `--path` | O que faz |
+| --- | --- |
+| `relay` | Pelo servidor Procy. |
+| `direct-first` | Direto onde as redes permitem; caso contrário, pelo servidor. |
+| `direct` | Somente direto. Se isso não for possível, o `procy` para com o código de saída 5 depois de no máximo 15 segundos. |
+
+* Com `direct-first`, a primeira conexão espera até 4 segundos pelo caminho direto. Depois de uma falha, as conexões com esse dispositivo passam pelo servidor durante 2 minutos, sem tentar.
+* Funciona com `ssh`, `scp`, `rsync`, `sshfs`, `rdp`, `forward` e `connect`. Coloque `--path` antes das outras opções, ou antes do comando. `PROCY_PATH` define isso para todos os comandos.
+* Sem nenhum dos dois, vale a escolha da sua organização: **Configurações → Organização → Conexões diretas → Conexões das pessoas**, ou `procy direct path` para administradores. É `relay`, a menos que um administrador tenha mudado. É um padrão, e não uma regra: um comando pode escolher outro caminho, e um `procy` anterior à 1.17.0 sempre passa pelo servidor.
+* A primeira linha de um comando diz por qual caminho ele foi.
+* Precisa do `procy` 1.17.0, e da versão 0.52.0 do cliente Procy do dispositivo e de um servidor que você mesmo hospeda. A conexão precisa ser uma das criptografadas até o dispositivo.
+* O seu acesso conta como sempre: o servidor apresenta as duas pontas, e uma conexão direta termina quando o seu login ou o seu acesso termina.
+* Uma conexão direta [continua depois de uma interrupção](#connections-that-go-on-after-a-break) como as outras: diretamente de novo ou, com `direct-first`, pelo servidor se não houver mais um caminho direto.
+* O `procy mount` sempre passa pelo servidor, que entra no dispositivo por ele.
+
+O que as redes precisam permitir está em [conexões diretas](/docs/devices/direct-connections/#what-the-network-must-allow).
+
 ## A sua própria configuração SSH {#your-own-ssh-configuration}
 
 `procy connect --stdio DEVICE [HOST:]PORT` conecta a sua entrada e saída padrão à porta do dispositivo. Use-o como `ProxyCommand`, por exemplo em `~/.ssh/config`:
@@ -104,8 +131,9 @@ O `procy connect` termina com um destes códigos de saída:
 | `2` | o servidor ou o dispositivo recusou a conexão; o `procy` não tenta outro caminho |
 | `3` | o servidor Procy é antigo demais para isso (veja [servidores mais antigos](#older-servers-and-devices)) |
 | `4` | `--end-to-end` foi informado, e a conexão não seria criptografada até o dispositivo |
+| `5` | `--path direct` foi informado, e não há conexão direta |
 
-`procy ssh`, `scp`, `rsync` e `sshfs` param com os mesmos códigos `2` e `4` quando não conseguem se conectar; caso contrário, terminam com o código do `ssh`, `scp`, `rsync` ou `sshfs`.
+`procy ssh`, `scp`, `rsync` e `sshfs` param com os mesmos códigos `2`, `4` e `5` quando não conseguem se conectar; caso contrário, terminam com o código do `ssh`, `scp`, `rsync` ou `sshfs`.
 
 ## Quando o servidor ou o dispositivo fica indisponível por um momento {#when-the-server-or-the-device-is-away-for-a-moment}
 
@@ -213,4 +241,4 @@ Com um [token de API](/docs/api-and-cli/api-authentication/) em vez de um login,
 
 * Cada conexão é uma conexão HTTPS (um WebSocket) com o servidor. No Procy hospedado, o balanceador de carga a encerra após 24 horas; o `procy forward` continua escutando, e a próxima conexão é uma nova.
 * Somente TCP. Para UDP, use um [túnel de porta](/docs/remote-access/managing-tunnels/), onde a sua organização permitir portas públicas.
-* O seu computador precisa da porta 443 de saída até o servidor Procy, e nada mais. Veja os [requisitos de rede](/docs/hosted/network-requirements/).
+* O seu computador precisa da porta 443 de saída até o servidor Procy, e nada mais, a menos que os dados vão [direto para o dispositivo](#straight-to-the-device). Veja os [requisitos de rede](/docs/hosted/network-requirements/).

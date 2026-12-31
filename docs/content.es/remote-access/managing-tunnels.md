@@ -2,21 +2,23 @@
 title: "Gestionar túneles"
 weight: 10
 slug: managing-tunnels
-source_hash: d974a14943db890c085336adb90ee5e18c5fec96f994cf1063bbe7e1422f4d3f
+source_hash: d7f6347659a872ed4c49bec2026ab74263aaedb1bd13dd21c199ebbbb18ff1eb
 ---
 {{< toc >}}
 
 Un túnel lleva a un puerto detrás de un dispositivo, sin VPN y sin abrir ningún puerto en la red del dispositivo. Hay
-dos tipos, que se diferencian en dónde empiezan:
+tres tipos, que se diferencian en dónde empiezan:
 
 | Túnel | Empieza en | Lleva a | Úsalo cuando |
 | --- | --- | --- | --- |
 | **A un dispositivo** | un puerto del servidor de Procy | un puerto en un dispositivo o tras él | SSH, escritorio o web de un dispositivo desde otro equipo |
 | **Entre dispositivos** (beta) | la dirección de un dispositivo | un puerto en otro dispositivo o tras él | una máquina sin Procy usa un servicio remoto |
+| **Desde páginas web** (beta) | el navegador de alguien que usa tu aplicación web | un programa de un dispositivo | tu aplicación usa datos guardados en un dispositivo |
 
 Esta página trata los túneles **a un dispositivo**: cómo crearlos, usarlos y cerrarlos en la interfaz web y a través de
-la API. Para el otro tipo, consulta [túneles entre dispositivos](/docs/remote-access/tunnels-between-devices/). Ambos
-funcionan en Procy alojado y en servidores autoalojados.
+la API. Para los demás, consulta [túneles entre dispositivos](/docs/remote-access/tunnels-between-devices/) y
+[túneles desde páginas web](/docs/devices/direct-connections/#tunnels-from-web-pages). Todos funcionan en Procy alojado y en
+servidores autoalojados.
 
 ![Túneles bajo demanda: el dispositivo se conecta hacia fuera y espera; pides un túnel; el servidor abre un puerto y se
 lo comunica al dispositivo por su conexión existente; te conectas a ese puerto y llegas al puerto del
@@ -34,7 +36,8 @@ puerto 443, y no abren ningún puerto en el servidor. Usa un túnel de puerto cu
 conectarse, o para UDP, y solo donde tu organización permita puertos públicos.
 {{< /hint >}}
 
-La página **Túneles** enumera ambos tipos. Su **Mapa** muestra tus dispositivos con sus túneles a un dispositivo. El
+La página **Túneles** enumera todos los tipos. Su **Mapa** muestra tus dispositivos con sus túneles. Los datos que van
+[directamente](/docs/devices/direct-connections/), sin el servidor de Procy, son una línea recta entre los dos extremos. El
 mapa, y la opción **Unidades** de la lista, también muestran las [unidades conectadas](/docs/remote-access/drives/), y
 las [unidades en la nube y copias](/docs/remote-access/cloud-storage/#the-tunnels-page), de cada dispositivo.
 

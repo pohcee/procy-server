@@ -2,7 +2,7 @@
 title: "Activité des tunnels : qui s’est connecté, d’où"
 weight: 60
 slug: tunnel-activity
-source_hash: 389b11e9ae4af94be4a3cd0b2c926c2ac86c92b8de27fd0ea2c416d09d3e5843
+source_hash: a28cd848a9c943a9fa6ad485c114a73aeaa7ba0e3e85d589d59921babbbe9f87
 ---
 {{< toc >}}
 
@@ -17,6 +17,7 @@ Le serveur qui détient un tunnel enregistre chaque tentative de l’utiliser :
 * **Tunnels via le navigateur** (RDP, VNC et HTTP via le proxy des tunnels) : une entrée par connexion au proxy, avec l’adresse réelle du navigateur.
 * **Connexions via procy** (`procy forward`, `procy connect` et les commandes construites sur eux) : une entrée par connexion, avec le protocole `connect`, le nom d’utilisateur de la personne, sans port public ni tunnel.
 * **Connexions via des [tunnels entre appareils](/docs/remote-access/tunnels-between-devices/)** (bêta) : une entrée par connexion, avec le protocole `door`. L’appareil est l’appareil d’entrée, `tunnel_id` est l’id du tunnel, `remote` nomme la cible et l’appareil de sortie, et `source_ip` est la machine du réseau de l’appareil d’entrée. `encryption` `device` signifie chiffré de l’appareil d’entrée jusqu’à l’appareil de sortie.
+* **Les [connexions directes](/docs/devices/direct-connections/)** (bêta) entre appareils et de `procy` sont des entrées comme les autres, et l’interface web affiche **Direct** à la place du serveur. Le serveur a mis les deux extrémités en relation sans transporter les données, et les octets ne comptent pas comme trafic de votre organisation. Les connexions depuis des pages web vers un programme d’un appareil ne sont pas enregistrées ici.
 * **Les tentatives refusées** sont regroupées : toutes les tentatives d’une adresse sur un tunnel en une minute forment une seule entrée, avec le nombre de tentatives. Un balayage de ports ne peut pas inonder le journal.
 
 Chaque entrée comporte :
@@ -29,11 +30,12 @@ Chaque entrée comporte :
 | `local_port`, `remote` | le port public du tunnel sur le serveur (0 pour `connect` et `door`) et sa cible côté appareil |
 | `username` | qui l’a ouvert à partir d’une session Procy (`procy`, un terminal dans le navigateur, un lecteur) ; vide pour un port public |
 | `encryption` | `device` : chiffré jusqu’à l’appareil ; `server` : lisible sur le serveur ; vide pour un port public |
+| `path` | `direct` : les données sont passées [directement entre les deux extrémités](/docs/devices/direct-connections/) ; vide : par le serveur |
 | `node_id` | le serveur qui l’a transportée (dans un cluster) |
 | `source_ip`, `source_port` | la provenance de la connexion (le port vaut 0 pour les refus regroupés) |
 | `status`, `reason`, `attempts` | le résultat et, pour un refus ou un échec, la raison |
 | `started_at`, `ended_at` | quand elle a commencé et s’est terminée (`null` tant qu’elle est ouverte) |
-| `bytes_to_device`, `bytes_to_user` | ce qu’elle a transporté dans chaque sens |
+| `bytes_to_device`, `bytes_to_user` | ce qu’elle a transporté dans chaque sens ; pour les connexions directes, selon ce qu’indiquent les deux extrémités |
 | `state` | `active`, `closed` ou `lost` |
 | `source_familiar` | si l’adresse s’est connectée récemment à votre organisation |
 

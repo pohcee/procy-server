@@ -2,7 +2,7 @@
 title: "Postgres und Cluster (Vorschau)"
 weight: 60
 slug: postgres
-source_hash: 4ff668a3b3a616d4fa77bb22f6c4e022e269aaeea5ecb5fd059a305e72bb7bbf
+source_hash: 59d229e863dce55e00b25760e45a42fd429e7e61265d1507aed0927edc4401e6
 ---
 {{< toc >}}
 
@@ -130,6 +130,33 @@ Geräterolle auf `device_access_policies(text)` und `device_access_gating(text, 
 `rportd migrate` erteilt: Geräteprozesse lesen darüber, welche Geräte eine Genehmigung brauchen, um ihnen öffentliche Ports zu
 verweigern, und halten fest, welchen genehmigungspflichtigen Client-Gruppen jedes Gerät beim Verbinden entspricht. Bis dahin
 verweigert der Server das Einschalten von Zugriffsanfragen.
+
+### Upgrade auf 0.52 {#upgrading-to-052}
+
+0.52 fügt [direkte Verbindungen](/docs/devices/direct-connections/) hinzu. `rportd migrate` fügt die Tabellen `direct_connections`,
+`direct_devices` und `direct_reports` hinzu, die Spalte `path` zu `doors` und zu `tunnel_connections` sowie eine neue Version von
+`ingest_tunnel_connections`. Die Geräterolle braucht Rechte auf zwei neue Funktionen, `device_entry_doors_path(text, text)` und
+`device_door_path(text, text)`: Führen Sie den Befehl wie immer mit `--grant-device-to` aus.
+
+Aktualisieren Sie zuerst die Geräteprozesse. Solange nicht jeder Knoten 0.52 ausführt, schickt ein Knoten mit einer älteren Version die
+Verbindungen von Tunneln zwischen Geräten über den Server und die eines Tunnels, der nur direkt läuft, gar nicht. Direkte Verbindungen
+brauchen `stun_servers` im [Abschnitt `[direct]`](/docs/devices/direct-connections/#on-your-own-server) jedes Knotens.
+
+### Zurück von 0.52 auf 0.51 {#going-back-from-052-to-051}
+
+Ein Geräteprozess mit 0.51 verweigert den Start, solange seine Datenbankrolle Funktionen ausführen darf, die er nicht kennt, mit
+einer Meldung, die sie nennt. Entziehen Sie diese Rechte, bevor der erste Knoten zurückgeht, als Eigentümer der Funktionen oder als
+Superuser. Setzen Sie den Namen Ihrer Geräterolle anstelle von `procy_device` ein:
+
+```sql
+REVOKE EXECUTE ON FUNCTION device_entry_doors_path(text, text), device_door_path(text, text) FROM procy_device;
+```
+
+Stellen Sie dann die alte Version auf einem Knoten nach dem anderen ein. Um wieder vorwärtszugehen, führen Sie `rportd migrate` mit
+`--grant-device-to` aus.
+
+Tunnel, die direkt laufen, wenn möglich, laufen dann über den Server. Tunnel, die nur direkt laufen, und die von Webseiten hören auf.
+Die Einstellungen bleiben erhalten und funktionieren wieder, wenn Sie zurück auf 0.52 sind.
 
 ### Upgrade auf 0.50 {#upgrading-to-050}
 

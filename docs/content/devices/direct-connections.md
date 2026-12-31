@@ -253,10 +253,10 @@ forwarded port is reached from outside, and whether the program takes connection
 | --- | --- |
 | **Ready** | Most browsers, computers and devices get through |
 | **Depends on the network** | It depends on the network at the other end. A forwarded port solves it |
-| **UDP is blocked** | The device got no answer over UDP from the internet. Others in the same network may still reach it |
+| **UDP is blocked at …** | The device got no answer over UDP from the internet. Others in the same network may still reach it |
 | **The forwarded port isn't reached** | The rule on the router, or a firewall |
 | **The program doesn't answer** | Nothing takes connections at the tunnel's port |
-| **Not known** | The check itself failed, or there was none yet. Try again |
+| **Not known**, **Not checked yet** | The check itself failed, or there was none yet. Try again |
 
 The page also names a device that is offline, needs an update or doesn't allow direct connections.
 
@@ -296,7 +296,7 @@ The packet must show up at the device. There is no answer, and that is right.
 
 ## On your own server
 
-Server 0.52.0 has direct connections. For devices and people outside one network, it needs STUN servers in `rportd.conf`:
+Server 0.52.0 has direct connections. Unless all devices and people are in one network, it needs STUN servers in `rportd.conf`:
 
 ```toml
 [direct]
@@ -342,7 +342,7 @@ to the program. It answers with JSON such as
 With `no_direct_connection`, `detail` says what is probably in the way, as far as that can be told: UDP is blocked at the browser's end
 (`browser_udp`), at the device's (`device_udp`) or at both (`both_udp`), or the routers are too strict (`no_path`).
 
-**From your own server**, the [API](https://procy.sh/docs/api/) has the check of a device. It takes a user or an API token with the
+**From your application's server**, the [API](https://procy.sh/docs/api/) has the check of a device. It takes a user or an API token with the
 **tunnels** permission:
 
 ```sh

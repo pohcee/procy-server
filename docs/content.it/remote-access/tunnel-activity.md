@@ -2,7 +2,7 @@
 title: "Attività dei tunnel"
 weight: 60
 slug: tunnel-activity
-source_hash: 389b11e9ae4af94be4a3cd0b2c926c2ac86c92b8de27fd0ea2c416d09d3e5843
+source_hash: a28cd848a9c943a9fa6ad485c114a73aeaa7ba0e3e85d589d59921babbbe9f87
 ---
 {{< toc >}}
 
@@ -17,6 +17,7 @@ Il server che gestisce un tunnel registra ogni tentativo di usarlo:
 * **Tunnel attraverso il browser** (RDP, VNC e HTTP attraverso il proxy dei tunnel): una voce per connessione al proxy, con l’indirizzo reale del browser.
 * **Connessioni tramite procy** (`procy forward`, `procy connect` e i comandi basati su di essi): una voce per connessione, con il protocollo `connect`, il nome utente della persona, nessuna porta pubblica e nessun tunnel.
 * **Connessioni attraverso [tunnel tra dispositivi](/docs/remote-access/tunnels-between-devices/)** (beta): una voce per connessione, con il protocollo `door`. Il dispositivo è il dispositivo di ingresso, `tunnel_id` è l’id del tunnel, `remote` indica la destinazione e il dispositivo di uscita, e `source_ip` è la macchina della rete del dispositivo di ingresso. `encryption` `device` significa cifrata dal dispositivo di ingresso al dispositivo di uscita.
+* **Le [connessioni dirette](/docs/devices/direct-connections/)** (beta) tra dispositivi e di `procy` sono voci come le altre, e l’interfaccia web mostra **Diretto** al posto del server. Il server ha messo in contatto i due capi ma non ha trasportato i dati, e i byte non contano come traffico della tua organizzazione. Le connessioni dalle pagine web a un programma su un dispositivo non vengono registrate qui.
 * **I tentativi negati** vengono raggruppati: tutti i tentativi di un indirizzo su un tunnel entro un minuto formano una sola voce, con il numero di tentativi. Una scansione delle porte non può inondare il registro.
 
 Ogni voce contiene:
@@ -29,11 +30,12 @@ Ogni voce contiene:
 | `local_port`, `remote` | la porta pubblica del tunnel sul server (0 per `connect` e `door`) e la sua destinazione dal lato del dispositivo |
 | `username` | chi l’ha aperta tramite un accesso (`procy`, un terminale nel browser, un’unità); vuoto per una porta pubblica |
 | `encryption` | `device`: cifrata fino al dispositivo; `server`: leggibile sul server; vuoto per una porta pubblica |
+| `path` | `direct`: i dati sono andati [direttamente tra i due capi](/docs/devices/direct-connections/); vuoto: tramite il server |
 | `node_id` | il server che l’ha trasportata (in un cluster) |
 | `source_ip`, `source_port` | da dove proveniva la connessione (la porta è 0 per i rifiuti raggruppati) |
 | `status`, `reason`, `attempts` | l’esito e, per un rifiuto o un errore, il motivo |
 | `started_at`, `ended_at` | quando è iniziata e terminata (`null` mentre è aperta) |
-| `bytes_to_device`, `bytes_to_user` | quanto ha trasportato in ciascuna direzione |
+| `bytes_to_device`, `bytes_to_user` | quanto ha trasportato in ciascuna direzione; per le connessioni dirette, secondo quanto riferiscono i due capi |
 | `state` | `active`, `closed` o `lost` |
 | `source_familiar` | se dall’indirizzo è stato effettuato di recente un accesso alla tua organizzazione |
 

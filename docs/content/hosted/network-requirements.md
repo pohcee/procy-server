@@ -86,7 +86,7 @@ device, and not through Procy. They are optional, and off unless an administrato
 
 | Destination | Port | Why |
 | --- | --- | --- |
-| `us-central1.connect.procy.sh`, `us-east1.connect.procy.sh` | UDP 3478 | Learning the own outside address (STUN). Carries no data. |
+| `us-central1.connect.procy.sh`, `us-east1.connect.procy.sh` | UDP 3478 | Learning its outside address (STUN). Carries no data. |
 | the other end, so any address | UDP, any port | The connection itself, encrypted from end to end. |
 
 Where this isn't allowed, or the routers at both ends are strict, one UDP port can be

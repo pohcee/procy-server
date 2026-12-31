@@ -2,7 +2,7 @@
 title: "Netzwerkanforderungen und Firewall-Regeln"
 weight: 60
 slug: network-requirements
-source_hash: a3b55fc20e2f457137b6e3596c80673982c03754e691692638e56dd3783458c9
+source_hash: 7f59239a2a6d1921228f3b74918d8efec93ae3f7e55a4928eb04472dc025a9f3
 ---
 {{< toc >}}
 
@@ -11,8 +11,8 @@ muss. Sie richtet sich an die IT- und Netzwerkadministratoren der Standorte, an 
 Wenn Sie einen eigenen Procy-Server betreiben, gelten dieselben Regeln mit den Namen und Ports Ihres eigenen Servers.
 
 Alle Verbindungen sind **ausgehend** aus Ihrem Netzwerk. Procy braucht auf Ihrer Seite nie einen eingehenden Port oder eine
-Portweiterleitung: Das Gerät baut die Verbindung nach außen auf und hält sie offen. Die eine Ausnahme ist freiwillig: Eine Webanwendung, die
-[Direktverbindungen](/docs/devices/direct-connections/) nutzt, kann Sie bitten, einen UDP-Port an ein Gerät weiterzuleiten.
+Portweiterleitung: Das Gerät baut die Verbindung nach außen auf und hält sie offen. Die eine Ausnahme ist freiwillig: Für
+[direkte Verbindungen](/docs/devices/direct-connections/) kann ein Standort mit einem strengen Router einen UDP-Port an ein Gerät weiterleiten.
 
 ## Geräte (der Procy-Client) {#devices-the-procy-client}
 
@@ -80,6 +80,21 @@ Port-Tunnel erfordert.
 
 Hier geht es um die Computer der Benutzer. Die Geräte selbst verbinden sich weiterhin wie
 [oben](#devices-the-procy-client) beschrieben über Port 80 oder 443.
+
+## Direkte Verbindungen {#direct-connections}
+
+[Direkte Verbindungen](/docs/devices/direct-connections/) laufen direkt zwischen zwei Geräten oder zwischen dem Computer oder Browser
+einer Person und einem Gerät, nicht über Procy. Sie sind freiwillig und aus, solange kein Administrator Ihrer Organisation sie für einen
+Tunnel oder für `procy` einschaltet. Beide Enden brauchen dann zusätzlich, ausgehend:
+
+| Ziel | Port | Zweck |
+| --- | --- | --- |
+| `us-central1.connect.procy.sh`, `us-east1.connect.procy.sh` | UDP 3478 | Die eigene Außenadresse erfahren (STUN). Überträgt keine Daten. |
+| das andere Ende, also jede Adresse | UDP, jeder Port | Die Verbindung selbst, durchgehend verschlüsselt. |
+
+Wo das nicht erlaubt ist oder die Router an beiden Enden streng sind, kann ein UDP-Port
+[an das Gerät weitergeleitet](/docs/devices/direct-connections/#forward-a-port) werden. Ohne direkten Weg können Tunnel zwischen
+Geräten und `procy` wie bisher über Procy laufen.
 
 ## Wenn Ihre Firewall nur IP-Adressen zulässt {#if-your-firewall-allows-ip-addresses-only}
 

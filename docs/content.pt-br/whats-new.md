@@ -2,7 +2,7 @@
 title: "Novidades do Procy"
 weight: 5
 slug: whats-new
-source_hash: 1035c32f6f0711416e2833f49022077a878e2c93224ba3dd998ee988497a549e
+source_hash: b143ab4962c15867f65693b4167d6601d8d587b603b4fa17e3c9b8ca30318db1
 ---
 {{< toc >}}
 
@@ -11,14 +11,20 @@ funcionando com todas as mudanças listadas aqui: quando um recurso precisa de u
 
 ## Dezembro de 2026 {#december-2026}
 
-### Conexões diretas: páginas web direto a um programa em um dispositivo (beta) {#direct-connections-web-pages-straight-to-a-program-on-a-device-beta}
+### Conexões diretas: túneis sem um servidor no meio (beta) {#direct-connections-tunnels-without-a-server-in-between-beta}
 
-As páginas do seu próprio aplicativo web agora podem trocar dados diretamente com um programa em um dispositivo, criptografados
-de ponta a ponta e sem passar por um servidor. O Procy só apresenta o navegador e o dispositivo um ao outro. As configurações do
-dispositivo definem o único programa que pode ser alcançado, e o seu aplicativo assina um passe de curta duração para cada
-navegador. A maioria das redes não precisa de mudanças; nas outras, uma porta UDP pode ser encaminhada para o dispositivo.
-Desativado por padrão. Precisa do cliente do Procy 0.52.0 nos dispositivos, e do servidor 0.52.0 se você mesmo o hospeda. Veja
-[conexões diretas](/docs/devices/direct-connections/).
+Os dados de um túnel agora podem ir direto entre as duas pontas, criptografados de uma à outra, sem passar pelo servidor do Procy.
+O Procy só apresenta as duas pontas uma à outra. Isso funciona para túneis entre dispositivos, para `procy ssh`, `scp`, `rsync`,
+`sshfs`, `rdp` e `forward`, e para um novo tipo de túnel: das páginas do seu próprio aplicativo web até um programa em um dispositivo.
+
+Você escolhe isso para cada túnel e, no caso do `procy`, para a organização ou em um comando: pelo servidor, como sempre,
+diretamente quando possível ou somente diretamente. Tudo é configurado no Procy, e nada nos dispositivos. O mapa mostra as conexões
+diretas como uma linha reta entre as duas pontas, e cada dispositivo pode ser verificado e testado a partir do seu navegador. A
+maioria das redes não precisa de mudanças; nas outras, uma porta UDP pode ser encaminhada para o dispositivo. Nada muda até você
+escolher isso.
+
+Precisa do cliente do Procy 0.52.0 nos dispositivos, do `procy` 1.17.0 no seu computador e do servidor 0.52.0 se você mesmo o
+hospeda. Veja [conexões diretas](/docs/devices/direct-connections/).
 
 ### Menos itens de menu e abas de dispositivo {#fewer-menu-items-and-device-tabs}
 

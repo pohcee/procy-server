@@ -137,8 +137,8 @@ requests on.
 `ingest_tunnel_connections`. The device role needs rights on two new functions, `device_entry_doors_path(text, text)` and
 `device_door_path(text, text)`: run the command with `--grant-device-to`, as always.
 
-Upgrade the device processes first. Until every node runs 0.52, a node before it sends the connections of tunnels between devices
-through the server, and none of a tunnel that goes only directly. Direct connections need `stun_servers` in the
+Upgrade the device processes first. Until every node runs 0.52, a node on an older release sends the connections of tunnels
+between devices through the server. For a tunnel that goes only directly, it takes no connections. Direct connections need `stun_servers` in the
 [`[direct]` section](/docs/devices/direct-connections/#on-your-own-server) of every node.
 
 ### Going back from 0.52 to 0.51

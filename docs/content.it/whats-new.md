@@ -2,7 +2,7 @@
 title: "Novità di Procy"
 weight: 5
 slug: whats-new
-source_hash: 1035c32f6f0711416e2833f49022077a878e2c93224ba3dd998ee988497a549e
+source_hash: b143ab4962c15867f65693b4167d6601d8d587b603b4fa17e3c9b8ca30318db1
 ---
 {{< toc >}}
 
@@ -12,14 +12,19 @@ client più recente, viene indicato.
 
 ## Dicembre 2026 {#december-2026}
 
-### Connessioni dirette: pagine web dritte a un programma su un dispositivo (beta) {#direct-connections-web-pages-straight-to-a-program-on-a-device-beta}
+### Connessioni dirette: tunnel senza un server in mezzo (beta) {#direct-connections-tunnels-without-a-server-in-between-beta}
 
-Le pagine della tua applicazione web possono ora scambiare dati direttamente con un programma su un dispositivo, cifrati da un
-capo all’altro e senza passare da un server. Procy si limita a mettere in contatto il browser e il dispositivo. Le impostazioni
-del dispositivo indicano l’unico programma raggiungibile, e la tua applicazione firma per ogni browser un lasciapassare di breve
-durata. La maggior parte delle reti non richiede modifiche; per le altre si può inoltrare una porta UDP al dispositivo.
-Disattivato per impostazione predefinita. Richiede il client Procy 0.52.0 sui dispositivi, e il server 0.52.0 se lo ospiti tu.
-Vedi [connessioni dirette](/docs/devices/direct-connections/).
+I dati di un tunnel possono ora andare direttamente tra i suoi due capi, cifrati dall’uno all’altro, senza passare dal server Procy.
+Procy si limita a metterli in contatto. Funziona per i tunnel tra dispositivi, per `procy ssh`, `scp`, `rsync`, `sshfs`, `rdp` e
+`forward`, e per un nuovo tipo di tunnel: dalle pagine della tua applicazione web a un programma su un dispositivo.
+
+Lo scegli per ogni tunnel, e per `procy` a livello di organizzazione o in un comando: tramite il server come sempre, direttamente quando
+possibile, oppure solo direttamente. Tutto si imposta in Procy, e niente sui dispositivi. La mappa mostra le connessioni dirette come
+una linea dritta tra i due capi, e ogni dispositivo si può verificare e provare dal tuo browser. La maggior parte delle reti non richiede
+modifiche; per le altre si può inoltrare una porta UDP al dispositivo. Non cambia nulla finché non lo scegli.
+
+Richiede il client Procy 0.52.0 sui dispositivi, `procy` 1.17.0 sul tuo computer, e il server 0.52.0 se lo ospiti tu. Vedi
+[connessioni dirette](/docs/devices/direct-connections/).
 
 ### Meno voci di menu e schede dei dispositivi {#fewer-menu-items-and-device-tabs}
 

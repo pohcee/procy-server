@@ -2,7 +2,7 @@
 title: "トンネルの接続履歴（誰がいつどこから接続したか）"
 weight: 60
 slug: tunnel-activity
-source_hash: 389b11e9ae4af94be4a3cd0b2c926c2ac86c92b8de27fd0ea2c416d09d3e5843
+source_hash: a28cd848a9c943a9fa6ad485c114a73aeaa7ba0e3e85d589d59921babbbe9f87
 ---
 {{< toc >}}
 
@@ -17,6 +17,7 @@ source_hash: 389b11e9ae4af94be4a3cd0b2c926c2ac86c92b8de27fd0ea2c416d09d3e5843
 * **ブラウザー経由のトンネル**（トンネルプロキシ経由のRDP、VNC、HTTP）: プロキシへの接続ごとに1件。ブラウザーの実際のアドレスとともに記録されます。
 * **procyを通じた接続**（`procy forward`、`procy connect` と、それらを基にしたコマンド）: 接続ごとに1件。プロトコルは `connect` で、本人のユーザー名とともに記録され、公開ポートとトンネルはありません。
 * **[デバイス間トンネル](/docs/remote-access/tunnels-between-devices/)を通じた接続**（ベータ版）: 接続ごとに1件。プロトコルは `door` です。デバイスは入口デバイス、`tunnel_id` はトンネルのID、`remote` は接続先と出口デバイス、`source_ip` は入口デバイスのネットワーク上のマシンです。`encryption` が `device` の場合は、入口デバイスから出口デバイスまで暗号化されていることを意味します。
+* デバイス間と `procy` の **[直接接続](/docs/devices/direct-connections/)**（ベータ版）も、ほかと同じくエントリーになります。Webインターフェースでは、サーバーの代わりに **直接** と表示されます。サーバーは両端を引き合わせただけでデータは運んでおらず、そのバイト数は組織の転送量に含まれません。Webページからデバイスのプログラムへの接続は、ここには記録されません。
 * **拒否された試行** はまとめられます。1つのアドレスから1つのトンネルへの1分間の試行がすべて1件になり、試行回数が記録されます。ポートスキャンでログがあふれることはありません。
 
 各エントリーには次の項目があります。
@@ -29,11 +30,12 @@ source_hash: 389b11e9ae4af94be4a3cd0b2c926c2ac86c92b8de27fd0ea2c416d09d3e5843
 | `local_port`、`remote` | サーバー上のトンネルの公開ポート（`connect` と `door` では0）と、デバイス側の接続先 |
 | `username` | サインインを使って開いた人（`procy`、ブラウザーのターミナル、ドライブ）。公開ポートでは空 |
 | `encryption` | `device`: デバイスまで暗号化。`server`: サーバー上で読み取り可能。公開ポートでは空 |
+| `path` | `direct`: データは[両端の間で直接](/docs/devices/direct-connections/)送られました。空: サーバー経由 |
 | `node_id` | 通信を運んだサーバー（クラスターの場合） |
 | `source_ip`、`source_port` | 接続元（まとめられた拒否ではポートは0） |
 | `status`、`reason`、`attempts` | 結果と、拒否または失敗の場合はその理由 |
 | `started_at`、`ended_at` | 開始と終了の日時（開いている間は `null`） |
-| `bytes_to_device`、`bytes_to_user` | それぞれの方向に運んだデータ量 |
+| `bytes_to_device`、`bytes_to_user` | それぞれの方向に運んだデータ量。直接接続では、両端が報告した値 |
 | `state` | `active`、`closed`、`lost` のいずれか |
 | `source_familiar` | そのアドレスから最近、組織へのサインインがあったかどうか |
 

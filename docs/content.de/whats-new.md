@@ -2,7 +2,7 @@
 title: "Neuigkeiten in Procy"
 weight: 5
 slug: whats-new
-source_hash: 1035c32f6f0711416e2833f49022077a878e2c93224ba3dd998ee988497a549e
+source_hash: b143ab4962c15867f65693b4167d6601d8d587b603b4fa17e3c9b8ca30318db1
 ---
 {{< toc >}}
 
@@ -12,14 +12,21 @@ steht das dabei.
 
 ## Dezember 2026 {#december-2026}
 
-### Direktverbindungen: Webseiten direkt zu einem Programm auf einem Gerät (Beta) {#direct-connections-web-pages-straight-to-a-program-on-a-device-beta}
+### Direkte Verbindungen: Tunnel ohne Server dazwischen (Beta) {#direct-connections-tunnels-without-a-server-in-between-beta}
 
-Die Seiten Ihrer eigenen Webanwendung können jetzt Daten direkt mit einem Programm auf einem Gerät austauschen, durchgehend
-verschlüsselt und nicht über einen Server. Procy macht Browser und Gerät nur miteinander bekannt. Die Einstellungen des
-Geräts nennen das eine Programm, das erreichbar ist, und Ihre Anwendung signiert für jeden Browser einen kurzlebigen Ausweis.
-Die meisten Netzwerke brauchen keine Änderung, bei den anderen kann ein UDP-Port an das Gerät weitergeleitet werden. In der
-Voreinstellung aus. Nötig sind der Procy-Client 0.52.0 auf den Geräten und Server 0.52.0, wenn Sie ihn selbst betreiben.
-Siehe [Direktverbindungen](/docs/devices/direct-connections/).
+Die Daten eines Tunnels können jetzt direkt zwischen seinen beiden Enden laufen, vom einen zum anderen verschlüsselt und nicht
+über den Procy-Server. Procy macht die beiden nur miteinander bekannt. Das funktioniert für Tunnel zwischen Geräten, für
+`procy ssh`, `scp`, `rsync`, `sshfs`, `rdp` und `forward` und für eine neue Art von Tunnel: von den Seiten Ihrer eigenen
+Webanwendung zu einem Programm auf einem Gerät.
+
+Sie wählen es für jeden Tunnel, und für `procy` für die Organisation oder in einem Befehl: wie bisher über den Server, direkt,
+wenn möglich, oder nur direkt. Alles wird in Procy eingestellt, nichts auf den Geräten. Die Karte zeigt direkte Verbindungen als
+gerade Linie zwischen den beiden Enden, und jedes Gerät lässt sich von Ihrem Browser aus prüfen und testen. Die meisten Netzwerke
+brauchen keine Änderung, bei den anderen kann ein UDP-Port an das Gerät weitergeleitet werden. Solange Sie es nicht wählen,
+ändert sich nichts.
+
+Nötig sind der Procy-Client 0.52.0 auf den Geräten, `procy` 1.17.0 auf Ihrem Computer und Server 0.52.0, wenn Sie ihn selbst
+betreiben. Siehe [direkte Verbindungen](/docs/devices/direct-connections/).
 
 ### Weniger Menüpunkte und Geräte-Tabs {#fewer-menu-items-and-device-tabs}
 

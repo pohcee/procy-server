@@ -2,7 +2,7 @@
 title: "Den Server feinabstimmen"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: ccb882b55e657703e5dc27484042339d3a9dbaa180997f24f9008d9a70191843
+source_hash: 206e4e39099d0489a783f5d95ddea898e4f5030d3c42a496ef00332037e96784
 ---
 {{< toc >}}
 
@@ -139,6 +139,11 @@ Die anderen Einstellungen sind ihre Grenzen. Dies sind die Standardwerte:
 * Ausgeschaltet lehnt der Server ihre Verbindungen ab, und die API `/doors` antwortet mit `404`. Die angelegten Tunnel bleiben erhalten.
 
 Verwenden Sie in einem Cluster auf jedem Knoten dieselben Einstellungen.
+
+## Direkte Verbindungen {#direct-connections}
+
+Für [direkte Verbindungen](/docs/devices/direct-connections/) (ab Version 0.52.0) nennen Sie STUN-Server unter `[direct]`; dieser
+Server kann selbst einer sein. Siehe [Auf Ihrem eigenen Server](/docs/devices/direct-connections/#on-your-own-server).
 
 ## Cloud-Speicher {#cloud-storage}
 

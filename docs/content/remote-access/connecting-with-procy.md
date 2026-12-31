@@ -118,6 +118,7 @@ export PROCY_PATH=direct-first
   command. `PROCY_PATH` sets it for all commands.
 * Without either, your organization's choice applies: **Settings → Organization → Direct connections → People's
   connections**, or `procy direct path` for administrators. It is `relay` unless an administrator changed it.
+  It is a default and not a rule: a command can choose another way, and a `procy` before 1.17.0 always goes through the server.
 * The first line of a command says which way it went.
 * It needs `procy` 1.17.0, and 0.52.0 of the device's Procy client and of a server you host yourself. The connection must be one that
   is encrypted to the device.

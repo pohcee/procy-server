@@ -2,7 +2,7 @@
 title: "Conectarse con procy"
 weight: 9
 slug: connecting-with-procy
-source_hash: eaa10135c196b2f04307f8f653d2d0ed6be7608002ef8eb83d92d0aebb9b7c8c
+source_hash: 5df833705cfd6e45d75c5c52bd65c2b5c6b0b8910d1ce9ae433e27ba362095a5
 ---
 {{< toc >}}
 
@@ -96,6 +96,43 @@ cómo añadirlo (Configuración → Sistema → Características opcionales → 
 
 `procy rsync` y `procy sshfs` están disponibles en Linux y macOS.
 
+## Directamente al dispositivo {#straight-to-the-device}
+
+Normalmente los datos pasan por el servidor de Procy, cifrados hasta el dispositivo. También pueden ir directamente de tu equipo
+al dispositivo, sin el servidor en medio, cifrados con las mismas claves. Suele ser más rápido, sobre todo en copias grandes, y no
+cuenta como tráfico de tu organización:
+
+```shell
+procy scp --path direct-first backup.tar web-01:/srv/
+procy --path direct forward web-01 8443
+export PROCY_PATH=direct-first
+```
+
+| `--path` | Qué hace |
+| --- | --- |
+| `relay` | A través del servidor de Procy. |
+| `direct-first` | Directamente donde las redes lo permiten; si no, a través del servidor. |
+| `direct` | Solo directamente. Si no es posible, `procy` se detiene con el código de salida 5 tras 15 segundos como máximo. |
+
+* Con `direct-first`, la primera conexión espera hasta 4 segundos a la vía directa. Tras un fallo, las conexiones a ese
+  dispositivo pasan por el servidor durante 2 minutos sin intentarlo.
+* Funciona con `ssh`, `scp`, `rsync`, `sshfs`, `rdp`, `forward` y `connect`. Pon `--path` el primero entre las opciones, o
+  antes del comando. `PROCY_PATH` lo define para todos los comandos.
+* Sin ninguno de los dos, se aplica lo que eligió tu organización: **Ajustes → Organización → Conexiones directas →
+  Conexiones de las personas**, o `procy direct path` para los administradores. Es `relay` salvo que un administrador lo haya
+  cambiado. Es un valor predeterminado y no una regla: un comando puede elegir otro camino, y un `procy` anterior a 1.17.0 siempre
+  pasa por el servidor.
+* La primera línea de un comando dice por qué vía fue.
+* Necesita `procy` 1.17.0, y la versión 0.52.0 del cliente de Procy del dispositivo y del servidor si lo alojas tú. La conexión
+  tiene que ser de las que van cifradas hasta el dispositivo.
+* Tu acceso cuenta como siempre: el servidor pone en contacto a los dos extremos, y una conexión directa termina cuando termina
+  tu sesión o tu acceso.
+* Una conexión directa [continúa tras una interrupción](#connections-that-go-on-after-a-break) como las demás: de nuevo
+  directamente o, con `direct-first`, a través del servidor si ya no hay vía directa.
+* `procy mount` siempre pasa por el servidor, que inicia sesión en el dispositivo por él.
+
+Lo que deben permitir las redes está en [conexiones directas](/docs/devices/direct-connections/#what-the-network-must-allow).
+
 ## Tu propia configuración de SSH {#your-own-ssh-configuration}
 
 `procy connect --stdio DEVICE [HOST:]PORT` conecta su entrada y salida estándar con el puerto del dispositivo. Úsalo
@@ -123,8 +160,9 @@ túneles](/docs/remote-access/tunnel-activity/).
 | `2` | el servidor o el dispositivo rechazó la conexión; `procy` no intenta otra vía |
 | `3` | el servidor de Procy es demasiado antiguo para esto (consulta [servidores más antiguos](#older-servers-and-devices)) |
 | `4` | se indicó `--end-to-end` y la conexión no iría cifrada hasta el dispositivo |
+| `5` | se indicó `--path direct` y no hay conexión directa |
 
-`procy ssh`, `scp`, `rsync` y `sshfs` se detienen con los mismos códigos `2` y `4` cuando no pueden conectarse; en los
+`procy ssh`, `scp`, `rsync` y `sshfs` se detienen con los mismos códigos `2`, `4` y `5` cuando no pueden conectarse; en los
 demás casos terminan con el código de `ssh`, `scp`, `rsync` o `sshfs`.
 
 ## Cuando el servidor o el dispositivo no están disponibles un momento {#when-the-server-or-the-device-is-away-for-a-moment}
@@ -291,4 +329,5 @@ Con un [token de API](/docs/api-and-cli/api-authentication/) en lugar de un inic
 * Cada conexión es una conexión HTTPS (un WebSocket) con el servidor. En Procy alojado, el balanceador de carga la
   termina a las 24 horas; `procy forward` sigue escuchando, y la siguiente conexión es una nueva.
 * Solo TCP. Para UDP, usa un [túnel de puerto](/docs/remote-access/managing-tunnels/), allí donde tu organización permita puertos públicos.
-* Tu equipo necesita el puerto 443 saliente hacia el servidor de Procy, nada más. Consulta los [requisitos de red](/docs/hosted/network-requirements/).
+* Tu equipo necesita el puerto 443 saliente hacia el servidor de Procy, nada más, salvo que los datos vayan
+  [directamente al dispositivo](#straight-to-the-device). Consulta los [requisitos de red](/docs/hosted/network-requirements/).

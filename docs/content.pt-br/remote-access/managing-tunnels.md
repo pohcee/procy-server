@@ -2,18 +2,19 @@
 title: "Gerenciar túneis"
 weight: 10
 slug: managing-tunnels
-source_hash: d974a14943db890c085336adb90ee5e18c5fec96f994cf1063bbe7e1422f4d3f
+source_hash: d7f6347659a872ed4c49bec2026ab74263aaedb1bd13dd21c199ebbbb18ff1eb
 ---
 {{< toc >}}
 
-Um túnel leva a uma porta atrás de um dispositivo, sem VPN e sem abrir nenhuma porta na rede do dispositivo. Há dois tipos. Eles se diferenciam pelo ponto de partida:
+Um túnel leva a uma porta atrás de um dispositivo, sem VPN e sem abrir nenhuma porta na rede do dispositivo. Há três tipos. Eles se diferenciam pelo ponto de partida:
 
 | Túnel | Começa em | Leva a | Use quando |
 | --- | --- | --- | --- |
 | **Até um dispositivo** | uma porta no servidor Procy | uma porta no dispositivo ou atrás dele | você precisa de SSH, área de trabalho remota ou de uma página web de um dispositivo a partir de outro computador |
 | **Entre dispositivos** (beta) | um endereço em um dispositivo | uma porta em um segundo dispositivo ou atrás dele | uma máquina sem o Procy precisa alcançar um serviço em outro lugar |
+| **De páginas web** (beta) | o navegador de alguém que usa o seu aplicativo web | um programa em um dispositivo | o seu aplicativo usa dados guardados em um dispositivo |
 
-Esta página trata dos túneis **até um dispositivo**: como criá-los, usá-los e fechá-los na interface web e pela API. Para o outro tipo, veja [túneis entre dispositivos](/docs/remote-access/tunnels-between-devices/). Os dois funcionam no Procy hospedado e em servidores auto-hospedados.
+Esta página trata dos túneis **até um dispositivo**: como criá-los, usá-los e fechá-los na interface web e pela API. Para os outros, veja [túneis entre dispositivos](/docs/remote-access/tunnels-between-devices/) e [túneis de páginas web](/docs/devices/direct-connections/#tunnels-from-web-pages). Todos funcionam no Procy hospedado e em servidores auto-hospedados.
 
 ![Túneis sob demanda: o dispositivo se conecta ao servidor e aguarda; você solicita um túnel; o servidor abre uma porta e avisa o dispositivo pela conexão existente; você se conecta a essa porta e chega à porta do dispositivo](/docs/images/procy-on-demand-tunnel.svg)
 
@@ -23,7 +24,8 @@ O dispositivo mantém uma conexão de saída com o servidor. Quando você pede u
 **Sem porta no servidor:** o [`procy forward`](/docs/remote-access/connecting-with-procy/) e os comandos `procy ssh`, `scp`, `rsync`, `sshfs` e `rdp` alcançam a porta de um dispositivo por meio do seu login, pela porta 443, e não abrem nenhuma porta no servidor. Use um túnel de porta quando um programa em outro computador precisar se conectar, ou para UDP, e somente onde a sua organização permitir portas públicas.
 {{< /hint >}}
 
-A página **Túneis** lista os dois tipos. O **Mapa** dela mostra os seus dispositivos com os túneis deles até um dispositivo. O
+A página **Túneis** lista todos os tipos. O **Mapa** dela mostra os seus dispositivos com os túneis deles. Os dados que vão
+[diretamente](/docs/devices/direct-connections/), sem o servidor Procy, aparecem como uma linha reta entre as duas pontas. O
 mapa, e a opção **Unidades** da lista, também mostram as [unidades mapeadas](/docs/remote-access/drives/) e as [unidades na nuvem e cópias](/docs/remote-access/cloud-storage/#the-tunnels-page)
 de cada dispositivo.
 

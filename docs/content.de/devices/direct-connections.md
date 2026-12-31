@@ -1,213 +1,370 @@
 ---
-title: "Direktverbindungen"
+title: "Direkte Verbindungen"
 weight: 28
 slug: direct-connections
-source_hash: 7f408a1c67f4037f15a0c71d9ce72e712eb020ce89e7d3ef0bf5ff9a3f146739
+source_hash: f402bbdf631e2bab524b06b44292588feca717a9f0ae3ac5693c115058aef29f
 ---
 {{< toc >}}
 
 {{< hint type=note >}}
-**Beta.** Direktverbindungen brauchen Version 0.52.0 oder neuer des Procy-Clients.
+**Beta.** Direkte Verbindungen brauchen Version 0.52.0 oder neuer des Procy-Clients auf dem Gerät. `procy` auf Ihrem Computer
+braucht Version 1.17.0.
 {{< /hint >}}
 
-Diese Seite richtet sich an die IT- und Netzwerkadministratoren eines Standorts, an dem eine Webanwendung
-Direktverbindungen nutzt. Sie erklärt, was das ist, was die Firewall durchlassen muss und was damit geöffnet wird.
+Bei einer direkten Verbindung laufen die Daten direkt zwischen ihren beiden Enden, vom einen zum anderen verschlüsselt. Man nennt
+das auch Punkt-zu-Punkt. Procy macht die beiden nur miteinander bekannt: Es gibt eine kurze Anfrage und deren Antwort weiter.
+**Die Daten selbst laufen nicht über Procy.** Sind beide Enden im selben Netzwerk, verlassen sie dieses Netzwerk nicht.
 
-## Wozu sie dienen {#what-they-are-for}
+Diese Seite richtet sich an die Administratoren einer Organisation in Procy und an die Personen, die das Netzwerk eines Standorts
+betreuen. Diese finden, was sie brauchen, unter [Was das Netzwerk erlauben muss](#what-the-network-must-allow).
 
-Manche Webanwendungen zeigen oder laden Daten, die auf einem Computer an Ihrem Standort liegen: dem **Gerät**. Ohne
-Direktverbindung nehmen diese Daten den Umweg über einen Server im Internet. Mit ihr tauschen der Browser einer Person und
-das Gerät sie direkt miteinander aus, durchgehend verschlüsselt. Sind beide im selben Netzwerk, bleiben die Daten darin.
-Der Browser fragt die Person dann eventuell einmal, ob die Seite auf Geräte im lokalen Netzwerk zugreifen darf.
+## Was direkt laufen kann {#what-can-go-directly}
 
-Procy ist die Software auf dem Gerät, die das möglich macht. Sein Server macht Browser und Gerät nur miteinander bekannt:
-Er gibt eine kurze Anfrage und deren Antwort weiter. **Die Daten selbst laufen nie über Procy.**
+| Verbindung | Wo Sie es wählen | Wenn es keinen direkten Weg gibt |
+| --- | --- | --- |
+| [Zwischen zwei Geräten](/docs/remote-access/tunnels-between-devices/) | im Tunnel oder im [Geräteprofil](/docs/devices/device-profiles/#tunnels), aus dem er stammt | nach Ihrer Wahl: über Procy oder gar nicht |
+| [Von einem Computer mit `procy`](/docs/remote-access/connecting-with-procy/#straight-to-the-device) | für die Organisation oder im Befehl | nach Ihrer Wahl, wie oben |
+| [Von Webseiten](#tunnels-from-web-pages) Ihrer eigenen Anwendung zu einem Programm auf einem Gerät | immer direkt | keiner; die Anwendung kann einen anderen Weg nutzen |
 
-Wenn sich die beiden nicht direkt erreichen, kommt keine Direktverbindung zustande, und der Browser erfährt das nach
-10 bis 12 Sekunden. Die Anwendung nutzt dann ihren anderen Weg, falls sie einen hat. Fragen Sie ihren Anbieter danach.
+Für die ersten beiden gibt es drei Möglichkeiten:
 
-## Müssen Sie etwas ändern? {#do-you-need-to-change-anything}
+| Auswahl | In der API | Was sie bewirkt |
+| --- | --- | --- |
+| **Über den Procy-Server** | `relay` | Wie bisher. Funktioniert in jedem Netzwerk, in dem die Geräte Procy erreichen. Das ist die Voreinstellung. |
+| **Direkt, wenn möglich** | `direct_first` | Direkt, wo die Netzwerke es erlauben, sonst über den Procy-Server. |
+| **Nur direkt** | `direct` | Nie über den Procy-Server. Wo die Netzwerke keine direkte Verbindung erlauben, gibt es keine. |
 
-Oft nicht. Browser und Gerät fragen beide einen Server im Internet nach ihrer Außenadresse (das heißt STUN) und schicken
-einander dann Pakete von innen nach außen. Die meisten Router lassen die Antworten herein, es muss also nichts geöffnet werden.
+Mit **Direkt, wenn möglich** wartet die erste Verbindung eventuell bis zu 4 Sekunden, während sie es versucht.
 
-Das funktioniert nicht, wenn der Router oder die Firewall **für jedes Ziel einen anderen Außenport** verwendet (auch
-symmetrisches NAT genannt), was in Firmennetzwerken häufig ist. Leiten Sie dann einen Port an das Gerät weiter, wie unten
-beschrieben.
+Mit `procy` können diese direkt laufen: `ssh`, `scp`, `rsync`, `sshfs`, `rdp`, `forward` und `connect`.
 
-## Was die Firewall durchlassen muss {#what-the-firewall-must-let-through}
+Auf dem Procy-Server bleiben: öffentliche Ports, da sie Ports dieses Servers sind; die Seiten der Website für Terminal,
+Remotedesktop und Dateien; und `procy mount`, weil sich der Server dafür beim Gerät anmeldet.
 
-**Ausgehend**, vom Gerät und von den Browsern:
+**All das stellen Sie in Procy ein, nichts auf den Geräten.** Änderungen erreichen ein verbundenes Gerät innerhalb von Sekunden,
+ohne Neustart.
+
+## Was das Netzwerk erlauben muss {#what-the-network-must-allow}
+
+Oft muss nichts geändert werden. Beide Enden fragen einen Server im Internet nach ihrer Außenadresse (das heißt STUN) und
+schicken einander dann Pakete von innen nach außen. Die meisten Router lassen die Antworten herein.
+
+**Ausgehend**, aus dem Netzwerk jedes Endes:
 
 | Von | Ziel | Port | Zweck |
 | --- | --- | --- | --- |
 | Gerät | `connect.procy.sh` | TCP 80 oder 443 | Die Verbindung des Geräts zu Procy, siehe [Netzwerkanforderungen](/docs/hosted/network-requirements/#devices-the-procy-client) |
-| Browser | `procy.sh` | TCP 443 | Das Bekanntmachen |
-| Gerät und Browser | die STUN-Server in den Einstellungen des Geräts | UDP, meist 3478 | Die Außenadresse erfahren |
-| Gerät und Browser | beliebig | UDP, jeder Port | Die Direktverbindung selbst |
+| Computer und Browser | `procy.sh` | TCP 443 | Das Bekanntmachen |
+| Alle | `us-central1.connect.procy.sh`, `us-east1.connect.procy.sh` | UDP 3478 | Die Außenadresse erfahren (STUN) |
+| Alle | beliebig | UDP, jeder Port | Die direkte Verbindung selbst |
 
-**Eingehend**, nur wenn Sie einen Port weiterleiten:
+Das sind die Namen des gehosteten Procy. Für Ihren eigenen Server verwenden Sie die Namen in seinen
+[Einstellungen](#on-your-own-server). Die festen Adressen stehen unter
+[Netzwerkanforderungen](/docs/hosted/network-requirements/#if-your-firewall-allows-ip-addresses-only).
+
+**Eingehend** nichts, außer die Router sind zu streng. Manche Router und Firewalls verwenden für jedes Ziel einen anderen
+Außenport (symmetrisches NAT), was in Firmennetzwerken häufig ist. Haben beide Enden einen solchen Router, oder hat ihn eines
+und lässt das andere nur bekannte Absender herein, finden sie einander nicht. Leiten Sie dann
+[einen UDP-Port](#forward-a-port) an das Gerät weiter.
+
+### Einen Port weiterleiten {#forward-a-port}
+
+Ein UDP-Port genügt für alle direkten Verbindungen eines Geräts, jeder Art. Die Regel auf dem Router oder der Firewall:
 
 | Regel | Wert |
 | --- | --- |
 | Protokoll | UDP |
 | Außenport | ein Port Ihrer Wahl, zum Beispiel 7651 |
-| Weiterleiten an | die Innenadresse des Geräts, seinen `udp_port` |
-| Erlaubte Quellen | jede Adresse: Die Browser können überall sein |
+| Weiterleiten an | die Innenadresse des Geräts und einen dort freien UDP-Port, zum Beispiel 7651 |
+| Erlaubte Quellen | jede Adresse, wenn Personen oder Browser überall sein können; sonst die Adressen der anderen Enden |
 
-- Auch die eigene Firewall des Geräts muss den Port hereinlassen, siehe die [Beispiele](#examples).
-- Die Regel muss auch für das gelten, was das Gerät von diesem Port aus **sendet**: Es muss das Netzwerk mit derselben
-  Außenadresse und demselben Außenport verlassen, die weitergeleitet werden. Die meisten Router tun das bei einem
-  weitergeleiteten Port von selbst. An einem Standort mit mehreren Außenadressen müssen Sie es eventuell ausdrücklich
-  einstellen, als Regel für ausgehendes NAT (Quell-NAT) für diesen Port.
-- Über IPv6 wird nichts weitergeleitet. Wenn Ihre Firewall eingehendes IPv6 sperrt, können Sie denselben UDP-Port zum Gerät
-  öffnen.
+Teilen Sie es dann Procy mit: Öffnen Sie die Seite des Geräts, Tab **Tunnel**, Karte **Direkte Verbindungen**, und wählen Sie
+**Einrichten** neben **Weitergeleiteter UDP-Port**.
 
-## Was der offene Port zugänglich macht {#what-the-open-port-exposes}
+- **UDP-Port des Geräts**: der, zu dem die Regel führt.
+- **Port außen**: nur, wenn es ein anderer ist.
+- **Öffentliche Adressen des Standorts**: meist leer, da Procy die Adresse selbst findet. Hat der Standort mehrere
+  Internetleitungen oder Außenadressen, geben Sie die ein, von denen der Port weitergeleitet wird.
 
-- **Er antwortet nur auf angekündigte Verbindungen.** Eine Verbindung muss zuerst über Procy angekündigt werden, mit einem
-  Ausweis, den die Anwendung für einen Browser und dieses eine Gerät signiert hat und der nach Minuten abläuft. Alles
-  andere, was am Port ankommt, erhält gar keine Antwort. Ein Portscan kann also nicht erkennen, dass dort etwas ist.
-- **Er führt nur zu einem Programm.** Die Einstellungen des Geräts nennen das eine lokale Programm, das Browser erreichen.
-  Weder ein Browser noch der Ausweis der Anwendung noch der Server von Procy kann ein anderes Programm, einen anderen Port
-  oder einen anderen Computer wählen.
-- **Er gibt keinen Wartungszugang.** Der Fernzugriff auf das Gerät mit Procy nutzt eine andere Verbindung, die das Gerät von
-  innen aufbaut. Direktverbindungen laufen als eigener Prozess.
-- **Alles ist verschlüsselt** zwischen Browser und Gerät, und jeder prüft den Schlüssel des anderen.
-- **Protokolle** enthalten keine Adressen von Browsern, keine Ausweise und nichts von den Daten.
+Das Speichern beendet die offenen direkten Verbindungen des Geräts; neue verwenden den Port.
 
-Was eine Person sehen oder tun darf, entscheidet die Anwendung, genau wie ohne Direktverbindung.
+Achten Sie auf der Seite des Netzwerks auf diese drei Punkte:
 
-## Die Einstellungen {#the-settings}
+- **Geben Sie dem Gerät eine feste Adresse** in seinem Netzwerk, sonst führt die Regel eines Tages woandershin.
+- **Die eigene Firewall des Geräts** muss den Port ebenfalls hereinlassen:
 
-Sie stehen im Abschnitt `[direct]` der Konfigurationsdatei des Clients: `/etc/rport/rport.conf` unter Linux,
-`C:\Program Files\rport\rport.conf` unter Windows. `target`, `keys` und `stun` erhalten Sie vom Anbieter der Anwendung.
+  ```sh
+  sudo ufw allow 7651/udp                                                         # Ubuntu, Debian with ufw
+  sudo firewall-cmd --permanent --add-port=7651/udp && sudo firewall-cmd --reload # Red Hat and others with firewalld
+  ```
 
-| Einstellung | Voreinstellung | Wirkung |
-| --- | --- | --- |
-| `enabled` | `false` | Schaltet Direktverbindungen ein |
-| `target` | keine, erforderlich | Das Programm auf dem Gerät, das Browser erreichen. Eine Adresse auf dem Gerät selbst, zum Beispiel `127.0.0.1:8090` |
-| `keys` | keine, erforderlich | Die öffentlichen Schlüssel der Anwendung, als `'ID:KEY'`. Ohne einen damit signierten Ausweis lässt das Gerät niemanden herein |
-| `stun` | keine | Server, die dem Gerät seine Außenadresse nennen, als `'NAME:PORT'` |
-| `udp_port` | ein beliebiger freier Port | Der Port des Geräts, an den Sie weiterleiten. Nicht gesetzt: Es muss nichts weitergeleitet werden |
-| `outside_port` | wie `udp_port` | Der weitergeleitete Außenport, falls er ein anderer ist |
-| `outside_addresses` | was der STUN-Server sieht | Ihre Außenadressen, von denen der Port weitergeleitet wird |
-| `program_group` | keine | Die Gruppe, in der das Programm läuft, siehe [unten](#the-programs-access). Unter Windows auch ein Benutzer |
-| `max_browsers` | `16` | Wie viele Browser höchstens gleichzeitig verbunden sind |
-| `idle` | `'15m'` | Wie lange eine ungenutzte Verbindung offen bleibt |
-| `listen` | `'127.0.0.1:7650'` | Wo Programme auf dem Gerät nach Verbindungen fragen. Nur eine Adresse auf dem Gerät selbst |
-| `dir` | der Ordner `direct` in `data_dir` | Enthält den Schlüssel des Geräts und `program.json`, die dem Programm Adresse und Geheimnis nennt |
+  Unter Windows in PowerShell als Administrator:
 
-Starten Sie den Client nach einer Änderung neu. Ein Fehler im Abschnitt schaltet Direktverbindungen aus, und im Protokoll
-des Clients steht, was falsch ist. Alles andere funktioniert weiter.
+  ```powershell
+  New-NetFirewallRule -DisplayName 'Procy direct connections' -Direction Inbound -Action Allow `
+    -Protocol UDP -LocalPort 7651 -Program 'C:\Program Files\rport\rport.exe'
+  ```
 
-**Mehrere Außenadressen oder Internetleitungen:** Führen Sie in `outside_addresses` jede Adresse auf, von der der Port
-weitergeleitet wird. Sonst nennt das Gerät nur die, über die es selbst hinausgeht, und das kann eine andere als die
-weitergeleitete sein.
+- **Was das Gerät von diesem Port aus sendet**, muss das Netzwerk mit derselben Außenadresse und demselben Außenport verlassen,
+  die weitergeleitet werden. Die meisten Router tun das von selbst. An einem Standort mit mehreren Außenadressen müssen Sie
+  eventuell eine Regel für ausgehendes NAT (Quell-NAT) für den Port hinzufügen.
 
-### Der Zugriff des Programms {#the-programs-access}
+Über IPv6 wird nichts weitergeleitet. Wenn Ihre Firewall eingehendes IPv6 sperrt, können Sie denselben UDP-Port zum Gerät
+öffnen.
 
-Das Programm auf dem Gerät liest seine Adresse und sein Geheimnis aus `program.json`. Administratoren können die Datei lesen.
-Ein Programm, das als anderer Benutzer läuft, erhält mit `program_group` Zugriff. Unter Linux ist der eigene Ordner des
-Clients für andere gesperrt. Geben Sie den Dateien daher einen eigenen Ordner, hier für ein Programm in der Gruppe
-`example-app`:
-
-```sh
-sudo usermod -aG example-app rport
-sudo install -d -o rport -g example-app -m 750 /var/lib/procy-direct
-```
-
-```toml
-  dir = '/var/lib/procy-direct'
-  program_group = 'example-app'
-```
-
-## Beispiele {#examples}
-
-### Linux {#linux}
-
-In `/etc/rport/rport.conf`:
-
-```toml
-[direct]
-  enabled = true
-  target = '127.0.0.1:8090'
-  keys = ['2026-a:11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo']
-  stun = ['stun.example.com:3478']
-  udp_port = 7651
-  outside_addresses = ['203.0.113.10']
-```
-
-Öffnen Sie dann den Port auf dem Gerät und starten Sie den Client neu:
-
-```sh
-sudo ufw allow 7651/udp                                                         # Ubuntu, Debian with ufw
-sudo firewall-cmd --permanent --add-port=7651/udp && sudo firewall-cmd --reload # Red Hat and others with firewalld
-sudo systemctl restart rport
-```
-
-### Windows {#windows}
-
-Derselbe Abschnitt kommt in `C:\Program Files\rport\rport.conf`. Dann in PowerShell als Administrator:
-
-```powershell
-New-NetFirewallRule -DisplayName 'Direct connections' -Direction Inbound -Action Allow `
-  -Protocol UDP -LocalPort 7651 -Program 'C:\Program Files\rport\rport.exe'
-Restart-Service rport
-```
-
-### Zwei Geräte hinter einem Router {#two-devices-behind-one-router}
+### Mehrere Geräte hinter einem Router {#several-devices-behind-one-router}
 
 Jedes Gerät braucht einen eigenen Außenport. Der Port auf dem Gerät kann derselbe sein:
 
-| Außen | Weitergeleitet an | Einstellungen dieses Geräts |
+| Außen | Weitergeleitet an | In Procy, für dieses Gerät |
 | --- | --- | --- |
-| `203.0.113.10`, UDP 7651 | `10.1.0.2`, UDP 7651 | `udp_port = 7651` |
-| `203.0.113.10`, UDP 7652 | `10.1.0.3`, UDP 7651 | `udp_port = 7651` und `outside_port = 7652` |
+| `203.0.113.10`, UDP 7651 | `10.1.0.2`, UDP 7651 | UDP-Port 7651 |
+| `203.0.113.10`, UDP 7652 | `10.1.0.3`, UDP 7651 | UDP-Port 7651, Port außen 7652 |
 
-Die Anwendung bestimmt, welches Gerät ein Browser erreichen soll. Eine Seite kann mit mehreren zugleich verbunden sein.
+### Was der offene Port zugänglich macht {#what-the-open-port-exposes}
 
-## Prüfen, ob es funktioniert {#check-that-it-works}
+- **Er antwortet nur auf angekündigte Verbindungen.** Jede muss zuerst über Procy angekündigt werden, und Procy prüft, wer fragt.
+  Alles andere, was am Port ankommt, erhält gar keine Antwort. Ein Portscan kann also nicht erkennen, dass dort etwas ist.
+- **Er führt nur zu dem, was in Procy eingestellt ist.** Eine Webseite erreicht ein Programm, ein Tunnel zwischen Geräten sein
+  eines Ziel und eine Person, was ihr Zugriff erlaubt. Das Gerät prüft zusätzlich, was seine eigenen Einstellungen ablehnen.
+- **Der gesamte Datenverkehr ist verschlüsselt** zwischen den beiden Enden, und jedes prüft den Schlüssel des anderen.
+- **Er ist kein Weg zur Wartung.** Über den Port kann sich niemand am Gerät oder bei Procy anmelden. Die Verbindung, die Procy
+  selbst für das Gerät nutzt, ist eine andere, die das Gerät von innen aufbaut.
+- **Protokolle** enthalten keine Außenadressen, keine Tokens und nichts von den Daten.
 
-**1. Der Client.** Nach einem Neustart hat sein Protokoll (`/var/log/rport/rport.log`, `C:\Program Files\rport\rport.log`)
-eine Zeile mit `direct:` und `msg=ready`. Steht dort `Direct connections are off`, steht der Grund daneben.
+## Zwischen Geräten {#between-devices}
 
-**2. Der weitergeleitete Port.** Ein Portscanner kann ihn nicht prüfen, weil der Port nicht antwortet. Sehen Sie
-stattdessen auf dem Gerät nach, ob Pakete ankommen. Unter Linux:
+Legen Sie einen [Tunnel zwischen Geräten](/docs/remote-access/tunnels-between-devices/#set-up-a-tunnel-between-devices) an oder
+bearbeiten Sie einen, und wählen Sie unter **Weg der Daten** **Direkt, wenn möglich** oder **Nur direkt**. In einem Geräteprofil
+steht die Auswahl im Formular des Tunnels und gilt für den Tunnel jedes Geräts. Beide Geräte brauchen den Procy-Client 0.52.0;
+mit einem älteren läuft **Direkt, wenn möglich** über den Procy-Server, und bei **Nur direkt** wird angezeigt, dass das Gerät ein
+Update braucht.
 
-```sh
-sudo tcpdump -n -i any udp port 7651
+Alles andere bleibt, wie es ist: die erlaubten Quellen, die Schlüssel der Geräte, Failover, Grenzen und Aktivität. Die beiden
+Geräte halten außerdem ihre verschlüsselte Verbindung über Procy offen, solange die direkte genutzt wird. Sie überträgt dann keine
+Daten, aber wenn sie endet, zum Beispiel weil Sie den Tunnel ausschalten, endet auch die direkte Verbindung.
+
+## Personen mit procy {#people-with-procy}
+
+Unter **Einstellungen → Organisation → Direkte Verbindungen** legt **Verbindungen von Personen** fest, wie `procy` verbindet,
+wenn ein Befehl nichts anderes sagt. Siehe [Direkt zum Gerät](/docs/remote-access/connecting-with-procy/#straight-to-the-device).
+
+## Tunnel von Webseiten {#tunnels-from-web-pages}
+
+Manche Webanwendungen zeigen oder laden Daten, die auf einem Computer an einem Standort liegen. Normalerweise nehmen diese Daten
+den Umweg über einen Server im Internet. Mit einem Tunnel von Webseiten tauschen die Seiten der Anwendung im Browser einer Person
+sie direkt mit einem Programm auf dem Gerät aus. Im Browser muss nichts installiert werden; er fragt die Person eventuell einmal,
+ob die Seite auf Geräte im lokalen Netzwerk zugreifen darf.
+
+Sie müssen in Procy **Administrator** sein, und die Anwendung muss es [unterstützen](#for-developers).
+
+1. **Einmal für die Organisation:** Öffnen Sie **Einstellungen → Organisation → Direkte Verbindungen**. Fügen Sie den
+   öffentlichen Schlüssel hinzu, mit dem die Anwendung signiert, und die Adressen ihrer Seiten, zum Beispiel
+   `https://app.example.com`. Beides erhalten Sie vom Anbieter der Anwendung. Die Karte zeigt außerdem die **Adresse für die
+   Anwendung** und die **STUN-Server**, die der Anbieter braucht.
+2. **Für jedes Gerät:** Öffnen Sie **Tunnel**, wählen Sie **Neuer Tunnel** und lassen Sie ihn bei Webseiten beginnen. Wählen
+   Sie das Gerät und geben Sie einen Namen und den **Port** ein, auf dem das Programm auf dem Gerät lauscht.
+
+Das Programm muss auf dem Gerät selbst lauschen (`127.0.0.1`), damit der Port im Netzwerk des Geräts nicht offen ist. Ein Gerät
+kann einen Tunnel von Webseiten haben, und bis zu 64 Browser können gleichzeitig mit ihm verbunden sein. Eine Seite kann mit
+mehreren Geräten verbunden sein, jedes mit seinem eigenen Tunnel.
+
+{{< hint type=important >}}
+**Prüfen Sie den Port.** Seiten erreichen jedes Programm, das dort lauscht. Das Programm muss
+[die erste Zeile](#the-first-line) jeder Verbindung prüfen, damit nichts anderes auf dem Gerät vorgeben kann, von Procy zu
+kommen. Geben Sie nicht den Port einer Datenbank, einer Dateifreigabe oder eines anderen Programms ein, das nicht dafür gemacht
+ist.
+{{< /hint >}}
+
+**Wer hineinkommt.** Für jede Verbindung signiert die Anwendung ein Token für einen Browser und ein Gerät, das innerhalb von
+5 Minuten abläuft. Der Server von Procy und das Gerät prüfen es beide mit dem öffentlichen Schlüssel, und der Server lässt nur die
+Seiten fragen, die Sie eingetragen haben. Ohne Schlüssel kommt niemand hinein. Was eine Person sehen oder tun darf, entscheidet
+die Anwendung.
+
+Ein Token öffnet dieses eine Programm und sonst nichts: keinen anderen Port, kein anderes Gerät und keinen Wartungszugang. Hat
+die `rport.conf` des Geräts eine Liste `tunnel_allowed`, die den Port auslässt, oder lehnt sie Verbindungen vom Server ab, gibt
+es keinen Tunnel. Änderungen des Tunnels stehen im Audit-Protokoll als `client.direct`, mit den alten und neuen Werten und wer
+sie vorgenommen hat; die der Schlüssel und Seiten als `organization.direct`.
+
+### Die Datei für das Programm {#the-programs-file}
+
+Der Procy-Client schreibt eine Datei, `program.json`, die dem Programm sagt, was es braucht. Sie liegt im ersten dieser Ordner,
+der vorhanden ist oder angelegt werden kann; die Seite des Tunnels zeigt, in welchem:
+
+| | Linux | Windows |
+| --- | --- | --- |
+| Zuerst | `/var/lib/procy-direct` | `C:\Program Files\procy-direct` |
+| Sonst | der Ordner `direct` im Datenverzeichnis des Clients, meist `/var/lib/rport/direct` | der Ordner `direct` im Datenverzeichnis des Clients |
+
+```json
+{"v": 1, "device": "…", "target": "127.0.0.1:8090", "fingerprint": "AB:CD:…", "secret": "…", "api": "http://127.0.0.1:7650"}
 ```
 
-Schicken Sie dann etwas von **außerhalb** Ihres Netzwerks, zum Beispiel von einem Linux-Computer:
+| Feld | Was es ist |
+| --- | --- |
+| `device` | Die ID des Geräts, die Tokens nennen |
+| `target` | Die Adresse des Tunnels. Ein Programm, das dort eine andere Adresse als seine eigene findet, erhält keine Verbindungen |
+| `fingerprint` | Der Fingerabdruck des Geräteschlüssels, den die Seiten der Anwendung prüfen |
+| `secret` | Beweist dem Programm, dass eine Verbindung vom Procy-Client kommt. Es bleibt gleich, bis die Datei entfernt wird |
+| `api` | Wo Programme auf dem Gerät Verbindungen auflisten und schließen können |
+
+Weitere Felder können hinzukommen. Die Datei wird jedes Mal geschrieben, wenn sich der Tunnel ändert. Lesen Sie sie also erneut,
+wenn das Geheimnis nicht passt.
+
+**Wer sie lesen darf.** Der eigene Benutzer des Clients und Administratoren können es. Ein Programm, das als anderer Benutzer
+läuft, erhält Zugriff über eine Gruppe, auf einem von zwei Wegen:
+
+- **Der Ordner hat die Gruppe.** Wer das Programm installiert, legt den Ordner vorher an, und in Procy muss nichts eingetragen
+  werden. Unter Linux, für ein Programm in der Gruppe `example-app`:
+
+  ```sh
+  sudo install -d -o rport -g example-app -m 2750 /var/lib/procy-direct
+  ```
+
+  Unter Windows in PowerShell als Administrator:
+
+  ```powershell
+  New-Item -ItemType Directory 'C:\Program Files\procy-direct'
+  icacls 'C:\Program Files\procy-direct' /grant 'example-app:(OI)(CI)RX'
+  ```
+
+- **Die Gruppe steht im Tunnel**, unter **Gruppe des Programms**. Unter Linux muss der Benutzer des Clients in dieser Gruppe
+  sein, und das Programm braucht einen Weg in den Ordner.
+
+Gruppen, in denen alle sind, etwa `users`, `nogroup`, `Everyone` oder `Domain Users`, werden im Tunnel abgelehnt und beim Ordner
+ignoriert. Der Client verwendet den Ordner nur, wenn er dem Benutzer des Clients oder root gehört und andere nicht hineinschreiben
+können.
+
+### Die erste Zeile {#the-first-line}
+
+Das Programm erhält eine TCP-Verbindung für jeden Stream, den eine Seite öffnet. Der Procy-Client **sendet immer zuerst eine
+Zeile**, vor allem anderen von der Seite:
+
+```json
+{"v":1,"secret":"…","connection":"0f62f9f1…","fingerprint":"AB:CD:…"}
+```
+
+Sie ist JSON und endet mit einem Zeilenumbruch. Das Programm vergleicht `secret` mit dem in `program.json` und schließt die
+Verbindung, wenn es falsch ist oder fehlt. `fingerprint` ist der Fingerabdruck des Browserschlüssels, für den das Token der
+Anwendung signiert wurde. Nach dem Zeilenumbruch kommen die Bytes der Seite.
+
+**Diese Zeile gehört zur Schnittstelle und bleibt.** Spätere Versionen können ihr Felder hinzufügen, die Programme ignorieren
+müssen, werden sie aber nicht weglassen oder die Bedeutung dieser Felder ändern, solange `v` 1 ist.
+
+## Prüfen und testen {#check-and-test}
+
+Beides finden Sie auf der Seite des Geräts, Tab **Tunnel**, Karte **Direkte Verbindungen**, und auf der Seite eines Tunnels von
+Webseiten.
+
+**Jetzt prüfen** fragt das Gerät, was es sehen kann: ob die STUN-Server ihm antworten, hinter welcher Art von Router es steht, ob
+der weitergeleitete Port von außen erreicht wird und ob das Programm Verbindungen annimmt. Procy tut das bei Geräten mit einem
+Tunnel von Webseiten außerdem von selbst etwa alle 10 Minuten. Eine Prüfung stört offene Verbindungen nie.
+
+| Ergebnis | Was es bedeutet |
+| --- | --- |
+| **Bereit** | Die meisten Browser, Computer und Geräte kommen durch |
+| **Hängt vom Netzwerk ab** | Es hängt vom Netzwerk am anderen Ende ab. Ein weitergeleiteter Port löst das |
+| **UDP ist bei … blockiert** | Das Gerät hat über UDP keine Antwort aus dem Internet erhalten. Andere im selben Netzwerk erreichen es eventuell trotzdem |
+| **Der weitergeleitete Port ist nicht erreichbar** | Die Regel auf dem Router oder eine Firewall |
+| **Das Programm antwortet nicht** | Am Port des Tunnels nimmt nichts Verbindungen an |
+| **Nicht bekannt**, **Noch nicht geprüft** | Die Prüfung selbst ist fehlgeschlagen, oder es gab noch keine. Versuchen Sie es erneut |
+
+Die Seite nennt auch ein Gerät, das offline ist, ein Update braucht oder keine direkten Verbindungen erlaubt.
+
+**Von diesem Browser aus testen** baut eine echte direkte Verbindung vom Browser, an dem Sie sitzen, zum Gerät auf und schließt
+sie wieder. An das Programm sendet es nichts. Das ist der Test, den Sie verwenden sollten: Funktioniert er von außerhalb des
+Standorts, stimmt das Netzwerk. Schlägt er fehl, sagt er, an welchem Ende UDP blockiert ist, soweit sich das erkennen lässt.
+
+Mit `procy` versucht `procy --path direct forward DEVICE PORT` dasselbe von Ihrem Computer aus, und `procy direct check DEVICE`
+zeigt die Prüfung.
+
+### Wenn es nicht funktioniert {#if-it-doesnt-work}
+
+| Was Sie sehen | Wahrscheinlicher Grund |
+| --- | --- |
+| Es funktioniert im Netzwerk des Standorts, aber nicht von außen | Ein strenger Router oder gesperrtes UDP. [Leiten Sie einen Port weiter](#forward-a-port) |
+| Der weitergeleitete Port ist nicht erreichbar | Die eigene Firewall des Geräts, ein falscher Außenport oder eine falsche Außenadresse, oder eine fehlende Regel für ausgehende Pakete |
+| Es funktioniert nur von manchen Orten aus | Das andere Netzwerk sperrt UDP, zum Beispiel in einem Hotel oder einem strengen Firmennetzwerk |
+| Ein Tunnel zwischen Geräten läuft „Zurzeit über den Procy-Server“ | Gerade gibt es keinen direkten Weg. Nach 2 Minuten wird es erneut versucht |
+
+Ein Portscanner kann den weitergeleiteten Port nicht prüfen, weil er nicht antwortet. Um zu sehen, ob Pakete ankommen, führen Sie
+dies auf einem Linux-Gerät aus und schicken Sie etwas von **außerhalb** des Netzwerks:
 
 ```sh
-echo test | nc -u -w1 203.0.113.10 7651
+sudo tcpdump -n -i any udp port 7651          # auf dem Gerät
+echo test | nc -u -w1 203.0.113.10 7651       # von außen
 ```
 
 Das Paket muss am Gerät erscheinen. Eine Antwort kommt nicht, und das ist richtig so.
 
-**3. Eine Verbindung.** Öffnen Sie die Anwendung von außerhalb Ihres Netzwerks und benutzen Sie sie. Zeigen Sie dann die
-Verbindungen auf dem Gerät an:
+## Was Sie in Procy sehen {#what-you-see-in-procy}
 
-```sh
-S=$(sudo sed -n 's/.*"secret": *"\([^"]*\)".*/\1/p' /var/lib/rport/direct/program.json) # or in your dir
-curl -s -H "Authorization: Bearer $S" http://127.0.0.1:7650/v1/connections
+- Die Seite **Tunnel** listet Tunnel von Webseiten mit den anderen auf. Ihre **Karte** zeichnet direkte Verbindungen als gerade
+  Linie zwischen den beiden Enden.
+- Die [Tunnelaktivität](/docs/remote-access/tunnel-activity/) zeigt **Direkt** für jede Verbindung eines Tunnels zwischen Geräten
+  und von `procy`, die direkt lief. Die beiden Enden melden ihre Bytes, und sie zählen nicht als Datenverkehr Ihrer Organisation.
+  Verbindungen von Webseiten werden dort nicht aufgeführt; die Seite des Tunnels zeigt, wie viele Browser verbunden sind.
+
+## Auf Ihrem eigenen Server {#on-your-own-server}
+
+Server 0.52.0 kann direkte Verbindungen. Für Geräte und Personen außerhalb eines einzelnen Netzwerks braucht er STUN-Server in
+`rportd.conf`:
+
+```toml
+[direct]
+  stun_listen = "0.0.0.0:3478"
+  stun_servers = ["stun1.example.com:3478", "stun2.example.com:3478"]
 ```
 
-Eine Verbindung mit `links` über 0 ist offen. Auch die in der letzten Stunde beendeten werden aufgeführt.
+- `stun_listen` macht diesen Server zu einem STUN-Server auf dieser UDP-Adresse. Öffnen Sie den Port in seiner Firewall. STUN
+  nennt einem Computer seine eigene Außenadresse, sonst nichts; es überträgt keine Daten.
+- `stun_servers` sind die, die Geräte, Browser und `procy` fragen: meist der eigene Name dieses Servers. Nennen Sie nach
+  Möglichkeit zwei mit verschiedenen IP-Adressen, sonst kann Procy nicht erkennen, wie streng der Router eines Geräts ist. Andere
+  STUN-Server funktionieren auch.
 
-| Was Sie sehen | Wahrscheinlicher Grund |
+In einem Cluster muss `stun_servers` auf jedem Knoten gleich sein. Siehe auch
+[Upgrade auf 0.52](/docs/self-hosting/postgres/#upgrading-to-052).
+
+## Für Entwickler {#for-developers}
+
+Die Anwendung signiert die Tokens, und ihre Seiten verwenden ein kleines JavaScript-Modul ohne Abhängigkeiten. Das Modul, das
+Format der Tokens und das Protokoll sind
+[beim Quellcode](https://github.com/pohcee/procy-server/blob/main/share/direct/PROTOCOL.md) beschrieben.
+
+**Testen Sie, bevor Sie sich darauf verlassen.** `test()` im Modul stellt vom Browser einer Person aus fest, ob eine direkte
+Verbindung möglich ist, damit die Anwendung einen anderen Weg nutzen kann, wenn nicht. Es braucht ein signiertes Token, wie eine
+Verbindung, und öffnet keinen Stream zum Programm. Es antwortet mit JSON wie
+
+```json
+{"ok": false, "reason": "no_direct_connection", "detail": "device_udp", "message": "…", "ms": 10480}
+```
+
+| `reason` | Was es bedeutet |
 | --- | --- |
-| Keine Zeile mit `msg=ready` | `enabled` ist nicht `true`, oder der Client ist älter als 0.52.0 |
-| Das Testpaket kommt nicht an | Die Weiterleitungsregel oder eine Firewall vor dem Gerät |
-| Das Paket kommt an, aber es gibt keine Verbindung | Die eigene Firewall des Geräts, ein falscher `outside_port` oder falsche `outside_addresses` oder eine fehlende Regel für ausgehende Pakete |
-| Es funktioniert nur von manchen Orten aus | Das andere Netzwerk sperrt UDP. Dort nutzt die Anwendung ihren anderen Weg |
+| `no_direct_connection` | Die Netzwerke erlauben es nicht; `detail` sagt mehr, siehe unten |
+| `offline` | Das Gerät ist nicht mit Procy verbunden |
+| `not_set_up` | Das Gerät hat keinen Tunnel von Webseiten, oder er ist ausgeschaltet |
+| `update_needed` | Der Procy-Client des Geräts ist zu alt |
+| `refused_by_device` | Die eigene `rport.conf` des Geräts erlaubt es nicht |
+| `unavailable` | Direkte Verbindungen funktionieren auf dem Gerät nicht; seine Seite in Procy sagt, warum |
+| `refused` | Das Token ist nicht gültig, oder die Seite gehört nicht zu denen der Organisation |
+| `wrong_device` | Die Antwort kam von einem anderen Gerät, als die Anwendung erwartet hat |
+| `busy`, `rate_limited` | Zu viele Verbindungen oder Versuche. Versuchen Sie es später erneut |
+| `unsupported` | Der Browser kann keine direkten Verbindungen aufbauen, oder seine Einstellungen schalten sie aus |
+| `signaling` | Der Server von Procy war nicht erreichbar |
 
-## Für Entwickler einer Anwendung {#for-developers-of-an-application}
+Bei `no_direct_connection` sagt `detail`, was vermutlich im Weg ist, soweit sich das erkennen lässt: UDP ist am Ende des Browsers
+blockiert (`browser_udp`), am Ende des Geräts (`device_udp`) oder an beiden (`both_udp`), oder die Router sind zu streng
+(`no_path`).
 
-Die Anwendung signiert die Ausweise, und ihre Seiten verwenden ein kleines JavaScript-Modul. Das Protokoll, das Modul und
-das Format der Ausweise sind
-[beim Quellcode](https://github.com/pohcee/procy-server/blob/main/share/direct/PROTOCOL.md) beschrieben. Ein Administrator
-der Procy-Organisation legt die Schlüssel der Anwendung und die Adressen ihrer Seiten über die
-[API](https://procy.sh/docs/api/) fest: `PUT /organization/direct`.
+**Vom Server Ihrer Anwendung aus** bietet die [API](https://procy.sh/docs/api/) die Prüfung eines Geräts. Sie braucht einen Benutzer
+oder ein API-Token mit der Berechtigung **tunnels**:
+
+```sh
+curl -s -u "$CREDS" https://procy.sh/api/v1/clients/DEVICE_ID/direct/check           # die letzte, sofort
+curl -s -u "$CREDS" -X POST https://procy.sh/api/v1/clients/DEVICE_ID/direct/check   # jetzt prüfen
+```
+
+Die Antwort enthält `result` (`ready`, `depends`, `unavailable` oder `unknown`), `reason` und `checked_at`. `unavailable` bedeutet,
+dass kein Browser durchkommen könnte, und `unknown`, dass die Prüfung selbst fehlgeschlagen ist. Administratoren legen Tunnel mit
+`PUT /clients/{client_id}/direct` fest, und die Schlüssel und Seiten der Organisation mit `PUT /organization/direct`.

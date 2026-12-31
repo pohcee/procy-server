@@ -2,7 +2,7 @@
 title: "Atividade dos túneis"
 weight: 60
 slug: tunnel-activity
-source_hash: 389b11e9ae4af94be4a3cd0b2c926c2ac86c92b8de27fd0ea2c416d09d3e5843
+source_hash: a28cd848a9c943a9fa6ad485c114a73aeaa7ba0e3e85d589d59921babbbe9f87
 ---
 {{< toc >}}
 
@@ -17,6 +17,7 @@ O servidor que mantém um túnel registra cada tentativa de usá-lo:
 * **Túneis pelo navegador** (RDP, VNC e HTTP pelo proxy de túneis): uma entrada por conexão com o proxy, com o endereço real do navegador.
 * **Conexões pelo procy** (`procy forward`, `procy connect` e os comandos construídos sobre eles): uma entrada por conexão, com o protocolo `connect`, o nome de usuário da pessoa, sem porta pública e sem túnel.
 * **Conexões por [túneis entre dispositivos](/docs/remote-access/tunnels-between-devices/)** (beta): uma entrada por conexão, com o protocolo `door`. O dispositivo é o dispositivo de entrada, `tunnel_id` é o id do túnel, `remote` indica o destino e o dispositivo de saída, e `source_ip` é a máquina na rede do dispositivo de entrada. `encryption` `device` significa criptografado do dispositivo de entrada até o dispositivo de saída.
+* **[Conexões diretas](/docs/devices/direct-connections/)** (beta) entre dispositivos e do `procy` são entradas como as outras, e a interface web mostra **Direto** no lugar do servidor. O servidor apresentou as duas pontas, mas não transportou os dados, e os bytes não contam como tráfego da sua organização. As conexões de páginas web até um programa em um dispositivo não são registradas aqui.
 * **Tentativas negadas** são agrupadas: todas as tentativas de um endereço em um túnel dentro de um minuto formam uma única entrada, com o número de tentativas. Uma varredura de portas não consegue inundar o log.
 
 Cada entrada tem:
@@ -29,11 +30,12 @@ Cada entrada tem:
 | `local_port`, `remote` | a porta pública do túnel no servidor (0 para `connect` e `door`) e o destino dele do lado do dispositivo |
 | `username` | quem o abriu por meio de um login (`procy`, um terminal no navegador, uma unidade); vazio para uma porta pública |
 | `encryption` | `device`: criptografado até o dispositivo; `server`: legível no servidor; vazio para uma porta pública |
+| `path` | `direct`: os dados foram [direto entre as duas pontas](/docs/devices/direct-connections/); vazio: pelo servidor |
 | `node_id` | o servidor que a transportou (em um cluster) |
 | `source_ip`, `source_port` | de onde veio a conexão (a porta é 0 para negações agrupadas) |
 | `status`, `reason`, `attempts` | o resultado e, para uma negação ou falha, o motivo |
 | `started_at`, `ended_at` | quando começou e terminou (`null` enquanto estiver aberta) |
-| `bytes_to_device`, `bytes_to_user` | o que transportou em cada sentido |
+| `bytes_to_device`, `bytes_to_user` | o que transportou em cada sentido; para conexões diretas, conforme informado pelas duas pontas |
 | `state` | `active`, `closed` ou `lost` |
 | `source_familiar` | se o endereço entrou na sua organização recentemente |
 

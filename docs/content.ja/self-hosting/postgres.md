@@ -2,7 +2,7 @@
 title: "Postgresとクラスター（プレビュー）：複数ノードでのセルフホスト"
 weight: 60
 slug: postgres
-source_hash: 4ff668a3b3a616d4fa77bb22f6c4e022e269aaeea5ecb5fd059a305e72bb7bbf
+source_hash: 59d229e863dce55e00b25760e45a42fd429e7e61265d1507aed0927edc4401e6
 ---
 {{< toc >}}
 
@@ -104,6 +104,24 @@ rportd -c /etc/rport/rportd.conf
 
 [アクセス申請](/docs/remote-access/access-requests/)には、すべてのノードが新しいリリースであることと、`device_access_policies(text)` と `device_access_gating(text, text, text[])`
 に対するデバイスロールの権限が必要です。権限は同じ `rportd migrate` コマンドで付与されます。デバイスプロセスはこれらを通じて、どのデバイスに承認が必要かを読み取って公開ポートを拒否し、各デバイスが接続時に、承認が必要などのクライアントグループに一致するかを記録します。それまでは、サーバーはアクセス申請を有効にすることを拒否します。
+
+### 0.52へのアップグレード {#upgrading-to-052}
+
+0.52では、[直接接続](/docs/devices/direct-connections/)が追加されます。`rportd migrate` は、テーブル `direct_connections`、`direct_devices`、`direct_reports` を、`doors` と `tunnel_connections` に列 `path` を、そして `ingest_tunnel_connections` の新しいバージョンを追加します。デバイスロールには、2つの新しい関数 `device_entry_doors_path(text, text)` と `device_door_path(text, text)` の権限が必要です。いつもどおり `--grant-device-to` を付けてコマンドを実行してください。
+
+デバイスプロセスを先にアップグレードしてください。すべてのノードが0.52を実行するまで、それより前のバージョンのノードは、デバイス間トンネルの接続をサーバー経由で送り、「直接のみ」のトンネルの接続は一切送りません。直接接続には、すべてのノードの[`[direct]` セクション](/docs/devices/direct-connections/#on-your-own-server)に `stun_servers` が必要です。
+
+### 0.52から0.51に戻す {#going-back-from-052-to-051}
+
+0.51のデバイスプロセスは、データベースロールが知らない関数を実行できる間は起動を拒否し、それらの関数名をメッセージに示します。最初のノードを戻す前に、関数のオーナーまたはスーパーユーザーとして、その権限を取り消してください。`procy_device` の代わりに、自分のデバイスロールの名前を入れてください。
+
+```sql
+REVOKE EXECUTE ON FUNCTION device_entry_doors_path(text, text), device_door_path(text, text) FROM procy_device;
+```
+
+その後、ノードを1つずつ古いバージョンにします。再び先に進むには、`--grant-device-to` を付けて `rportd migrate` を実行します。
+
+戻した後、「可能な場合は直接」のトンネルはサーバーを経由します。「直接のみ」のトンネルと、Webページからのトンネルは停止します。設定は残り、0.52に戻ると再び動作します。
 
 ### 0.50へのアップグレード {#upgrading-to-050}
 

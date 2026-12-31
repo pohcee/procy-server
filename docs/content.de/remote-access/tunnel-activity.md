@@ -2,7 +2,7 @@
 title: "Tunnelaktivität: wer sich wann verbunden hat"
 weight: 60
 slug: tunnel-activity
-source_hash: 389b11e9ae4af94be4a3cd0b2c926c2ac86c92b8de27fd0ea2c416d09d3e5843
+source_hash: a28cd848a9c943a9fa6ad485c114a73aeaa7ba0e3e85d589d59921babbbe9f87
 ---
 {{< toc >}}
 
@@ -17,6 +17,7 @@ Der Server, der einen Tunnel hält, hält jeden Versuch fest, ihn zu verwenden:
 * **Tunnel über den Browser** (RDP, VNC und HTTP über den Tunnel-Proxy): ein Eintrag pro Verbindung zum Proxy, mit der tatsächlichen Adresse des Browsers.
 * **Verbindungen über procy** (`procy forward`, `procy connect` und die darauf aufbauenden Befehle): ein Eintrag pro Verbindung, mit dem Protokoll `connect`, dem Benutzernamen der Person, ohne öffentlichen Port und ohne Tunnel.
 * **Verbindungen über [Tunnel zwischen Geräten](/docs/remote-access/tunnels-between-devices/)** (Beta): ein Eintrag pro Verbindung, mit dem Protokoll `door`. Das Gerät ist das Eingangsgerät, `tunnel_id` ist die ID des Tunnels, `remote` nennt das Ziel und das Ausgangsgerät, und `source_ip` ist der Rechner im Netzwerk des Eingangsgeräts. `encryption` `device` bedeutet verschlüsselt vom Eingangsgerät bis zum Ausgangsgerät.
+* **[Direkte Verbindungen](/docs/devices/direct-connections/)** (Beta) zwischen Geräten und von `procy` sind Einträge wie die anderen, und die Weboberfläche zeigt **Direkt** anstelle des Servers. Der Server hat die beiden Enden miteinander bekannt gemacht, aber die Daten nicht übertragen, und die Bytes zählen nicht als Datenverkehr Ihrer Organisation. Verbindungen von Webseiten zu einem Programm auf einem Gerät werden hier nicht festgehalten.
 * **Abgelehnte Versuche** werden zusammengefasst: Alle Versuche einer Adresse auf einem Tunnel innerhalb einer Minute ergeben einen Eintrag, mit der Anzahl der Versuche. Ein Portscan kann das Protokoll nicht überfluten.
 
 Jeder Eintrag enthält:
@@ -29,11 +30,12 @@ Jeder Eintrag enthält:
 | `local_port`, `remote` | der öffentliche Port des Tunnels auf dem Server (0 bei `connect` und `door`) und sein Ziel auf der Seite des Geräts |
 | `username` | wer ihn über eine Anmeldung geöffnet hat (`procy`, ein Browser-Terminal, ein Laufwerk); leer bei einem öffentlichen Port |
 | `encryption` | `device`: bis zum Gerät verschlüsselt; `server`: auf dem Server lesbar; leer bei einem öffentlichen Port |
+| `path` | `direct`: Die Daten liefen [direkt zwischen den beiden Enden](/docs/devices/direct-connections/); leer: über den Server |
 | `node_id` | der Server, der ihn übertragen hat (in einem Cluster) |
 | `source_ip`, `source_port` | woher die Verbindung kam (der Port ist 0 bei zusammengefassten Ablehnungen) |
 | `status`, `reason`, `attempts` | das Ergebnis und, bei einer Ablehnung oder einem Fehler, der Grund |
 | `started_at`, `ended_at` | wann sie begann und endete (`null`, solange sie offen ist) |
-| `bytes_to_device`, `bytes_to_user` | was sie in jede Richtung übertragen hat |
+| `bytes_to_device`, `bytes_to_user` | was sie in jede Richtung übertragen hat; bei direkten Verbindungen nach Angabe der beiden Enden |
 | `state` | `active`, `closed` oder `lost` |
 | `source_familiar` | ob sich von der Adresse aus kürzlich jemand bei Ihrer Organisation angemeldet hat |
 
