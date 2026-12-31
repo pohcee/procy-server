@@ -10,6 +10,20 @@ working with every change listed here: where a feature needs a newer client, it 
 
 ## December 2026
 
+### Direct connections: tunnels without a server in between (beta)
+
+The data of a tunnel can now go straight between its two ends, encrypted from one to the other, and not through the Procy server.
+Procy only introduces the two to each other. It works for tunnels between devices, for `procy ssh`, `scp`, `rsync`, `sshfs`, `rdp` and
+`forward`, and for a new kind of tunnel: from the pages of your own web application to one program on a device.
+
+You choose it for each tunnel, and for `procy` for the organization or in a command: through the server as always, directly when
+possible, or only directly. Everything is set in Procy, and nothing on the devices. The map shows direct connections as a line straight
+between the two ends, and each device can be checked and tested from your browser. Most networks need no change; for the others, one
+UDP port can be forwarded to the device. Nothing changes until you choose it.
+
+It needs the Procy client 0.52.0 on the devices, `procy` 1.17.0 on your computer, and server 0.52.0 if you host it yourself. See
+[direct connections](/docs/devices/direct-connections/).
+
 ### Fewer menu items and device tabs
 
 What you use together now shares one place. In the menu, **Run** holds Execute, Schedules and the Script library;

@@ -108,8 +108,9 @@ func (s *Server) watchCluster() {
 	if s.apiListener != nil {
 		w.sessions = s.apiListener.apiSessions
 	}
-	if s.apiListener != nil && s.apiListener.deviceProfiles != nil {
-		w.afterClients = s.apiListener.deviceProfiles
+	services := s.settingsServices()
+	if len(services) > 0 {
+		w.afterClients = services
 	}
 	s.cluster.Watch(w)
 	if s.publicPortsWatcher != nil {
@@ -118,8 +119,23 @@ func (s *Server) watchCluster() {
 	if s.accessNoter != nil {
 		s.cluster.Watch(s.accessNoter)
 	}
-	if s.apiListener != nil && s.apiListener.deviceProfiles != nil {
-		s.cluster.Watch(s.apiListener.deviceProfiles) // after w: it reads the clients w refreshed
+	if len(services) > 0 {
+		s.cluster.Watch(services) // after w: they read the clients w refreshed
+	}
+}
+
+// watchers are several, told one after the other.
+type watchers []cluster.Watcher
+
+func (ws watchers) OnChanges(ctx context.Context, changes []cluster.Change) {
+	for _, w := range ws {
+		w.OnChanges(ctx, changes)
+	}
+}
+
+func (ws watchers) OnReset(ctx context.Context) {
+	for _, w := range ws {
+		w.OnReset(ctx)
 	}
 }
 

@@ -16,6 +16,7 @@ import (
 	"github.com/pohcee/procy-server/server/repotest"
 	pgdoors "github.com/pohcee/procy-server/server/storage/postgres/doors"
 	"github.com/pohcee/procy-server/server/storage/postgres/pgtest"
+	"github.com/pohcee/procy-server/share/session"
 )
 
 // Tunnels between devices come along with all their devices; a door of a device that isn't there is left out, and a second run
@@ -25,7 +26,7 @@ func TestImportDoors(t *testing.T) {
 	d := newDataDir(t)
 	at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 	door := doors.Door{Name: "Warehouse to ERP", EntryClientID: "c1", Listen: "192.0.2.20:11112", Sources: []string{"192.0.2.0/28", "2001:db8::/32"},
-		ExitClientID: "c2", Target: "127.0.0.1:11112", CreatedAt: at, CreatedBy: "alice", UpdatedAt: at, UpdatedBy: "bob"}
+		ExitClientID: "c2", Target: "127.0.0.1:11112", Path: session.PathDirect, CreatedAt: at, CreatedBy: "alice", UpdatedAt: at, UpdatedBy: "bob"}
 	gone := door
 	gone.ExitClientID, gone.Listen = "gone", "192.0.2.20:11113"
 	var made, left doors.Door                 // of a device profile, and of one that is gone

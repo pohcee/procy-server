@@ -17,6 +17,7 @@ import (
 	pgclients "github.com/pohcee/procy-server/server/storage/postgres/clients"
 	pgcloudstorage "github.com/pohcee/procy-server/server/storage/postgres/cloudstorage"
 	pgdeviceprofiles "github.com/pohcee/procy-server/server/storage/postgres/deviceprofiles"
+	pgdirectconn "github.com/pohcee/procy-server/server/storage/postgres/directconn"
 	pgdoors "github.com/pohcee/procy-server/server/storage/postgres/doors"
 	pgfeatures "github.com/pohcee/procy-server/server/storage/postgres/features"
 	pgjobs "github.com/pohcee/procy-server/server/storage/postgres/jobs"
@@ -64,19 +65,20 @@ func Repositories(db *sqlx.DB, cfg *chconfig.Config) *chserver.Repositories {
 		ClientAuth:    clientauth.New(db),
 		OIDC:          pgoidc.New(db),
 		// the organizations' tunnel connections, on the application role under row-level security
-		TunnelActivity: pgtunnelactivity.New(db),
-		PortUse:        pgportuse.New(db),
-		PortOpeners:    pgportuse.New(db),
-		PublicPorts:    pgpublicports.NewPostgresStore(db),
-		Credentials:    remoteaccess.NewCredentials(db),
-		KnownHosts:     remoteaccess.NewKnownHosts(db),
-		Preferences:    remoteaccess.NewPreferences(db),
-		SSHKeys:        remoteaccess.NewSSHKeys(db),
-		Drives:         remoteaccess.NewDrives(db),
-		AccessRequests: pgaccessrequests.New(db),
-		AgentAccess:    pgagentaccess.New(db),
-		Features:       pgfeatures.Store{DB: db},
-		DeviceProfiles: pgdeviceprofiles.NewStore(db),
+		TunnelActivity:    pgtunnelactivity.New(db),
+		PortUse:           pgportuse.New(db),
+		PortOpeners:       pgportuse.New(db),
+		PublicPorts:       pgpublicports.NewPostgresStore(db),
+		DirectConnections: pgdirectconn.NewPostgresStore(db),
+		Credentials:       remoteaccess.NewCredentials(db),
+		KnownHosts:        remoteaccess.NewKnownHosts(db),
+		Preferences:       remoteaccess.NewPreferences(db),
+		SSHKeys:           remoteaccess.NewSSHKeys(db),
+		Drives:            remoteaccess.NewDrives(db),
+		AccessRequests:    pgaccessrequests.New(db),
+		AgentAccess:       pgagentaccess.New(db),
+		Features:          pgfeatures.Store{DB: db},
+		DeviceProfiles:    pgdeviceprofiles.NewStore(db),
 	}
 	r.Recordings = pgrecordings.New(db) // also when recording is disabled here: see Service's Disabled
 	if cfg.Doors.Enabled {

@@ -9,6 +9,7 @@ import (
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/share/comm"
 	"github.com/pohcee/procy-server/share/devicesettings"
+	"github.com/pohcee/procy-server/share/direct/introduce"
 	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/session"
 	"github.com/pohcee/procy-server/share/storage"
@@ -77,5 +78,17 @@ func (NotConnectedDispatcher) PutStorage(context.Context, string, dispatch.Stora
 }
 
 func (NotConnectedDispatcher) PutSettings(context.Context, string, devicesettings.Put) (*devicesettings.Reply, error) {
+	return nil, ErrNotConnected
+}
+
+func (NotConnectedDispatcher) DirectOffer(context.Context, string, introduce.OfferRequest) (*introduce.Answer, error) {
+	return nil, ErrNotConnected
+}
+
+func (NotConnectedDispatcher) PutDirect(context.Context, string, introduce.Settings) (*introduce.State, error) {
+	return nil, ErrNotConnected
+}
+
+func (NotConnectedDispatcher) DirectCheck(context.Context, string) (*introduce.State, error) {
 	return nil, ErrNotConnected
 }

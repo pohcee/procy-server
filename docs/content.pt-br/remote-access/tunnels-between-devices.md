@@ -2,7 +2,7 @@
 title: "Túneis entre dispositivos"
 weight: 11
 slug: tunnels-between-devices
-source_hash: 099dca580fe7928eb28b8512d59315a2141121dfbc7d45aa85a42fcd266dd339
+source_hash: 4574d1d833b59356380e19ee58b56535ddd598f69833eecc7835e4f472a8c399
 ---
 {{< toc >}}
 
@@ -34,7 +34,7 @@ Para alcançar um dispositivo a partir do seu próprio computador, use um [túne
 
 ## O que é criptografado {#what-is-encrypted}
 
-Os servidores Procy repassam esse tráfego criptografado e não veem o conteúdo. O Procy não criptografa as outras duas partes do caminho: da máquina da LAN até o dispositivo de entrada, e do dispositivo de saída até o destino.
+Os servidores Procy repassam esse tráfego criptografado e não veem o conteúdo. Com o [Caminho dos dados](#how-the-data-goes), ele também pode ir direto de dispositivo a dispositivo, criptografado da mesma forma. O Procy não criptografa as outras duas partes do caminho: da máquina da LAN até o dispositivo de entrada, e do dispositivo de saída até o destino.
 
 | Parte do caminho | Criptografada |
 | --- | --- |
@@ -107,6 +107,8 @@ Abra **Túneis**, escolha **Novo túnel** e faça-o começar em um endereço de 
 
 Na API e no `rport.conf`, o endereço e a porta formam um único valor, com os endereços IPv6 entre colchetes: `[2001:db8::20]:11112`.
 
+* **Caminho dos dados**: pelo servidor do Procy, a menos que você escolha outra coisa. Veja [abaixo](#how-the-data-goes).
+
 Os dispositivos recebem o túnel em segundos. Você também pode criá-lo [pela API](#api).
 
 Se muitos dispositivos precisam do mesmo túnel, configure-o uma vez em um [perfil de
@@ -152,6 +154,20 @@ O dispositivo de saída não precisa de nenhuma porta aberta, nem o servidor Pro
 
    Isso mostra que o dispositivo de entrada responde, não que o destino responde.
 3. Veja a conexão na [atividade dos túneis](/docs/remote-access/tunnel-activity/). `allowed` significa que o dispositivo de saída alcançou o destino.
+
+## Caminho dos dados {#how-the-data-goes}
+
+Os dados de um túnel podem ir direto do dispositivo de entrada para o dispositivo de saída, sem o servidor Procy no meio. Nesse caso, eles não contam como tráfego da sua organização. Escolha isso no formulário do túnel:
+
+| Opção | O que faz |
+| --- | --- |
+| **Pelo servidor do Procy** | Como sempre. Funciona em qualquer rede que deixe os dispositivos alcançarem o Procy. |
+| **Diretamente quando possível** | Direto onde as duas redes permitem; caso contrário, pelo servidor Procy. |
+| **Somente diretamente** | Nunca pelo servidor Procy. Onde as redes não permitem, as conexões são recusadas. |
+
+Os dois dispositivos precisam do cliente Procy 0.52.0, e o servidor também, se você mesmo o hospeda. Nada é configurado nos dispositivos. A primeira conexão demora um pouco mais enquanto os dois se encontram: com **Diretamente quando possível**, no máximo 4 segundos, e depois ela passa pelo servidor. Se não houve um caminho direto, a próxima tentativa é depois de 2 minutos. Uma conexão aberta continua no caminho em que começou; quando uma conexão direta cai, o aplicativo precisa se conectar de novo.
+
+A página do túnel e o **Mapa** mostram quantas das conexões abertas são diretas. O que as redes precisam permitir, e como verificar isso, está em [conexões diretas](/docs/devices/direct-connections/).
 
 ## Linhas no rport.conf {#lines-in-rportconf}
 
@@ -318,6 +334,7 @@ A máquina da LAN só vê que a conexão foi fechada ou recusada. O motivo está
 | Conexão fechada | `wrong_key` | A chave do dispositivo de saída não é a que o dispositivo de entrada espera: a do `exit_key` nas linhas dele, ou a do Procy. |
 | Conexão fechada | `exit_unknown` | O dispositivo de entrada pediu um dispositivo de saída que o túnel não tem (mais). |
 | Conexão fechada | `not_configured` | O dispositivo de saída não deixa o dispositivo de entrada alcançar esse destino: o `tunnel_allowed` o deixa de fora, ou um dispositivo com linhas não tem nenhum `[[doors.exit]]` com esse destino e a chave do dispositivo de entrada. |
+| Conexão fechada | `no_direct_connection` | O túnel vai [somente diretamente](#how-the-data-goes), e as duas redes não permitem isso. Veja [conexões diretas](/docs/devices/direct-connections/#what-the-network-must-allow). |
 | Conexão fechada | `door limit: …` | O túnel atingiu um [limite](#limits). |
 | Conexão fechada | `the organization's transfer limit` | A organização atingiu o seu [limite de transferência](/docs/hosted/billing-and-usage/). |
 
@@ -467,7 +484,7 @@ Você pode [alterá-los](/docs/self-hosting/fine-tuning-the-server/#tunnels-betw
 
 * **Uma conexão aberta termina quando qualquer um dos dois dispositivos perde a conexão com o Procy**, por exemplo quando um cliente reinicia. No Procy hospedado, conte com isso pelo menos uma vez por dia. O aplicativo precisa se conectar de novo. Com [failover](#failover-several-entry-or-exit-devices), a nova conexão funciona na hora.
 * Um túnel tem no máximo 8 dispositivos de entrada e 8 dispositivos de saída.
-* Os bytes contam como tráfego de túnel do dispositivo de entrada que recebeu a conexão, uma vez por conexão.
+* Os bytes contam como tráfego de túnel do dispositivo de entrada que recebeu a conexão, uma vez por conexão. Os das conexões [diretas](#how-the-data-goes) não contam.
 
 ## API {#api}
 
@@ -491,6 +508,7 @@ curl -s -u "$CREDS" -X POST "$PROCY/doors" -H 'Content-Type: application/json' -
 
 * `GET /doors` os lista; `filter[client_id]` limita a lista a um dispositivo. `GET /doors/{id}` retorna um.
 * `PUT /doors/{id}` substitui o túnel **inteiro**, então envie todos os campos. `"enabled": false` o desativa; sem `enabled`, o túnel é ativado.
+* `path` diz [o caminho dos dados](#how-the-data-goes): `relay` (o padrão), `direct_first` ou `direct`. Se ficar de fora de um `PUT`, continua como está. `open_direct` na resposta é quantas das conexões abertas são diretas.
 * `DELETE /doors/{id}` o exclui.
 * Para [failover](#failover-several-entry-or-exit-devices), envie `entry_client_ids` e `exit_client_ids` com todos os dispositivos, em ordem, em vez de `entry_client_id` e `exit_client_id`. A resposta tem as duas listas e `devices`, o estado e as linhas de cada dispositivo. Um `PUT` sem as listas mantém os outros dispositivos, desde que o primeiro continue.
 

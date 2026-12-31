@@ -2,18 +2,19 @@
 title: "Gestire i tunnel"
 weight: 10
 slug: managing-tunnels
-source_hash: d974a14943db890c085336adb90ee5e18c5fec96f994cf1063bbe7e1422f4d3f
+source_hash: d7f6347659a872ed4c49bec2026ab74263aaedb1bd13dd21c199ebbbb18ff1eb
 ---
 {{< toc >}}
 
-Un tunnel porta a una porta dietro un dispositivo, senza VPN e senza aprire porte sulla rete del dispositivo. Ne esistono due tipi, che si distinguono per il punto di partenza:
+Un tunnel porta a una porta dietro un dispositivo, senza VPN e senza aprire porte sulla rete del dispositivo. Ne esistono tre tipi, che si distinguono per il punto di partenza:
 
 | Tunnel | Parte da | Porta a | Usalo quando |
 | --- | --- | --- | --- |
 | **Verso un dispositivo** | una porta sul server Procy | una porta su un dispositivo o dietro di esso | ti servono SSH, desktop remoto o una pagina web di un dispositivo da un altro computer |
 | **Tra dispositivi** (beta) | un indirizzo su un dispositivo | una porta su un secondo dispositivo o dietro di esso | una macchina senza Procy deve raggiungere un servizio altrove |
+| **Da pagine web** (beta) | il browser di chi usa la tua applicazione web | un programma su un dispositivo | la tua applicazione usa dati conservati su un dispositivo |
 
-Questa pagina tratta i tunnel **verso un dispositivo**: come crearli, usarli e chiuderli nell’interfaccia web e tramite l’API. Per l’altro tipo, vedi [tunnel tra dispositivi](/docs/remote-access/tunnels-between-devices/). Entrambi funzionano su Procy in hosting e sui server in self-hosting.
+Questa pagina tratta i tunnel **verso un dispositivo**: come crearli, usarli e chiuderli nell’interfaccia web e tramite l’API. Per gli altri, vedi [tunnel tra dispositivi](/docs/remote-access/tunnels-between-devices/) e [tunnel da pagine web](/docs/devices/direct-connections/#tunnels-from-web-pages). Tutti funzionano su Procy in hosting e sui server in self-hosting.
 
 ![Tunnel on demand: il dispositivo si connette in uscita e resta in attesa; tu richiedi un tunnel; il server apre una porta e lo comunica al dispositivo sulla connessione esistente; ti connetti a quella porta e arrivi alla porta del dispositivo](/docs/images/procy-on-demand-tunnel.svg)
 
@@ -23,7 +24,7 @@ Il dispositivo mantiene una sola connessione in uscita verso il server. Quando c
 **Senza una porta sul server:** [`procy forward`](/docs/remote-access/connecting-with-procy/) e i comandi `procy ssh`, `scp`, `rsync`, `sshfs` e `rdp` raggiungono una porta di un dispositivo tramite il tuo accesso, sulla porta 443, e non aprono alcuna porta sul server. Usa un tunnel su porta quando deve connettersi un programma su un altro computer, oppure per UDP, e solo dove la tua organizzazione consente le porte pubbliche.
 {{< /hint >}}
 
-La pagina **Tunnel** elenca entrambi i tipi. La sua **Mappa** mostra i tuoi dispositivi con i loro tunnel verso un dispositivo. La mappa, e la scelta **Unità** dell’elenco, mostrano anche le [unità mappate](/docs/remote-access/drives/), le [unità cloud e le copie](/docs/remote-access/cloud-storage/#the-tunnels-page) di ogni dispositivo.
+La pagina **Tunnel** elenca tutti i tipi. La sua **Mappa** mostra i tuoi dispositivi con i loro tunnel. I dati che passano [direttamente](/docs/devices/direct-connections/), senza il server Procy, sono una linea dritta tra i due capi. La mappa, e la scelta **Unità** dell’elenco, mostrano anche le [unità mappate](/docs/remote-access/drives/), le [unità cloud e le copie](/docs/remote-access/cloud-storage/#the-tunnels-page) di ogni dispositivo.
 
 Per creare tunnel il tuo gruppo di utenti ha bisogno del permesso **tunnels** (vedi [permessi](/docs/hosted/permissions-model/)) e vedi solo i dispositivi a cui hai accesso.
 

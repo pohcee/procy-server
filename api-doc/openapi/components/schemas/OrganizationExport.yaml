@@ -11,5 +11,7 @@ properties:
   device_settings: {type: array, items: {type: object}}
   stored_tunnels: {type: array, items: {type: object}}
   doors: {type: array, items: {type: object}}
+  direct_connections: {type: array, items: {type: object}}
+  direct_devices: {type: array, items: {type: object}}
   schedules: {type: array, items: {type: object}}
   library: {type: array, items: {type: object}}

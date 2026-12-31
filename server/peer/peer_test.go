@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/pohcee/procy-server/share/devicesettings"
+	"github.com/pohcee/procy-server/share/direct/introduce"
 	"github.com/pohcee/procy-server/share/session"
 	"github.com/pohcee/procy-server/share/storage"
 
@@ -413,6 +414,24 @@ func TestPeerErrorsKeepTheirMeaning(t *testing.T) {
 	assert.ErrorIs(t, err, dispatch.ErrSettingsUnsupported)
 	pr.local.err = nil
 
+	// direct_offer too, with a refusal's status and body as they are
+	refusal, err := pr.dispatcher.DirectOffer(ctxA(), "c1", introduce.OfferRequest{Token: "t", Offers: []string{"v=0"}})
+	require.NoError(t, err)
+	assert.Equal(t, 403, refusal.Status)
+	assert.JSONEq(t, `{"code":"refused","message":"t"}`, string(refusal.Body))
+	pr.local.err = dispatch.ErrDirectUnsupported
+	_, err = pr.dispatcher.DirectOffer(ctxA(), "c1", introduce.OfferRequest{})
+	assert.ErrorIs(t, err, dispatch.ErrDirectUnsupported)
+	_, err = pr.dispatcher.DirectCheck(ctxA(), "c1")
+	assert.ErrorIs(t, err, dispatch.ErrDirectUnsupported)
+	pr.local.err = nil
+	state, err := pr.dispatcher.PutDirect(ctxA(), "c1", introduce.Settings{Target: "127.0.0.1:80"})
+	require.NoError(t, err)
+	assert.Equal(t, &introduce.State{State: introduce.StateReady, Target: "127.0.0.1:80"}, state)
+	state, err = pr.dispatcher.DirectCheck(ctxA(), "c1")
+	require.NoError(t, err)
+	assert.Equal(t, &introduce.State{State: introduce.StateOff}, state)
+
 	_, err = pr.dispatcher.RunJob(context.Background(), "c1", &models.Job{JID: "j"})
 	assert.ErrorIs(t, err, tenant.ErrMissing)
 }
@@ -692,4 +711,28 @@ func TestUIStreamGetsTheStoredResultWhenStreamBreaks(t *testing.T) {
 	require.Eventually(t, func() bool { return len(ui.all()) == 1 }, 10*time.Second, 20*time.Millisecond)
 	assert.Contains(t, ui.all()[0], "final:")
 	assert.Contains(t, ui.all()[0], models.JobStatusSuccessful)
+}
+
+func (f *fakeLocal) DirectOffer(ctx context.Context, _ string, offer introduce.OfferRequest) (*introduce.Answer, error) {
+	f.seen(ctx)
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &introduce.Answer{Status: 403, Body: json.RawMessage(`{"code":"refused","message":"` + offer.Token + `"}`)}, nil
+}
+
+func (f *fakeLocal) PutDirect(ctx context.Context, _ string, s introduce.Settings) (*introduce.State, error) {
+	f.seen(ctx)
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &introduce.State{State: introduce.StateReady, Target: s.Target}, nil
+}
+
+func (f *fakeLocal) DirectCheck(ctx context.Context, _ string) (*introduce.State, error) {
+	f.seen(ctx)
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &introduce.State{State: introduce.StateOff}, nil
 }

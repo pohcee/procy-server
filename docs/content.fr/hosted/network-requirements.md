@@ -2,7 +2,7 @@
 title: "Exigences réseau : pare-feu et proxy pour procy.sh"
 weight: 60
 slug: network-requirements
-source_hash: ea829674b9ed280acbd64b91d06aeae4a9b77130f9dfdb0db2f0cc1b88dfd749
+source_hash: 7f59239a2a6d1921228f3b74918d8efec93ae3f7e55a4928eb04472dc025a9f3
 ---
 {{< toc >}}
 
@@ -11,7 +11,8 @@ administrateurs informatiques et réseau des sites où se trouvent vos appareils
 mêmes règles s’appliquent avec les noms et les ports de votre serveur.
 
 Tout est **sortant** depuis votre réseau. Procy n’a jamais besoin d’un port entrant ni d’une redirection de port de votre côté :
-l’appareil se connecte vers l’extérieur et garde la connexion ouverte.
+l’appareil se connecte vers l’extérieur et garde la connexion ouverte. La seule exception est facultative : pour les
+[connexions directes](/docs/devices/direct-connections/), un site dont le routeur est strict peut rediriger un port UDP vers un appareil.
 
 ## Appareils (le client Procy) {#devices-the-procy-client}
 
@@ -75,6 +76,21 @@ pas de tunnels de port, et tout passe par le port 443. L’UDP vers un appareil 
 
 Ceci concerne les ordinateurs des personnes. Les appareils eux-mêmes se connectent toujours comme décrit
 [plus haut](#devices-the-procy-client), sur le port 80 ou 443.
+
+## Connexions directes {#direct-connections}
+
+Les [connexions directes](/docs/devices/direct-connections/) vont directement entre deux appareils, ou entre l’ordinateur ou le
+navigateur d’une personne et un appareil, sans passer par Procy. Elles sont facultatives, et désactivées tant qu’un administrateur
+de votre organisation ne les active pas pour un tunnel ou pour `procy`. Les deux extrémités ont alors aussi besoin, en sortie, de :
+
+| Destination | Port | Pourquoi |
+| --- | --- | --- |
+| `us-central1.connect.procy.sh`, `us-east1.connect.procy.sh` | UDP 3478 | Connaître sa propre adresse extérieure (STUN). Ne transporte aucune donnée. |
+| l’autre extrémité, donc n’importe quelle adresse | UDP, tous les ports | La connexion elle-même, chiffrée de bout en bout. |
+
+Si ce n’est pas autorisé, ou si les routeurs des deux côtés sont stricts, un port UDP peut être
+[redirigé vers l’appareil](/docs/devices/direct-connections/#forward-a-port). Sans voie directe, les tunnels entre appareils et
+`procy` peuvent passer par Procy comme toujours.
 
 ## Si votre pare-feu n’autorise que des adresses IP {#if-your-firewall-allows-ip-addresses-only}
 

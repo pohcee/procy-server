@@ -2,7 +2,7 @@
 title: "Requisitos de red y reglas de firewall"
 weight: 60
 slug: network-requirements
-source_hash: ea829674b9ed280acbd64b91d06aeae4a9b77130f9dfdb0db2f0cc1b88dfd749
+source_hash: 7f59239a2a6d1921228f3b74918d8efec93ae3f7e55a4928eb04472dc025a9f3
 ---
 {{< toc >}}
 
@@ -11,7 +11,8 @@ administradores de TI y de red de las sedes donde están tus dispositivos y usua
 mismas reglas con los nombres y puertos de tu servidor.
 
 Todo es **saliente** desde tu red. Procy nunca necesita un puerto entrante ni una redirección de puertos en tu lado:
-el dispositivo se conecta hacia fuera y mantiene la conexión abierta.
+el dispositivo se conecta hacia fuera y mantiene la conexión abierta. La única excepción es opcional: para las
+[conexiones directas](/docs/devices/direct-connections/), un sitio con un router estricto puede reenviar un puerto UDP a un dispositivo.
 
 ## Dispositivos (el cliente de Procy) {#devices-the-procy-client}
 
@@ -75,6 +76,21 @@ túneles de puerto y todo va por el puerto 443. Lo único que necesita un túnel
 
 Esto se refiere a los equipos de las personas. Los propios dispositivos se siguen conectando como se describe
 [más arriba](#devices-the-procy-client), por el puerto 80 o 443.
+
+## Conexiones directas {#direct-connections}
+
+Las [conexiones directas](/docs/devices/direct-connections/) van directamente entre dos dispositivos, o entre el ordenador o el
+navegador de una persona y un dispositivo, sin pasar por Procy. Son opcionales, y están desactivadas salvo que un administrador de
+tu organización las active para un túnel o para `procy`. En ese caso, ambos extremos necesitan además, hacia fuera:
+
+| Destino | Puerto | Por qué |
+| --- | --- | --- |
+| `us-central1.connect.procy.sh`, `us-east1.connect.procy.sh` | UDP 3478 | Conocer la propia dirección exterior (STUN). No transporta datos. |
+| el otro extremo, así que cualquier dirección | UDP, cualquier puerto | La propia conexión, cifrada de extremo a extremo. |
+
+Donde esto no se permite, o los routers de ambos extremos son estrictos, se puede
+[reenviar un puerto UDP al dispositivo](/docs/devices/direct-connections/#forward-a-port). Sin una vía directa, los túneles entre
+dispositivos y `procy` pueden pasar por Procy como siempre.
 
 ## Si tu firewall solo admite direcciones IP {#if-your-firewall-allows-ip-addresses-only}
 

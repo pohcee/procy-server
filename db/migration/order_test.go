@@ -16,7 +16,7 @@ import (
 )
 
 // TestStepMigrationsInOrder checks that public ports (clients 008, tunnel_activity 004), tunnels between devices (clients 009,
-// tunnel_activity 005), access requests (clients 010-012), recorded terminal approvals (clients 013), door members (clients 014),
+// tunnel_activity 005, 006), access requests (clients 010-012), recorded terminal approvals (clients 013), door members (clients 014),
 // agent access (clients 015), recorded desktop approvals (clients 016), SSH keys for the command line (clients 017), cloud storage (clients 018), operator-enabled features (clients 019), shared storage (clients 020), Procy storage (clients 021) and the approval of a recording (recordings 002) apply in that order, on a new file and on one a released server left (clients 007,
 // tunnel_activity 001), and that each leaves its tables.
 func TestStepMigrationsInOrder(t *testing.T) {
@@ -25,8 +25,8 @@ func TestStepMigrationsInOrder(t *testing.T) {
 		released uint
 		latest   uint
 	}{
-		{name: "clients", released: 7, latest: 26},
-		{name: "tunnel_activity", released: 1, latest: 5},
+		{name: "clients", released: 7, latest: 27},
+		{name: "tunnel_activity", released: 1, latest: 6},
 		{name: "recordings", released: 1, latest: 3},
 	}
 	for _, c := range cases {
@@ -37,7 +37,7 @@ func TestStepMigrationsInOrder(t *testing.T) {
 			"organization_features", "feature_requests", "procy_storage_orgs", "procy_storage_logs", "device_profiles",
 			"device_profile_targets", "device_settings", "device_settings_status", "clients_delete_device_settings", "doors_profile",
 			"storage_copies_profile", "storage_drives_profile", "storage_folders", "storage_backups", "storage_backup_runs",
-			"storage_backup_sets", "storage_backup_objects", "storage_backup_alerts", "clients_delete_backups"}
+			"storage_backup_sets", "storage_backup_objects", "storage_backup_alerts", "clients_delete_backups", "direct_connections"}
 		check := "SELECT name FROM sqlite_master WHERE type IN ('table','trigger','index') AND name = ?"
 		switch c.name {
 		case "tunnel_activity":

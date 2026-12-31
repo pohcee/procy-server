@@ -2,7 +2,7 @@
 title: "Tunnel zwischen Geräten: Standorte ohne VPN verbinden"
 weight: 11
 slug: tunnels-between-devices
-source_hash: 099dca580fe7928eb28b8512d59315a2141121dfbc7d45aa85a42fcd266dd339
+source_hash: 4574d1d833b59356380e19ee58b56535ddd598f69833eecc7835e4f472a8c399
 ---
 {{< toc >}}
 
@@ -34,7 +34,7 @@ Um ein Gerät von Ihrem eigenen Computer aus zu erreichen, verwenden Sie stattde
 
 ## Was verschlüsselt ist {#what-is-encrypted}
 
-Procy-Server leiten diesen Datenverkehr verschlüsselt weiter und sehen seinen Inhalt nicht. Die beiden anderen Teile des Wegs verschlüsselt Procy nicht: vom Rechner im LAN zum Eingangsgerät und vom Ausgangsgerät zum Ziel.
+Procy-Server leiten diesen Datenverkehr verschlüsselt weiter und sehen seinen Inhalt nicht. Mit [Weg der Daten](#how-the-data-goes) kann er auch direkt von Gerät zu Gerät laufen, genauso verschlüsselt. Die beiden anderen Teile des Wegs verschlüsselt Procy nicht: vom Rechner im LAN zum Eingangsgerät und vom Ausgangsgerät zum Ziel.
 
 | Teil des Wegs | Verschlüsselt |
 | --- | --- |
@@ -107,6 +107,8 @@ Die Beispiele verwenden ein Eingangsgerät `warehouse-gateway` mit der Adresse `
 
 In der API und in `rport.conf` sind Adresse und Port ein Wert, mit IPv6-Adressen in eckigen Klammern: `[2001:db8::20]:11112`.
 
+* **Weg der Daten**: über den Procy-Server, sofern Sie nichts anderes wählen. Siehe [unten](#how-the-data-goes).
+
 Die Geräte übernehmen den Tunnel innerhalb von Sekunden. Sie können ihn auch [über die API](#api) anlegen.
 
 Brauchen viele Geräte denselben Tunnel, richten Sie ihn einmal in einem [Geräteprofil](/docs/devices/device-profiles/#tunnels) ein: Procy legt dann für jedes seiner Geräte einen an, auch für die, die später dazukommen.
@@ -150,6 +152,20 @@ Das Ausgangsgerät braucht keinen offenen Port und der Procy-Server ebenso wenig
 
    Das zeigt, dass das Eingangsgerät antwortet, nicht dass das Ziel antwortet.
 3. Sehen Sie sich die Verbindung in der [Tunnelaktivität](/docs/remote-access/tunnel-activity/) an. `allowed` bedeutet, dass das Ausgangsgerät das Ziel erreicht hat.
+
+## Weg der Daten {#how-the-data-goes}
+
+Die Daten eines Tunnels können direkt vom Eingangsgerät zum Ausgangsgerät laufen, ohne den Procy-Server dazwischen. Sie zählen dann nicht als Datenverkehr Ihrer Organisation. Wählen Sie es im Formular des Tunnels:
+
+| Auswahl | Was sie bewirkt |
+| --- | --- |
+| **Über den Procy-Server** | Wie bisher. Funktioniert in jedem Netzwerk, in dem die Geräte Procy erreichen. |
+| **Direkt, wenn möglich** | Direkt, wo die beiden Netzwerke es erlauben, sonst über den Procy-Server. |
+| **Nur direkt** | Nie über den Procy-Server. Wo die Netzwerke es nicht erlauben, werden Verbindungen abgelehnt. |
+
+Beide Geräte brauchen den Procy-Client 0.52.0, und auch der Server, wenn Sie ihn selbst betreiben. Auf den Geräten wird nichts eingestellt. Die erste Verbindung dauert etwas länger, während die beiden einander finden: mit **Direkt, wenn möglich** höchstens 4 Sekunden, danach läuft sie über den Server. Gab es keinen direkten Weg, wird es nach 2 Minuten wieder versucht. Eine offene Verbindung bleibt auf dem Weg, auf dem sie begonnen hat; bricht eine direkte ab, muss sich die Anwendung neu verbinden.
+
+Die Seite des Tunnels und die **Karte** zeigen, wie viele der offenen Verbindungen direkt sind. Was die Netzwerke erlauben müssen und wie Sie es prüfen, steht unter [direkte Verbindungen](/docs/devices/direct-connections/).
 
 ## Zeilen in rport.conf {#lines-in-rportconf}
 
@@ -316,6 +332,7 @@ Der Rechner im LAN sieht nur, dass die Verbindung geschlossen oder abgelehnt wir
 | Verbindung geschlossen | `wrong_key` | Der Schlüssel des Ausgangsgeräts ist nicht der, den das Eingangsgerät erwartet: aus `exit_key` in seinen Zeilen oder von Procy. |
 | Verbindung geschlossen | `exit_unknown` | Das Eingangsgerät hat ein Ausgangsgerät angefragt, das der Tunnel nicht (mehr) hat. |
 | Verbindung geschlossen | `not_configured` | Das Ausgangsgerät lässt das Eingangsgerät dieses Ziel nicht erreichen: `tunnel_allowed` lässt es aus, oder ein Gerät mit Zeilen hat keinen `[[doors.exit]]` mit diesem Ziel und dem Schlüssel des Eingangsgeräts. |
+| Verbindung geschlossen | `no_direct_connection` | Der Tunnel läuft [nur direkt](#how-the-data-goes), und die beiden Netzwerke erlauben das nicht. Siehe [direkte Verbindungen](/docs/devices/direct-connections/#what-the-network-must-allow). |
 | Verbindung geschlossen | `door limit: …` | Der Tunnel hat ein [Limit](#limits) erreicht. |
 | Verbindung geschlossen | `the organization's transfer limit` | Die Organisation hat ihre [Übertragungsobergrenze](/docs/hosted/billing-and-usage/) erreicht. |
 
@@ -463,7 +480,7 @@ Auf Ihrem eigenen Server können Sie sie [ändern](/docs/self-hosting/fine-tunin
 
 * **Eine offene Verbindung endet, wenn eines der beiden Geräte seine Verbindung zu Procy verliert**, zum Beispiel wenn ein Client neu startet. Bei gehostetem Procy ist damit mindestens einmal täglich zu rechnen. Die Anwendung muss sich neu verbinden. Mit [Failover](#failover-several-entry-or-exit-devices) funktioniert ihre neue Verbindung sofort.
 * Ein Tunnel hat höchstens 8 Eingangsgeräte und 8 Ausgangsgeräte.
-* Die Bytes zählen als Tunnelverkehr des Eingangsgeräts, das die Verbindung angenommen hat, einmal pro Verbindung.
+* Die Bytes zählen als Tunnelverkehr des Eingangsgeräts, das die Verbindung angenommen hat, einmal pro Verbindung. Die von [direkten](#how-the-data-goes) Verbindungen zählen nicht.
 
 ## API {#api}
 
@@ -487,6 +504,7 @@ curl -s -u "$CREDS" -X POST "$PROCY/doors" -H 'Content-Type: application/json' -
 
 * `GET /doors` listet sie auf; `filter[client_id]` beschränkt die Liste auf ein Gerät. `GET /doors/{id}` liefert einen.
 * `PUT /doors/{id}` ersetzt den **ganzen** Tunnel, senden Sie also jedes Feld. `"enabled": false` schaltet ihn aus; ohne `enabled` wird der Tunnel eingeschaltet.
+* `path` gibt an, [welchen Weg die Daten nehmen](#how-the-data-goes): `relay` (die Voreinstellung), `direct_first` oder `direct`. Fehlt es in einem `PUT`, bleibt es, wie es ist. `open_direct` in der Antwort gibt an, wie viele der offenen Verbindungen direkt sind.
 * `DELETE /doors/{id}` löscht ihn.
 * Für [Failover](#failover-several-entry-or-exit-devices) senden Sie statt `entry_client_id` und `exit_client_id` die Felder `entry_client_ids` und `exit_client_ids` mit allen Geräten, in Reihenfolge. Die Antwort enthält beide Listen und `devices`, den Zustand und die Zeilen jedes Geräts. Ein `PUT` ohne die Listen behält die anderen Geräte, solange das erste bleibt.
 

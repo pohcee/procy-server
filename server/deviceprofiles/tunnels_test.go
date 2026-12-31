@@ -180,6 +180,15 @@ func TestTunnelsFromDevices(t *testing.T) {
 	assert.Len(t, s.done, 3)
 	assert.Equal(t, "s1>hub2 192.0.2.21:8080", s.doors()["Orders (name of s1)"])
 
+	// how the connections go
+	p.Tunnels[0].Path = "direct_first"
+	s.update(p)
+	assert.Len(t, s.done, 3)
+	now, err = s.store.Get(s.ctx, first[0].ID)
+	require.NoError(t, err)
+	assert.Equal(t, "direct_first", now.Path)
+	assert.Empty(t, s.sync())
+
 	// a device leaves the group, or isn't known for a moment
 	s.set("s1", func(d *deviceprofiles.Device) { d.Subject.OSKernel = "windows" })
 	s.world.mu.Lock()
@@ -349,6 +358,7 @@ func TestValidateTunnels(t *testing.T) {
 		"target":        func(t *deviceprofiles.Tunnel) { t.Target = "x" },
 		"sources":       func(t *deviceprofiles.Tunnel) { t.Sources = []string{"x"} },
 		"id":            func(t *deviceprofiles.Tunnel) { t.ID = "x" },
+		"path":          func(t *deviceprofiles.Tunnel) { t.Path = "fast" },
 		"port_to: from": func(t *deviceprofiles.Tunnel) {
 			t.Direction, t.ListenHost, t.PortTo = deviceprofiles.ToDevice, "::1", 80
 		},

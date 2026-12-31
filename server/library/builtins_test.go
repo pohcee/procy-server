@@ -34,7 +34,7 @@ func TestBuiltinsLoad(t *testing.T) {
 		assert.True(t, l.IsSudo)
 		assert.Equal(t, "powershell", w.Interpreter)
 		for _, impl := range []Implementation{l, w} {
-			assert.NotContains(t, impl.Code, "rport.safebridge.io")
+			assert.NotRegexp(t, `https?://`, impl.Code, "the server's address is filled in, never written out")
 			assert.Equal(t, usesPairing[b.Key], strings.Contains(impl.Code, "{{server_url}}/pairing/update"))
 		}
 	}

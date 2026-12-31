@@ -1,0 +1,26 @@
+get:
+  tags:
+    - Direct connections
+  summary: List the devices with a direct tunnel for web pages or a forwarded port
+  description: >-
+    For users with the `tunnels` permission: those of the devices that they can access. Servers with the `direct_connections`
+    capability.
+  operationId: DirectTunnelsList
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: ../components/schemas/DirectDevice.yaml
+    '403':
+      description: No `tunnels` permission
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

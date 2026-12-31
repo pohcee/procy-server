@@ -124,6 +124,7 @@ type fakeChannel struct {
 	c       net.Conn
 	written atomic.Int64
 	results chan session.Result
+	paths   chan session.PathReport
 	closed  chan struct{}
 	once    sync.Once
 }
@@ -151,6 +152,13 @@ func (f *fakeChannel) SendRequest(name string, _ bool, payload []byte) (bool, er
 			return false, err
 		}
 		f.results <- r
+	}
+	if name == session.PathRequest {
+		var r session.PathReport
+		if err := json.Unmarshal(payload, &r); err != nil {
+			return false, err
+		}
+		f.paths <- r
 	}
 	return false, nil
 }
@@ -227,7 +235,7 @@ func (f *fakeConn) OpenChannel(name string, data []byte) (ssh.Channel, <-chan *s
 	if err != nil {
 		return nil, nil, err
 	}
-	ch := &fakeChannel{c: a, results: make(chan session.Result, 4), closed: make(chan struct{})}
+	ch := &fakeChannel{c: a, results: make(chan session.Result, 4), paths: make(chan session.PathReport, 64), closed: make(chan struct{})}
 	f.mu.Lock()
 	f.chans = append(f.chans, ch)
 	f.mu.Unlock()
@@ -270,6 +278,7 @@ type fakeExit struct {
 	hold      chan struct{} // when set, Check waits for it
 	checked   chan struct{} // gets a value when Check is called
 	hellos    chan session.Hello
+	links     session.Links
 }
 
 func newFakeExit(key session.Key, target string, entryKeys ...string) *fakeExit {
@@ -280,8 +289,9 @@ func newFakeExit(key session.Key, target string, entryKeys ...string) *fakeExit 
 func (x *fakeExit) serve(raw net.Conn) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	inner, up, err := session.Accept(ctx, raw, session.AcceptOptions{
-		Key:  x.key,
-		ALPN: session.ALPNDoor,
+		Key:   x.key,
+		ALPN:  session.ALPNDoor,
+		Links: x.links,
 		Check: func(fp string, h session.Hello) *session.Refused {
 			x.hellos <- h
 			x.checked <- struct{}{}
@@ -345,4 +355,13 @@ func logLines(log, substr string) int {
 		}
 	}
 	return n
+}
+
+func dialLAN(t *testing.T, addr string) net.Conn {
+	t.Helper()
+	c, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = c.Close() })
+	require.NoError(t, c.SetDeadline(time.Now().Add(10*time.Second)))
+	return c
 }

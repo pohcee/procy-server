@@ -22,6 +22,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/doors"
 	"github.com/pohcee/procy-server/share/devicesettings"
+	"github.com/pohcee/procy-server/share/session"
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
@@ -59,6 +60,8 @@ type Tunnel struct {
 	PortTo  int      `json:"port_to,omitempty"`
 	Sources []string `json:"sources"`
 	Target  string   `json:"target"`
+	// Path is how the connections go, as doors.Door.Path has it. "" is a relay.
+	Path string `json:"path"`
 }
 
 // validateTunnels normalizes list, gives new ones their IDs and checks them.
@@ -124,7 +127,7 @@ func validateTunnels(list []Tunnel) ([]Tunnel, error) {
 		if t.ListenHost != ListenLAN {
 			t.ListenHost, _, _ = net.SplitHostPort(d.Listen)
 		}
-		t.Sources, t.Target = d.Sources, d.Target
+		t.Sources, t.Target, t.Path = d.Sources, d.Target, d.Path
 		out = append(out, t)
 	}
 	return out, nil
@@ -133,7 +136,7 @@ func validateTunnels(list []Tunnel) ([]Tunnel, error) {
 // door is the tunnel of t for a device, listening on host and port.
 func (t *Tunnel) door(clientID, host string, port int) doors.Door {
 	d := doors.Door{Name: t.Name, Listen: net.JoinHostPort(host, strconv.Itoa(port)), Sources: slices.Clone(t.Sources), Target: t.Target,
-		Enabled: *t.Enabled, ProfileTunnelID: t.ID, ProfileClientID: clientID}
+		Enabled: *t.Enabled, Path: pathOf(t.Path), ProfileTunnelID: t.ID, ProfileClientID: clientID}
 	here, there := []string{clientID}, slices.Clone(t.ClientIDs)
 	if t.Direction == ToDevice {
 		here, there = there, here
@@ -142,6 +145,8 @@ func (t *Tunnel) door(clientID, host string, port int) doors.Door {
 	d.EntryClientID, d.ExitClientID = here[0], there[0]
 	return d
 }
+
+func pathOf(path string) string { return cmp.Or(path, session.PathRelay) }
 
 // Why a device has no tunnel, or not the one the profile says.
 const (
@@ -403,7 +408,7 @@ func lanAddress(st *Status) string {
 }
 
 func sameTunnel(a, b *doors.Door) bool {
-	return a.Name == b.Name && a.Listen == b.Listen && a.Target == b.Target && a.Enabled == b.Enabled &&
+	return a.Name == b.Name && a.Listen == b.Listen && a.Target == b.Target && a.Enabled == b.Enabled && pathOf(a.Path) == pathOf(b.Path) &&
 		slices.Equal(a.Sources, b.Sources) && slices.Equal(a.Entries(), b.Entries()) && slices.Equal(a.Exits(), b.Exits())
 }
 

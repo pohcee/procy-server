@@ -2,7 +2,7 @@
 title: "Tunnel tra dispositivi"
 weight: 11
 slug: tunnels-between-devices
-source_hash: 099dca580fe7928eb28b8512d59315a2141121dfbc7d45aa85a42fcd266dd339
+source_hash: 4574d1d833b59356380e19ee58b56535ddd598f69833eecc7835e4f472a8c399
 ---
 {{< toc >}}
 
@@ -34,7 +34,7 @@ Per raggiungere un dispositivo dal tuo computer, usa invece un [tunnel verso un 
 
 ## Cosa è cifrato {#what-is-encrypted}
 
-I server Procy inoltrano questo traffico cifrato e non ne vedono il contenuto. Procy non cifra le altre due parti del percorso: dalla macchina della LAN al dispositivo di ingresso e dal dispositivo di uscita alla destinazione.
+I server Procy inoltrano questo traffico cifrato e non ne vedono il contenuto. Con l’opzione [Percorso dei dati](#how-the-data-goes) può anche andare direttamente da un dispositivo all’altro, cifrato allo stesso modo. Procy non cifra le altre due parti del percorso: dalla macchina della LAN al dispositivo di ingresso e dal dispositivo di uscita alla destinazione.
 
 | Parte del percorso | Cifrata |
 | --- | --- |
@@ -107,6 +107,8 @@ Apri **Tunnel**, scegli **Nuovo tunnel** e fallo partire da un indirizzo su un d
 
 Nell’API e in `rport.conf`, indirizzo e porta sono un unico valore, con gli indirizzi IPv6 tra parentesi quadre: `[2001:db8::20]:11112`.
 
+* **Percorso dei dati**: tramite il server Procy, a meno che tu non scelga altro. Vedi [più sotto](#how-the-data-goes).
+
 I dispositivi ricevono il tunnel entro pochi secondi. Puoi crearlo anche [tramite l’API](#api).
 
 Se molti dispositivi hanno bisogno dello stesso tunnel, configuralo una volta sola in un [profilo dei dispositivi](/docs/devices/device-profiles/#tunnels): Procy ne crea poi uno per ciascuno dei suoi dispositivi, anche per quelli che si aggiungono dopo.
@@ -150,6 +152,20 @@ Il dispositivo di uscita non ha bisogno di porte aperte, e nemmeno il server Pro
 
    Questo dimostra che risponde il dispositivo di ingresso, non la destinazione.
 3. Controlla la connessione nell’[attività dei tunnel](/docs/remote-access/tunnel-activity/). `allowed` significa che il dispositivo di uscita ha raggiunto la destinazione.
+
+## Percorso dei dati {#how-the-data-goes}
+
+I dati di un tunnel possono andare direttamente dal dispositivo di ingresso al dispositivo di uscita, senza il server Procy in mezzo. In questo caso non contano come traffico della tua organizzazione. Sceglilo nel modulo del tunnel:
+
+| Scelta | Cosa fa |
+| --- | --- |
+| **Tramite il server Procy** | Come sempre. Funziona su ogni rete che consente ai dispositivi di raggiungere Procy. |
+| **Direttamente quando possibile** | Diretto dove le due reti lo consentono, altrimenti tramite il server Procy. |
+| **Solo direttamente** | Mai tramite il server Procy. Dove le reti non lo consentono, le connessioni vengono rifiutate. |
+
+Entrambi i dispositivi richiedono il client Procy 0.52.0, e anche il server, se lo ospiti tu. Sui dispositivi non si imposta nulla. La prima connessione richiede un momento in più mentre i due si trovano: con **Direttamente quando possibile** al massimo 4 secondi, dopo i quali passa dal server. Se non c’era una via diretta, il tentativo successivo avviene dopo 2 minuti. Una connessione aperta resta sulla strada con cui è partita; quando una connessione diretta si interrompe, l’applicazione deve riconnettersi.
+
+La pagina del tunnel e la **Mappa** mostrano quante delle connessioni aperte sono dirette. Ciò che le reti devono consentire, e come verificarlo, è descritto in [connessioni dirette](/docs/devices/direct-connections/).
 
 ## Righe in rport.conf {#lines-in-rportconf}
 
@@ -316,6 +332,7 @@ La macchina della LAN vede solo che la connessione è chiusa o rifiutata. Il mot
 | Connessione chiusa | `wrong_key` | La chiave del dispositivo di uscita non è quella che si aspetta il dispositivo di ingresso: da `exit_key` nelle sue righe, o da Procy. |
 | Connessione chiusa | `exit_unknown` | Il dispositivo di ingresso ha chiesto un dispositivo di uscita che il tunnel non ha (più). |
 | Connessione chiusa | `not_configured` | Il dispositivo di uscita non consente al dispositivo di ingresso di raggiungere questa destinazione: `tunnel_allowed` la esclude, oppure un dispositivo con righe non ha un `[[doors.exit]]` con questa destinazione e la chiave del dispositivo di ingresso. |
+| Connessione chiusa | `no_direct_connection` | Il tunnel va [solo direttamente](#how-the-data-goes), e le due reti non lo consentono. Vedi [connessioni dirette](/docs/devices/direct-connections/#what-the-network-must-allow). |
 | Connessione chiusa | `door limit: …` | Il tunnel ha raggiunto un [limite](#limits). |
 | Connessione chiusa | `the organization's transfer limit` | L’organizzazione ha raggiunto il proprio [tetto di trasferimento](/docs/hosted/billing-and-usage/). |
 
@@ -463,7 +480,7 @@ Puoi [modificarli](/docs/self-hosting/fine-tuning-the-server/#tunnels-between-de
 
 * **Una connessione aperta termina quando uno dei due dispositivi perde la connessione a Procy**, per esempio quando un client si riavvia. Su Procy in hosting, prevedi che accada almeno una volta al giorno. L’applicazione deve riconnettersi. Con il [failover](#failover-several-entry-or-exit-devices), la sua nuova connessione funziona subito.
 * Un tunnel ha al massimo 8 dispositivi di ingresso e 8 dispositivi di uscita.
-* I byte contano come traffico dei tunnel del dispositivo di ingresso che ha accettato la connessione, una volta per connessione.
+* I byte contano come traffico dei tunnel del dispositivo di ingresso che ha accettato la connessione, una volta per connessione. Quelli delle connessioni [dirette](#how-the-data-goes) non contano.
 
 ## API {#api}
 
@@ -487,6 +504,7 @@ curl -s -u "$CREDS" -X POST "$PROCY/doors" -H 'Content-Type: application/json' -
 
 * `GET /doors` li elenca; `filter[client_id]` limita l’elenco a un dispositivo. `GET /doors/{id}` ne restituisce uno.
 * `PUT /doors/{id}` sostituisce l’**intero** tunnel, quindi invia tutti i campi. `"enabled": false` lo disattiva; senza `enabled`, il tunnel viene attivato.
+* `path` indica il [percorso dei dati](#how-the-data-goes): `relay` (il predefinito), `direct_first` o `direct`. Se manca in un `PUT`, resta com’è. `open_direct` nella risposta indica quante delle connessioni aperte sono dirette.
 * `DELETE /doors/{id}` lo elimina.
 * Per il [failover](#failover-several-entry-or-exit-devices), invia `entry_client_ids` ed `exit_client_ids` con tutti i dispositivi, in ordine, al posto di `entry_client_id` ed `exit_client_id`. La risposta contiene entrambi gli elenchi e `devices`, lo stato e le righe di ogni dispositivo. Un `PUT` senza gli elenchi mantiene gli altri dispositivi, purché il primo resti lo stesso.
 

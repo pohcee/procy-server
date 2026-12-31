@@ -23,6 +23,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/server/connect"
+	"github.com/pohcee/procy-server/server/directconn"
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/remotesession"
 	"github.com/pohcee/procy-server/server/routes"
@@ -352,6 +353,9 @@ type connectPreflight struct {
 	// Reason says why it isn't encrypted to the device (device_old, device_key_missing, node_old); "" when it is.
 	// Optional: a server before it leaves it out.
 	Reason string `json:"reason,omitempty"`
+	// Direct is the answer's of the connection. A connection that isn't encrypted to the device can't be direct; its path
+	// still says whether the organization allows another.
+	Direct *connect.Direct `json:"direct,omitempty"`
 }
 
 // sessionsProber is a dispatcher that can tell whether the node holding a client can open sessions (peer.Dispatcher).
@@ -399,7 +403,7 @@ func (al *APIListener) handleConnectPreflight(w http.ResponseWriter, r *http.Req
 	version, key := client.GetConnectCapability()
 	p := connectPreflight{
 		Version: connect.Version, ClientID: client.GetID(), ClientName: client.GetName(), User: user.Username,
-		Online: client.IsConnected(),
+		Online: client.IsConnected(), Direct: al.connectDirect(r.Context()),
 	}
 	if version >= procysession.Version && key != "" {
 		p.Encrypted, p.DeviceKey = true, key
@@ -472,8 +476,25 @@ func (al *APIListener) serveConnection(w http.ResponseWriter, r *http.Request, t
 	o := al.connectOptions
 	connect.Serve(context.WithoutCancel(r.Context()), ws, cb, connect.Request{
 		Tenant: b.owner.Tenant, Username: b.owner.Username, ClientID: t.clientID, ClientName: name, Session: t.req,
-		RefusesServer: refusesServer,
+		RefusesServer: refusesServer, Direct: al.connectDirect(r.Context()),
 	}, o)
+}
+
+// connectDirect is what procy needs for direct connections in the organization of ctx; nil: they aren't offered.
+func (al *APIListener) connectDirect(ctx context.Context) *connect.Direct {
+	if al.direct == nil || al.direct.service == nil {
+		return nil
+	}
+	st, err := al.direct.store.Get(ctx)
+	if err != nil { // the connection goes through the server, as always
+		al.Errorf("direct connections: reading the setting: %v", err)
+		return nil
+	}
+	path, err := directconn.NormalPath(st.ProcyPath)
+	if err != nil {
+		return nil
+	}
+	return &connect.Direct{Path: path, STUN: al.stunServers()}
 }
 
 // connectBackend checks a connection's person as a browser terminal's (connect.Backend).

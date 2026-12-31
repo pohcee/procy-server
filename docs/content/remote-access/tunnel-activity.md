@@ -27,6 +27,9 @@ The server that holds a tunnel records each attempt to use it:
   connection, with protocol `door`. The device is the entry device, `tunnel_id` is the tunnel's id, `remote` names the target and
   the exit device, and `source_ip` is the machine on the entry device's network. `encryption` `device` means encrypted
   from the entry device to the exit device.
+* **[Direct connections](/docs/devices/direct-connections/)** (beta) between devices and of `procy` are entries like the others, and
+  the web interface shows **Direct** in place of the server. The server introduced the two ends but didn't carry the data, and the
+  bytes don't count as traffic of your organization. Connections from web pages to a program on a device aren't recorded here.
 * **Denied attempts** are grouped: all attempts of one address on one tunnel within a minute make one entry, with
   the number of attempts. A port scan can't flood the log.
 
@@ -40,11 +43,12 @@ Each entry has:
 | `local_port`, `remote` | the tunnel's public port on the server (0 for `connect` and `door`) and its target on the device's side |
 | `username` | who opened it through a sign-in (`procy`, a browser terminal, a drive); empty for a public port |
 | `encryption` | `device`: encrypted to the device; `server`: readable on the server; empty for a public port |
+| `path` | `direct`: the data went [straight between the two ends](/docs/devices/direct-connections/); empty: through the server |
 | `node_id` | the server that carried it (in a cluster) |
 | `source_ip`, `source_port` | where the connection came from (the port is 0 for grouped denials) |
 | `status`, `reason`, `attempts` | the outcome and, for a denial or failure, why |
 | `started_at`, `ended_at` | when it started and ended (`null` while it is open) |
-| `bytes_to_device`, `bytes_to_user` | what it carried each way |
+| `bytes_to_device`, `bytes_to_user` | what it carried each way; for direct connections, as the two ends say |
 | `state` | `active`, `closed` or `lost` |
 | `source_familiar` | whether the address signed in to your organization lately |
 

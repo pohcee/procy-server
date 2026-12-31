@@ -35,7 +35,7 @@ func NewSQLiteStore(db *sqlx.DB, maxPerClient int, l *logger.Logger) *SQLiteStor
 }
 
 const sqliteColumns = `tenant_id, id, name, entry_client_id, listen, sources, exit_client_id, target, enabled,
-	created_at, created_by, updated_at, updated_by, profile_id, profile_tunnel_id, profile_client_id`
+	created_at, created_by, updated_at, updated_by, profile_id, profile_tunnel_id, profile_client_id, path`
 
 // row is a Door as stored: Sources as JSON text.
 type row struct {
@@ -232,7 +232,7 @@ func (s *SQLiteStore) Insert(ctx context.Context, d *Door) error {
 		}
 		_, err := tx.NamedExecContext(ctx, `INSERT INTO doors (`+sqliteColumns+`) VALUES (:tenant_id, :id, :name,
 			:entry_client_id, :listen, :sources, :exit_client_id, :target, :enabled, :created_at, :created_by,
-			:updated_at, :updated_by, :profile_id, :profile_tunnel_id, :profile_client_id)`, r)
+			:updated_at, :updated_by, :profile_id, :profile_tunnel_id, :profile_client_id, :path)`, r)
 		if err != nil {
 			return uniqueViolation(err)
 		}
@@ -282,7 +282,7 @@ func (s *SQLiteStore) update(ctx context.Context, d *Door, was *time.Time) (bool
 			return err
 		}
 		res, err := tx.NamedExecContext(ctx, `UPDATE doors SET name = :name, entry_client_id = :entry_client_id,
-			listen = :listen, sources = :sources, exit_client_id = :exit_client_id, target = :target, enabled = :enabled,
+			listen = :listen, sources = :sources, exit_client_id = :exit_client_id, target = :target, enabled = :enabled, path = :path,
 			updated_at = :updated_at, updated_by = :updated_by WHERE tenant_id = :tenant_id AND id = :id`, r)
 		if err != nil {
 			return uniqueViolation(err)

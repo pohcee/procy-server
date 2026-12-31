@@ -125,6 +125,7 @@ header `Procy-Connect: 1`.
          "encrypted":true,          // what the device record says now: connect_version >= 1 and a device_key
          "device_key":"SHA256:…",   // "" when not encrypted
          "online":true,
+         "direct":{"path":"relay","stun":["…"]}, // section 11
          "reason":"node_old"}}      // only when not encrypted: device_old | device_key_missing | node_old
 // 4xx: the usual {"errors":[{"code":"…","title":"…"}]} with a code from the list below
 ```
@@ -588,6 +589,52 @@ Measured on loopback (`RESUME_MEASURE=1 go test -run 'TestThroughput|TestReattac
 the relay emulates a 2 MiB SSH window when a round trip is set): device → person at 0 / 10 / 50 ms round trip,
 92 % / 98 % / 97 % of today's throughput; cut to attached again 0.6 ms; an idle stream about 5 KiB of heap more per
 end than a connection of today.
+
+## 11. Direct connections
+
+The connection's bytes can go straight between the two ends, without the server (`direct.go`; `share/direct` has the links).
+The session through the server is set up first, exactly as before, and proves both keys. It then stays open without bytes: when it
+ends, the connection ends, so everything that ends a connection at the server still does. The same holds for tunnels between
+devices, whose entry dials and whose exit accepts.
+
+Paths: `relay` (through the server), `direct_first` (direct when that works, else through the server), `direct` (or not at all).
+
+### 11.1 Who decides
+
+The preflight's data and the server's `answer` have `direct`: `{"path": "relay", "stun": ["HOST:PORT", …]}`, the organization's
+choice and the STUN servers. Both also have it when the connection isn't encrypted to the device, so that `procy` never makes a
+connection another way that the organization wants direct only. A server before it leaves `direct` out: that is `relay`, and with
+`direct` asked for on the command line, `procy` stops. `--path` and `PROCY_PATH` come before the organization's choice.
+
+For a tunnel between devices the server sends the path with the tunnel. A server never sends one that goes only directly through
+itself, nor to a client that doesn't know paths.
+
+### 11.2 Setting up
+
+1. The dialing end's `Hello` has `"direct": {}` when it wants a direct connection, or `{"link": "ID"}` with a link to this peer that
+   it made earlier and that is still up. A link carries many connections.
+2. The `Answer` has `direct`: `{"ticket": "…", "link": true}`; `link` says that the named link is up here too. `{"code": "…"}` says why
+   not. An end from before this section leaves `direct` out, which counts as `update_needed`.
+3. Without a common link, messages inside the TLS session follow, each a big-endian uint32 length (at most 256 KiB) and JSON:
+   the dialing end sends `{"offers": [SDP, …], "link": "ID"}`, the other `{"answers": [SDP, …]}` or `{"code": "…"}`.
+4. Last, the dialing end says what it uses: `{"path": "direct"}`, or `{"path": "relay", "code": "…"}`. After `relay` the bytes follow in
+   the session, as always. After `direct` they go over a stream of the link: a WebRTC data channel with the label `procy-peer`,
+   whose first message is the ticket. The ticket is a secret of this session, so it proves who opens the stream.
+5. A side that closes a direct connection sends one byte, `0x01`, in the session first. A session that ends without it was ended
+   from outside, and the connection ends at once.
+
+With resuming (10), the frames go over the stream in the same way, and each new attachment decides anew.
+
+The dialing end waits 4 s for a new link with `direct_first` and 15 s with `direct`. After a failure it doesn't try that peer again for
+2 minutes with `direct_first`. A link without connections ends after 10 minutes.
+
+Codes: `update_needed`, `refused_by_device`, `busy`, `no_direct_connection`.
+
+### 11.3 What the server is told
+
+An end that has the server's channel sends the channel request `procy-path` (no reply): `{"path": "direct", "sent": n, "received": n}`,
+every 30 s and at the end, or once `{"path": "relay", "why": "…"}` when a connection that could have been direct isn't. The bytes are all
+so far that went directly. They go into Tunnel Activity (`path` `direct`) and are never metered.
 
 ## Notes against the plan
 

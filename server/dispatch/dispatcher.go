@@ -15,6 +15,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/share/comm"
 	"github.com/pohcee/procy-server/share/devicesettings"
+	"github.com/pohcee/procy-server/share/direct/introduce"
 	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/session"
 	"github.com/pohcee/procy-server/share/storage"
@@ -83,4 +84,14 @@ type Dispatcher interface {
 	// to a client that said on its connection that it takes them (ErrSettingsUnsupported: nothing sent). A node holding
 	// the client that is too old for it answers an error.
 	PutSettings(ctx context.Context, clientID string, put devicesettings.Put) (*devicesettings.Reply, error)
+	// DirectOffer brings a browser's offers for a direct connection to the client (direct_offer) and returns its answer,
+	// also when that is a refusal: only to a client that said on its connection that it takes them
+	// (ErrDirectUnsupported: nothing sent). The caller has checked the token. A node holding the client that is too old
+	// for it answers an error.
+	DirectOffer(ctx context.Context, clientID string, offer introduce.OfferRequest) (*introduce.Answer, error)
+	// PutDirect sends the client its settings for direct connections (put_direct) and returns how they are then. Errors as
+	// DirectOffer's.
+	PutDirect(ctx context.Context, clientID string, s introduce.Settings) (*introduce.State, error)
+	// DirectCheck asks the client how its direct connections are (direct_check). Errors as DirectOffer's.
+	DirectCheck(ctx context.Context, clientID string) (*introduce.State, error)
 }

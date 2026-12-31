@@ -22,6 +22,7 @@ import (
 	"github.com/pohcee/procy-server/share/files"
 
 	chclient "github.com/pohcee/procy-server/client"
+	clientdirect "github.com/pohcee/procy-server/client/direct"
 	chshare "github.com/pohcee/procy-server/share"
 )
 
@@ -53,6 +54,9 @@ func init() {
 // 2 - as an OS service
 // 3 - as interface for managing OS service (start, stop, install, uninstall, etc) (install needs to check config and create dirs)
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == clientdirect.Command {
+		os.Exit(clientdirect.Child()) // started by rport itself
+	}
 	if err := RootCmd.Execute(); err != nil {
 		log.Fatalf("failed executing RootCmd: %v", err)
 	}

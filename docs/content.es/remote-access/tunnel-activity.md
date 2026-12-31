@@ -2,7 +2,7 @@
 title: "Actividad de túneles"
 weight: 60
 slug: tunnel-activity
-source_hash: 389b11e9ae4af94be4a3cd0b2c926c2ac86c92b8de27fd0ea2c416d09d3e5843
+source_hash: a28cd848a9c943a9fa6ad485c114a73aeaa7ba0e3e85d589d59921babbbe9f87
 ---
 {{< toc >}}
 
@@ -26,6 +26,10 @@ El servidor que mantiene un túnel registra cada intento de usarlo:
   entrada por conexión, con el protocolo `door`. El dispositivo es el dispositivo de entrada, `tunnel_id` es el id del
   túnel, `remote` indica el destino y el dispositivo de salida, y `source_ip` es la máquina de la red del dispositivo de
   entrada. `encryption` `device` significa cifrada desde el dispositivo de entrada hasta el dispositivo de salida.
+* **Las [conexiones directas](/docs/devices/direct-connections/)** (beta) entre dispositivos y de `procy` son entradas como las
+  demás, y la interfaz web muestra **Directo** en lugar del servidor. El servidor puso en contacto a los dos extremos, pero no
+  transportó los datos, y los bytes no cuentan como tráfico de tu organización. Las conexiones desde páginas web a un programa
+  de un dispositivo no se registran aquí.
 * **Los intentos denegados** se agrupan: todos los intentos de una dirección en un túnel dentro de un minuto forman una
   entrada, con el número de intentos. Un escaneo de puertos no puede inundar el registro.
 
@@ -39,11 +43,12 @@ Cada entrada tiene:
 | `local_port`, `remote` | el puerto público del túnel en el servidor (0 para `connect` y `door`) y su destino en el lado del dispositivo |
 | `username` | quién lo abrió a través de un inicio de sesión (`procy`, un terminal en el navegador, una unidad); vacío para un puerto público |
 | `encryption` | `device`: cifrada hasta el dispositivo; `server`: legible en el servidor; vacío para un puerto público |
+| `path` | `direct`: los datos fueron [directamente entre los dos extremos](/docs/devices/direct-connections/); vacío: a través del servidor |
 | `node_id` | el servidor que la transportó (en un clúster) |
 | `source_ip`, `source_port` | de dónde vino la conexión (el puerto es 0 para las denegaciones agrupadas) |
 | `status`, `reason`, `attempts` | el resultado y, para una denegación o un fallo, el motivo |
 | `started_at`, `ended_at` | cuándo empezó y cuándo terminó (`null` mientras está abierta) |
-| `bytes_to_device`, `bytes_to_user` | lo que transportó en cada sentido |
+| `bytes_to_device`, `bytes_to_user` | lo que transportó en cada sentido; en las conexiones directas, según lo que indican los dos extremos |
 | `state` | `active`, `closed` o `lost` |
 | `source_familiar` | si desde esa dirección se inició sesión en tu organización recientemente |
 

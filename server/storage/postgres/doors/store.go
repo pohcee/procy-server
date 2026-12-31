@@ -40,7 +40,7 @@ const columns = `id, name, entry_client_id, listen, sources, exit_client_id, tar
 	updated_at, updated_by`
 
 // tableColumns are those of the table.
-const tableColumns = columns + ", profile_id, profile_tunnel_id, profile_client_id"
+const tableColumns = columns + ", path, profile_id, profile_tunnel_id, profile_client_id"
 
 // row is a Door as stored: Sources as JSON.
 type row struct {
@@ -251,7 +251,7 @@ func (s *store) Insert(ctx context.Context, d *doors.Door) error {
 		}
 		_, err := tx.NamedExecContext(ctx, `INSERT INTO doors (tenant_id, `+tableColumns+`) VALUES (:tenant_id, :id, :name,
 			:entry_client_id, :listen, :sources, :exit_client_id, :target, :enabled, :created_at, :created_by,
-			:updated_at, :updated_by, :profile_id, :profile_tunnel_id, :profile_client_id)`, r)
+			:updated_at, :updated_by, :path, :profile_id, :profile_tunnel_id, :profile_client_id)`, r)
 		if err != nil {
 			return writeError(err)
 		}
@@ -313,7 +313,7 @@ func (s *store) update(ctx context.Context, d *doors.Door, was *time.Time) (foun
 			return err
 		}
 		res, err := tx.NamedExecContext(ctx, `UPDATE doors SET name = :name, entry_client_id = :entry_client_id,
-			listen = :listen, sources = :sources, exit_client_id = :exit_client_id, target = :target, enabled = :enabled,
+			listen = :listen, sources = :sources, exit_client_id = :exit_client_id, target = :target, enabled = :enabled, path = :path,
 			updated_at = :updated_at, updated_by = :updated_by WHERE tenant_id = :tenant_id AND id = :id`, r)
 		if err != nil {
 			return writeError(err)

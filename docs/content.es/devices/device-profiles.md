@@ -2,7 +2,7 @@
 title: "Perfiles de dispositivos"
 weight: 32
 slug: device-profiles
-source_hash: a19fda4482d76cd41352aac0b511994c2b4f0fdd4ac2e327a5658c1959eef6a7
+source_hash: c9f6dad47a2d974da928d6453ba339a8f55ab51b98a6414771249232ccb0120a
 ---
 {{< toc >}}
 
@@ -65,6 +65,10 @@ conserva. La página del perfil muestra cuál.
 
 **Orígenes permitidos** empieza con las redes privadas (`10.0.0.0/8`, `172.16.0.0/12` y `192.168.0.0/16`), porque las redes
 de cada sitio son distintas. Introduce otras más reducidas si puedes.
+
+**Camino de los datos**: a través del servidor de Procy, directamente entre los dos dispositivos si es posible, o solo
+directamente. Se aplica al túnel de cada dispositivo. Para ir directamente, ambos necesitan el cliente de Procy 0.52.0; consulta
+[conexiones directas](/docs/devices/direct-connections/).
 
 Son túneles normales: aparecen en la página **Túneles** con su estado y su actividad, y se llaman como el túnel del perfil y
 el dispositivo, por ejemplo "Orders (branch-12)". Solo los cambias en el perfil. Los túneles de varios perfiles se suman, y los
@@ -220,7 +224,8 @@ curl -s -u admin@example.com:$TOKEN -X POST https://procy.sh/api/v1/device-profi
       "listen_host": "lan",
       "port": 8080,
       "sources": ["192.168.0.0/16"],
-      "target": "127.0.0.1:80"
+      "target": "127.0.0.1:80",
+      "path": "direct_first"
     }]
   }'
 ```

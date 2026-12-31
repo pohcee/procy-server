@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -18,6 +19,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/metering"
 	"github.com/pohcee/procy-server/server/tunnelactivity"
+	"github.com/pohcee/procy-server/share/direct/introduce"
 	sharedoors "github.com/pohcee/procy-server/share/doors"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/session"
@@ -184,6 +186,7 @@ func (s *Service) lockClient(ck clientKey) func() {
 type doorConn struct {
 	entryID, exitID, listen, target string
 	source                          netip.Addr
+	direct                          atomic.Bool // it goes directly between the two devices
 	end                             func()
 }
 
@@ -447,6 +450,11 @@ func (s *Service) HandleEntryChannel(entry *clientdata.Client, ch ssh.NewChannel
 		_ = ch.Reject(ssh.Prohibited, CodeNotAllowed)
 		return
 	}
+	if v, _ := entry.GetDirectCapability(); d.Path == session.PathDirect && v < introduce.DeviceVersion {
+		s.log.Debugf("tunnel between devices %s: refused for client %s: it only goes directly, which the client can't", req.DoorID, entry.GetID())
+		_ = ch.Reject(ssh.Prohibited, CodeNotAllowed)
+		return
+	}
 	// the exit: the one the entry chose (version 2), else the door's first; either way one of the door's
 	exitID := d.ExitClientID
 	if req.V >= sharedoors.VersionFailover && req.ExitID != "" {
@@ -540,6 +548,8 @@ func (s *Service) HandleEntryChannel(entry *clientdata.Client, ch ssh.NewChannel
 		rec = act.OpenKey(ip, req.SourcePort, key)
 	}
 	res := newEntryResult()
+	res.record(rec)
+	res.direct = &c.direct
 	go res.serve(reqs)
 
 	bytes := s.opts.Meter.Tunnel(tid, d.EntryClientID)
@@ -577,6 +587,7 @@ func (s *Service) HandleEntryChannel(entry *clientdata.Client, ch ssh.NewChannel
 	if rt != nil {
 		s.forgetRetry(rt)
 		rec = act.OpenKey(ip, req.SourcePort, key)
+		res.record(rec)
 	}
 	select {
 	case <-relayDone:
@@ -585,6 +596,12 @@ func (s *Service) HandleEntryChannel(entry *clientdata.Client, ch ssh.NewChannel
 		<-relayDone
 	}
 	bytes.Close()
+	if c.direct.Load() { // its last report came before the end
+		select {
+		case <-res.done:
+		case <-time.After(resultWait):
+		}
+	}
 	toExit, toEntry := r.totals()
 	rec.Close(toExit, toEntry)
 }
@@ -722,7 +739,7 @@ func (s *Service) Statuses(ctx context.Context, list []Door) []StatusView {
 			}
 			if here {
 				via := d.Via(entry, "")
-				replies[d.ID][entry] = EntryReply{Reply: s.Reply(via), Open: s.openOf(via, entry)}
+				replies[d.ID][entry] = EntryReply{Reply: s.Reply(via), Open: s.openOf(via, entry), OpenDirect: s.directOf(via, entry)}
 			} else {
 				elsewhere = true
 			}
@@ -780,6 +797,15 @@ func (s *Service) Statuses(ctx context.Context, list []Door) []StatusView {
 
 // openOf is the number of open connections through d on this node from its entry client entry.
 func (s *Service) openOf(d Door, entry string) int {
+	return s.count(d, entry, func(*doorConn) bool { return true })
+}
+
+// directOf is openOf of those that go directly between the two devices.
+func (s *Service) directOf(d Door, entry string) int {
+	return s.count(d, entry, func(c *doorConn) bool { return c.direct.Load() })
+}
+
+func (s *Service) count(d Door, entry string, which func(*doorConn) bool) int {
 	tid := d.TenantID
 	if tid == "" {
 		tid = tenant.Default
@@ -788,7 +814,7 @@ func (s *Service) openOf(d Door, entry string) int {
 	defer s.mu.Unlock()
 	n := 0
 	for c := range s.open[doorKey{tid, d.ID}] {
-		if c.entryID == entry {
+		if c.entryID == entry && which(c) {
 			n++
 		}
 	}
@@ -806,16 +832,35 @@ func (s *Service) Open(d Door) int {
 	return len(s.open[doorKey{tid, d.ID}])
 }
 
-// entryResult is the entry's procy-door-result: its first one counts.
+// entryResult is the entry's procy-door-result: its first one counts. It also takes the entry's reports of what went
+// directly to the exit.
 type entryResult struct {
 	mu     sync.Mutex
 	result *session.Result
+	path   session.PathReport // the last one with PathDirect
+	rec    *tunnelactivity.Conn
+	direct *atomic.Bool  // set once the connection is direct
 	got    chan struct{} // closed at the first result
 	done   chan struct{} // the channel's requests are over
 }
 
 func newEntryResult() *entryResult {
-	return &entryResult{got: make(chan struct{}), done: make(chan struct{})}
+	return &entryResult{direct: &atomic.Bool{}, got: make(chan struct{}), done: make(chan struct{})}
+}
+
+// record has the reports go to rec, also those that came before.
+func (r *entryResult) record(rec *tunnelactivity.Conn) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.rec = rec
+	r.tell()
+}
+
+// tell passes the last report on, with r.mu held.
+func (r *entryResult) tell() {
+	if r.path.Path == session.PathDirect {
+		r.rec.Direct(r.path.Sent, r.path.Received)
+	}
 }
 
 func (r *entryResult) serve(reqs <-chan *ssh.Request) {
@@ -829,6 +874,16 @@ func (r *entryResult) serve(reqs <-chan *ssh.Request) {
 					r.result = &res
 					close(r.got)
 				}
+				r.mu.Unlock()
+			}
+		}
+		if req.Type == session.PathRequest {
+			var p session.PathReport
+			if json.Unmarshal(req.Payload, &p) == nil && p.Path == session.PathDirect {
+				r.mu.Lock()
+				r.path = p
+				r.direct.Store(true)
+				r.tell()
 				r.mu.Unlock()
 			}
 		}
@@ -959,6 +1014,10 @@ func (s *Service) Sync(ctx context.Context, clientID string) {
 		if !d.Enabled {
 			continue
 		}
+		takesDirect, _ := client.GetDirectCapability()
+		if d.Path == session.PathDirect && takesDirect < introduce.DeviceVersion {
+			continue // it would go through the server
+		}
 		sources := d.Sources
 		if sources == nil {
 			sources = []string{}
@@ -967,6 +1026,9 @@ func (s *Service) Sync(ctx context.Context, clientID string) {
 			ID: d.ID, Name: d.Name, Listen: d.Listen, Target: d.Target, Sources: sources,
 			ExitName: s.clientName(ctx, d.ExitClientID), MaxConnections: s.opts.Limits.MaxConnections,
 			Shared: len(d.Entries()) > 1,
+		}
+		if d.Path != session.PathRelay && takesDirect >= introduce.DeviceVersion {
+			def.Path = d.Path
 		}
 		// the exits whose keys are known, also when there is one: an entry that does failover (version 2) uses only
 		// these, and never a key of its config that none of the door's exits has (one that was removed, say)

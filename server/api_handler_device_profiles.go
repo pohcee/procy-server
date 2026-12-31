@@ -320,14 +320,18 @@ func (al *APIListener) deviceProfileFromInput(req *http.Request, old *deviceprof
 			HTTPStatus: http.StatusBadRequest, ErrCode: "tunnels_off"}
 	}
 	was := map[string][]string{} // the other end of the tunnels it has
+	paths := map[string]string{} // how their connections go
 	if old != nil {
 		for _, t := range old.Tunnels {
-			was[t.ID] = t.ClientIDs
+			was[t.ID], paths[t.ID] = t.ClientIDs, t.Path
 		}
 	}
 	for i := range p.Tunnels {
-		if was[p.Tunnels[i].ID] == nil {
-			p.Tunnels[i].ID = "" // a new one, whatever its id
+		t := &p.Tunnels[i]
+		if was[t.ID] == nil {
+			t.ID = "" // a new one, whatever its id
+		} else if t.Path == "" {
+			t.Path = paths[t.ID] // left out: an old website
 		}
 	}
 	switch {

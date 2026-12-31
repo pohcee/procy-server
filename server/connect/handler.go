@@ -85,6 +85,8 @@ type Request struct {
 	// RefusesServer: the device said at connect that it refuses connections made by the server ([connections]
 	// accept_from_server = false), so the connection is only ever encrypted to the device.
 	RefusesServer bool
+	// Direct goes with the answer; nil: not offered.
+	Direct *Direct
 }
 
 // Options of Serve; zero values are the defaults.
@@ -185,7 +187,7 @@ func Serve(ctx context.Context, ws *websocket.Conn, b Backend, req Request, o Op
 	a := answer{
 		Type: "answer", V: Version, OK: true, Mode: mode, ClientID: req.ClientID, ClientName: req.ClientName,
 		User: req.Username, DeviceKey: s.DeviceKey, Reason: s.Reason, ConnectionID: req.Session.ConnectionID,
-		HalfClose: mode == ModeServer && s.HalfClose && canCloseWrite, ResumeOf: resumeOf,
+		HalfClose: mode == ModeServer && s.HalfClose && canCloseWrite, ResumeOf: resumeOf, Direct: req.Direct,
 	}
 	if mode == ModeDevice && o.Resume && s.Resume {
 		a.Resume = ResumeVersion

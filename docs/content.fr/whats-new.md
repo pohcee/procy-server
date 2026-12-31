@@ -2,7 +2,7 @@
 title: "Nouveautés"
 weight: 5
 slug: whats-new
-source_hash: 8eee2696b73ee19ce1f5b846999989e387a34ae6fd833aa0aa2ec76be1f84d2e
+source_hash: b143ab4962c15867f65693b4167d6601d8d587b603b4fa17e3c9b8ca30318db1
 ---
 {{< toc >}}
 
@@ -10,6 +10,22 @@ Les principaux changements de Procy, du plus récent au plus ancien. Chacun renv
 de fonctionner avec chacun des changements listés ici : lorsqu’une fonctionnalité nécessite un client plus récent, c’est indiqué.
 
 ## Décembre 2026 {#december-2026}
+
+### Connexions directes : des tunnels sans serveur intermédiaire (bêta) {#direct-connections-tunnels-without-a-server-in-between-beta}
+
+Les données d’un tunnel peuvent maintenant aller directement d’une extrémité à l’autre, chiffrées de l’une à l’autre, sans
+passer par le serveur Procy. Procy ne fait que mettre les deux en relation. Cela fonctionne pour les tunnels entre appareils,
+pour `procy ssh`, `scp`, `rsync`, `sshfs`, `rdp` et `forward`, et pour un nouveau type de tunnel : depuis les pages de votre
+propre application web vers un programme d’un appareil.
+
+Vous le choisissez pour chaque tunnel, et pour `procy` au niveau de l’organisation ou dans une commande : par le serveur comme
+toujours, en direct si possible, ou uniquement en direct. Tout se règle dans Procy, rien sur les appareils. La carte montre les
+connexions directes par un trait droit entre les deux extrémités, et chaque appareil peut être vérifié et testé depuis votre
+navigateur. La plupart des réseaux n’ont besoin d’aucun changement ; pour les autres, un port UDP peut être redirigé vers
+l’appareil. Rien ne change tant que vous ne l’avez pas choisi.
+
+Il faut le client Procy 0.52.0 sur les appareils, `procy` 1.17.0 sur votre ordinateur, et le serveur 0.52.0 si vous
+l’hébergez vous-même. Voir [connexions directes](/docs/devices/direct-connections/).
 
 ### Moins d’entrées de menu et d’onglets d’appareil {#fewer-menu-items-and-device-tabs}
 

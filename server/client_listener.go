@@ -610,6 +610,9 @@ func (cl *ClientListener) handleWebsocket(w http.ResponseWriter, req *http.Reque
 	if takesSettings(client) {
 		cl.server.settings.Connected(ctx, client.GetID())
 	}
+	if _, ok := client.DirectConnection(); ok {
+		cl.server.settings.DirectConnected(ctx, client.GetID())
+	}
 	// Now the client is fully connected and ready to create tunnels and execute command and scripts
 
 	clientBanner := client.Banner()

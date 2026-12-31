@@ -32,7 +32,8 @@ type DeviceStatus struct {
 	Config      string `json:"config"` // the lines for its rport.conf, which it doesn't need with FromServerOn
 	// FromServer is whether the device takes its doors from the server: a FromServer… value.
 	FromServer string `json:"from_server"`
-	Open       int    `json:"open"` // the open connections it is the entry of; 0 for an exit
+	Open       int    `json:"open"`        // the open connections it is the entry of; 0 for an exit
+	OpenDirect int    `json:"open_direct"` // those of Open that go directly to the exit
 
 	works bool // new connections can go through it, if maybe not as well as they could
 }
@@ -41,6 +42,8 @@ type DeviceStatus struct {
 type EntryReply struct {
 	Reply *sharedoors.Status `json:"reply,omitempty"`
 	Open  int                `json:"open"`
+	// OpenDirect are those of Open that go directly between the two devices.
+	OpenDirect int `json:"open_direct,omitempty"`
 }
 
 // DoorViews are the devices of a door as their clients reported them, by client ID.
@@ -50,17 +53,18 @@ type DoorViews map[string]ClientView
 // what the nodes of its entries know (replies, by entry; a missing entry hasn't answered). A door with one entry and
 // one exit has the status ComputeStatus gives it.
 func ComputeDoorStatus(d Door, views DoorViews, replies map[string]EntryReply) StatusView {
-	open := 0
+	open, direct := 0, 0
 	for _, r := range replies {
 		open += r.Open
+		direct += r.OpenDirect
 	}
 	if !d.Grouped() {
 		r := replies[d.EntryClientID]
 		s := ComputeStatus(d, views[d.EntryClientID], views[d.ExitClientID], r.Reply, open)
-		s.Devices = deviceStatuses(d, views, replies)
+		s.Devices, s.OpenDirect = deviceStatuses(d, views, replies), direct
 		return s
 	}
-	s := StatusView{Open: open, Devices: deviceStatuses(d, views, replies)}
+	s := StatusView{Open: open, OpenDirect: direct, Devices: deviceStatuses(d, views, replies)}
 	if len(s.Devices) > 0 {
 		s.EntryConfig, s.ExitConfig = s.Devices[0].Config, s.Devices[len(d.Entries())].Config
 	}
@@ -121,7 +125,7 @@ func deviceStatuses(d Door, views DoorViews, replies map[string]EntryReply) []De
 	for _, id := range entries {
 		v := views[id]
 		ds := DeviceStatus{ClientID: id, Role: RoleEntry, Name: v.Name, Fingerprint: v.DeviceKey, FromServer: v.fromServer(),
-			Config: entryLines(d, v, views), Open: replies[id].Open}
+			Config: entryLines(d, v, views), Open: replies[id].Open, OpenDirect: replies[id].OpenDirect}
 		ds.Status, ds.Detail = entryStatus(d, id, views, replies)
 		ds.works = ds.Status == StatusListening || ds.Detail == failoverDetail(v.Name)
 		out = append(out, ds)
@@ -156,6 +160,9 @@ func entryStatus(d Door, id string, views DoorViews, replies map[string]EntryRep
 	v := views[id]
 	if st, detail := deviceProblem(RoleEntry, v); st != "" {
 		return st, detail
+	}
+	if directMissing(d, v) {
+		return StatusEntryNeedsUpdate, directDetail(RoleEntry, v)
 	}
 	if detail := groupEntryMismatch(d, v, views); detail != "" {
 		return StatusEntryNotConfigured, detail
@@ -225,6 +232,9 @@ func exitStatus(d Door, id string, views DoorViews) (string, string) {
 	v := views[id]
 	if st, detail := deviceProblem(RoleExit, v); st != "" {
 		return st, detail
+	}
+	if directMissing(d, v) {
+		return StatusExitNeedsUpdate, directDetail(RoleExit, v)
 	}
 	if v.managed() {
 		entries := make([]ClientView, 0, len(d.Entries()))

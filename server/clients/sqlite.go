@@ -229,6 +229,7 @@ func convertToSqlite(c *clientdata.Client) (res *clientSqlite) {
 			StorageVersion:         c.StorageVersion,
 			SecretsKey:             c.SecretsKey,
 			SettingsVersion:        c.SettingsVersion,
+			DirectVersion:          c.DirectVersion,
 			ConnectedAt:            c.ConnectedAt,
 			Refuses:                c.Refuses,
 		},
@@ -291,6 +292,7 @@ type clientDetails struct {
 	SecretsKey     string `json:"secrets_key,omitempty"`
 	// SettingsVersion is omitted when zero: a client before settings from the server is stored as before
 	SettingsVersion int        `json:"settings_version,omitempty"`
+	DirectVersion   int        `json:"direct_version,omitempty"`
 	ConnectedAt     *time.Time `json:"connected_at,omitempty"`
 	// omitted when nil: a client that refuses nothing (and every client before it) is stored as before
 	Refuses []string `json:"refuses,omitempty"`
@@ -363,6 +365,7 @@ func (s *clientSqlite) convert(l *logger.Logger) (res *clientdata.Client) {
 		StorageVersion:         d.StorageVersion,
 		SecretsKey:             d.SecretsKey,
 		SettingsVersion:        d.SettingsVersion,
+		DirectVersion:          d.DirectVersion,
 		ConnectedAt:            d.ConnectedAt,
 		Refuses:                d.Refuses,
 		Logger:                 l,

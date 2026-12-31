@@ -30,6 +30,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients/storedtunnels"
 	"github.com/pohcee/procy-server/server/deviceprofiles"
 	"github.com/pohcee/procy-server/server/deviceprofiles/storetest"
+	"github.com/pohcee/procy-server/server/directconn"
 	"github.com/pohcee/procy-server/server/doors"
 	"github.com/pohcee/procy-server/server/library"
 	"github.com/pohcee/procy-server/server/repotest"
@@ -48,12 +49,14 @@ func fullDataDir(t *testing.T) (*dataDir, string) {
 	d.with("clients.db", clientsmigration.FS, func(db *sqlx.DB) {
 		require.NoError(t, clients.NewSQLiteStore(db, nil).Save(ctxDefault, repotest.StoreClient("c1", &now)))
 		require.NoError(t, clients.NewSQLiteStore(db, nil).Save(ctxDefault, repotest.StoreClient("c2", &now)))
+		_, err := directconn.NewSQLiteStore(db).Set(ctxDefault, directconn.Setting{ProcyPath: "direct"}, "alice")
+		require.NoError(t, err)
 		require.NoError(t, doors.NewSQLiteStore(db, 50, testLog).Insert(ctxDefault, &doors.Door{Name: "d", EntryClientID: "c1",
 			Listen: "192.0.2.20:104", Sources: []string{"192.0.2.0/28"}, ExitClientID: "c2", Target: "127.0.0.1:104", CreatedAt: now, UpdatedAt: now}))
 		require.NoError(t, storedtunnels.NewSQLiteProvider(db).Insert(ctxDefault, &storedtunnels.StoredTunnel{ID: "t1", ClientID: "c1", CreatedAt: now, Name: "web"}))
 		profiles := deviceprofiles.NewSQLiteStore(db, testLog)
 		require.NoError(t, profiles.Insert(ctxDefault, storetest.NewProfile("Servers", nil, []string{"c1"})))
-		_, err := profiles.SaveOwn(ctxDefault, deviceprofiles.Own{ClientID: "c1", Settings: storetest.Interval(90), UpdatedAt: now})
+		_, err = profiles.SaveOwn(ctxDefault, deviceprofiles.Own{ClientID: "c1", Settings: storetest.Interval(90), UpdatedAt: now})
 		require.NoError(t, err)
 	})
 	d.with("client_groups.db", clientgroupsmigration.FS, func(db *sqlx.DB) {

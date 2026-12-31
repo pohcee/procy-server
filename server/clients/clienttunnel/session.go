@@ -201,6 +201,7 @@ func OpenSession(ctx context.Context, conn ssh.Conn, dev DeviceConnect, req Sess
 	if err != nil {
 		return nil, err
 	}
+	res.record(s.rec)
 	sess.ReadWriteCloser = halfCloser{s}
 	return sess, nil
 }
@@ -255,12 +256,30 @@ type halfCloser struct{ *stream }
 
 func (h halfCloser) CloseWrite() error { return h.closeWrite() }
 
-// deviceResult is the device's procy-connect-result: its first one counts.
+// deviceResult is the device's procy-connect-result: its first one counts. It also takes the device's reports of what
+// went directly between it and the person.
 type deviceResult struct {
 	mu     sync.Mutex
 	result *session.Result
-	done   chan struct{} // the channel's requests are over
-	resume chan bool     // gets the first result's Resume, then is closed; nil: not asked
+	done   chan struct{}      // the channel's requests are over
+	resume chan bool          // gets the first result's Resume, then is closed; nil: not asked
+	path   session.PathReport // the last one with PathDirect
+	rec    *tunnelactivity.Conn
+}
+
+// record has the reports go to rec, also those that came before.
+func (r *deviceResult) record(rec *tunnelactivity.Conn) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.rec = rec
+	r.direct()
+}
+
+// direct passes the last report on, with r.mu held.
+func (r *deviceResult) direct() {
+	if r.path.Path == session.PathDirect {
+		r.rec.Direct(r.path.Received, r.path.Sent)
+	}
 }
 
 func (r *deviceResult) serve(reqs <-chan *ssh.Request) {
@@ -279,6 +298,15 @@ func (r *deviceResult) serve(reqs <-chan *ssh.Request) {
 				if first {
 					r.tell(res.OK && res.Resume)
 				}
+			}
+		}
+		if req.Type == session.PathRequest {
+			var p session.PathReport
+			if json.Unmarshal(req.Payload, &p) == nil && p.Path == session.PathDirect {
+				r.mu.Lock()
+				r.path = p
+				r.direct()
+				r.mu.Unlock()
 			}
 		}
 		if req.WantReply {

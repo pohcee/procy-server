@@ -16,6 +16,7 @@ import (
 	"github.com/pohcee/procy-server/server/cloudstorage"
 	"github.com/pohcee/procy-server/server/credentials"
 	"github.com/pohcee/procy-server/server/deviceprofiles"
+	"github.com/pohcee/procy-server/server/directconn"
 	"github.com/pohcee/procy-server/server/doors"
 	"github.com/pohcee/procy-server/server/drivelist"
 	"github.com/pohcee/procy-server/server/features"
@@ -102,6 +103,9 @@ type Repositories struct {
 	// PublicPorts keeps each organization's public ports setting (clients.db, or public_ports in Postgres). With
 	// Clients injected and PublicPorts nil, every organization reads as open and the setting can't be changed.
 	PublicPorts publicports.Store
+	// DirectConnections keeps each organization's keys and origins for direct connections (clients.db, or
+	// direct_connections in Postgres); nil: nobody is introduced to a device.
+	DirectConnections directconn.Store
 	// Credentials stores the credentials saved for each client, KnownHosts the SSH host keys of the hosts reached
 	// through it and Preferences each user's preferences (all three in clients.db). The rows of a client must go
 	// away with it, so they belong to the same storage as Clients: with Clients injected, one that is nil stays nil

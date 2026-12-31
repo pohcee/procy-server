@@ -2,7 +2,7 @@
 title: "Geräteprofile"
 weight: 32
 slug: device-profiles
-source_hash: a19fda4482d76cd41352aac0b511994c2b4f0fdd4ac2e327a5658c1959eef6a7
+source_hash: c9f6dad47a2d974da928d6453ba339a8f55ab51b98a6414771249232ccb0120a
 ---
 {{< toc >}}
 
@@ -65,6 +65,10 @@ zeigt, welchen.
 
 **Erlaubte Quellen** beginnt mit den privaten Netzwerken (`10.0.0.0/8`, `172.16.0.0/12` und `192.168.0.0/16`), da sich die
 Netzwerke der Standorte unterscheiden. Geben Sie engere ein, wenn Sie können.
+
+**Weg der Daten**: über den Procy-Server, direkt zwischen den beiden Geräten, wenn möglich, oder nur direkt. Das gilt für den
+Tunnel jedes Geräts. Direkt braucht den Procy-Client 0.52.0 auf beiden; siehe
+[direkte Verbindungen](/docs/devices/direct-connections/).
 
 Es sind gewöhnliche Tunnel: Sie stehen mit Status und Aktivität auf der Seite **Tunnel** und sind nach dem Tunnel des Profils
 und dem Gerät benannt, etwa „Orders (branch-12)“. Sie ändern sie nur im Profil. Tunnel mehrerer Profile kommen zusammen, und
@@ -219,7 +223,8 @@ curl -s -u admin@example.com:$TOKEN -X POST https://procy.sh/api/v1/device-profi
       "listen_host": "lan",
       "port": 8080,
       "sources": ["192.168.0.0/16"],
-      "target": "127.0.0.1:80"
+      "target": "127.0.0.1:80",
+      "path": "direct_first"
     }]
   }'
 ```

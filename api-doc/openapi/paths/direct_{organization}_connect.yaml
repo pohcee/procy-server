@@ -1,0 +1,83 @@
+post:
+  tags:
+    - Direct connections
+  summary: Bring a browser's offers for a direct connection to a device
+  description: >-
+    Public: the token says who may. A web page of an application of the organization sends its WebRTC offers with a
+    token that the application signed (a JWT with EdDSA and `kid`; claims `aud` = `procy-direct`, `device`, `fp`, the
+    fingerprint of the browser's key, and `exp`, at most 5 minutes away). The server checks it with the organization's
+    keys (PUT /organization/direct), brings the offers to the one device that the token names, and answers with the
+    device's answers. The data then goes between browser and device alone. The page's origin must be one of the
+    organization's. Several offers in one request count as one attempt. Limits per minute and server node: 300 of one
+    address (an IPv6 /64 counts as one), 10 of one browser key and 120 to one device; then 429 with `Retry-After`.
+    Tokens and addresses are never logged, and the requests are left out of the access log.
+  operationId: DirectConnectPost
+  security: []
+  parameters:
+    - name: organization
+      in: path
+      description: The organization's ID
+      required: true
+      schema:
+        type: string
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          type: object
+          required: [token, offers]
+          properties:
+            token:
+              type: string
+            offers:
+              type: array
+              description: SDP offers with all their candidates, made with one browser key
+              minItems: 1
+              maxItems: 8
+              items:
+                type: string
+  responses:
+    '200':
+      description: The device's answers. Unlike elsewhere in this API there is no `data` around them.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              connection:
+                type: string
+              answers:
+                type: array
+                items:
+                  type: string
+    '400':
+      description: Offers that can't be used (`bad_request`)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/DirectError.yaml
+    '403':
+      description: The token isn't good, or the page's origin may not ask (`refused`)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/DirectError.yaml
+    '429':
+      description: Too many attempts (`rate_limited`); `Retry-After` has the seconds
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/DirectError.yaml
+    '502':
+      description: The device isn't connected (`offline`), its Procy client is too old (`update_needed`), its own configuration doesn't allow it (`refused_by_device`), or it can't be reached (`unavailable`)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/DirectError.yaml
+    '503':
+      description: The device has as many connections as it takes (`busy`)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/DirectError.yaml

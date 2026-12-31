@@ -204,6 +204,7 @@ func TestConnectionRequest(t *testing.T) {
 				Remotes:                []*models.Remote{remote1, remote2},
 				ClientConfiguration:    config.Config.Redacted(),
 				SettingsVersion:        devicesettings.Version,
+				DirectVersion:          1,
 			},
 		}, {
 			Name: "windows, no errors",
@@ -258,6 +259,7 @@ func TestConnectionRequest(t *testing.T) {
 				IPv6:                   []string{"2001:db8::1", "2001:db8::2"},
 				ClientConfiguration:    config.Config.Redacted(),
 				SettingsVersion:        devicesettings.Version,
+				DirectVersion:          1,
 			},
 		}, {
 			Name: "all errors",
@@ -296,6 +298,7 @@ func TestConnectionRequest(t *testing.T) {
 				IPv6:                   nil,
 				ClientConfiguration:    config.Config.Redacted(),
 				SettingsVersion:        devicesettings.Version,
+				DirectVersion:          1,
 			},
 		}, {
 			Name: "uname error",
@@ -338,6 +341,7 @@ func TestConnectionRequest(t *testing.T) {
 				IPv6:                   []string{"2001:db8::1", "2001:db8::2"},
 				ClientConfiguration:    config.Config.Redacted(),
 				SettingsVersion:        devicesettings.Version,
+				DirectVersion:          1,
 			},
 		},
 	}

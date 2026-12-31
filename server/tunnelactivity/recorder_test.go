@@ -380,3 +380,31 @@ func TestCloseAt(t *testing.T) {
 	r.Tunnel(target).Drop()
 	assert.EqualValues(t, 1, r.dropped.Load())
 }
+
+// What goes directly between the two ends is written when that starts, and added to what the server carried at the end.
+func TestDirect(t *testing.T) {
+	w := &fakeWriter{}
+	r, _ := newTestRecorder(w, Options{})
+	c := r.Tunnel(Target{TunnelID: "d1", Protocol: ProtocolDoor}).Open(net.ParseIP("192.0.2.9"), 5)
+	r.Flush(context.Background(), false)
+	c.Direct(10, 20)
+	r.Flush(context.Background(), false)
+	c.Direct(1000, 2000)
+	c.Direct(5, -1) // a device that counts back changes nothing
+	r.Flush(context.Background(), false)
+	c.Close(1, 2)
+	c.Direct(9999, 9999)
+	r.Flush(context.Background(), false)
+	got := w.all()
+	require.Len(t, got, 3)
+	assert.Equal(t, "", got[0].Path)
+	assert.Equal(t, PathDirect, got[1].Path)
+	assert.Equal(t, int64(1001), got[2].BytesToDevice)
+	assert.Equal(t, int64(2002), got[2].BytesToUser)
+	keys := map[string]bool{}
+	for _, x := range got {
+		keys[x.WriteKey()] = true
+	}
+	assert.Len(t, keys, 3)
+	(*Conn)(nil).Direct(1, 1)
+}

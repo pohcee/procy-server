@@ -348,6 +348,9 @@ type Export struct {
 	DeviceSettings []any `json:"device_settings"`
 	Tunnels        []any `json:"stored_tunnels"`
 	Doors          []any `json:"doors"`
+	// direct connections: the organization's setting (one row or none) and the devices'
+	DirectConnections []any `json:"direct_connections"`
+	DirectDevices     []any `json:"direct_devices"`
 	// cloud storage: locations (without their keys), copies, cloud drives and backups (not their sets: the bucket has
 	// them)
 	StorageLocations []any `json:"storage_locations"`

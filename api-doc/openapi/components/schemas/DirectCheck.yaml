@@ -1,0 +1,55 @@
+type: object
+description: Whether browsers can reach the device's tunnel, as far as can be told without one
+properties:
+  result:
+    type: string
+    enum: [ready, depends, unavailable, unknown]
+    description: >-
+      `ready`: most browsers can connect. `depends`: it depends on the browser's network. `unavailable`: no browser can
+      connect. `unknown`: the check itself failed, or there was none since the last change.
+  reason:
+    type: string
+    enum:
+      - offline
+      - not_set_up
+      - update_needed
+      - refused_by_device
+      - no_keys
+      - program
+      - device
+      - not_checked
+      - no_answer
+      - device_udp
+      - port_not_reached
+      - network
+    description: >-
+      Absent when `ready`. `offline`: the device isn't connected to the server. `not_set_up`: it has no tunnel, or the
+      tunnel is off. `update_needed`: its Procy client is before 0.52.0. `refused_by_device`: its own configuration
+      doesn't allow it. `no_keys`: the organization has no key. `program`: nothing takes connections at the target.
+      `device`: the device can't (`detail`). `not_checked`, `no_answer`: with `unknown`. `device_udp`: no STUN server
+      answers the device, so UDP is probably blocked there. `port_not_reached`: the forwarded port can't be reached from
+      the server. `network`: the device's router uses another port for
+      each destination, or that isn't known (`same_port`).
+  detail:
+    type: string
+  program:
+    type: boolean
+    nullable: true
+    description: >-
+      The program takes connections; null when not known, as for the next three. A new check says those three also without a
+      tunnel: they matter to all direct connections of the device
+  stun:
+    type: boolean
+    nullable: true
+    description: The STUN servers answer the device
+  same_port:
+    type: boolean
+    nullable: true
+    description: The device's outside port is the same for every destination
+  port_reached:
+    type: boolean
+    nullable: true
+    description: The forwarded port was reached from this server
+  checked_at:
+    type: string
+    format: date-time

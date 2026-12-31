@@ -2,7 +2,7 @@
 title: "Réglage fin du serveur"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: ccb882b55e657703e5dc27484042339d3a9dbaa180997f24f9008d9a70191843
+source_hash: 206e4e39099d0489a783f5d95ddea898e4f5030d3c42a496ef00332037e96784
 ---
 {{< toc >}}
 
@@ -142,6 +142,11 @@ Les autres paramètres sont leurs limites. Voici les valeurs par défaut :
 * Lorsqu’ils sont désactivés, le serveur refuse leurs connexions et l’API `/doors` répond `404`. Les tunnels que vous avez créés sont conservés.
 
 Dans un cluster, utilisez les mêmes paramètres sur chaque nœud.
+
+## Connexions directes {#direct-connections}
+
+Pour les [connexions directes](/docs/devices/direct-connections/) (à partir de la version 0.52.0), indiquez des serveurs STUN dans
+`[direct]` ; ce serveur peut lui-même en être un. Voir [sur votre propre serveur](/docs/devices/direct-connections/#on-your-own-server).
 
 ## Stockage cloud {#cloud-storage}
 

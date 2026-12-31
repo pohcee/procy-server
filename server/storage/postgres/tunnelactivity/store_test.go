@@ -331,7 +331,7 @@ func TestABadClientDocumentDoesntFailTheList(t *testing.T) {
 
 func TestListPersonAndEncryption(t *testing.T) {
 	d := setup(t)
-	mustExec(t, d.Owner, `UPDATE tunnel_connections SET protocol = 'connect', username = 'jason', encryption = 'device'
+	mustExec(t, d.Owner, `UPDATE tunnel_connections SET protocol = 'connect', username = 'jason', encryption = 'device', path = 'direct'
 		WHERE conn_key = 'k1'`)
 	mustExec(t, d.Owner, `UPDATE tunnel_connections SET protocol = 'proxy', username = 'ann', encryption = 'server'
 		WHERE conn_key = 'k2'`)
@@ -349,6 +349,8 @@ func TestListPersonAndEncryption(t *testing.T) {
 	assert.Equal(t, ta.EncryptionServer, by["k2"].Encryption)
 	assert.Equal(t, "", by["k4"].Username, "rows from before: empty")
 	assert.Equal(t, "", by["k4"].Encryption)
+	assert.Equal(t, ta.PathDirect, by["k1"].Path)
+	assert.Equal(t, "", by["k4"].Path)
 
 	es, n, err := s.List(ctxA(), ta.Filter{Username: "jason"})
 	require.NoError(t, err)

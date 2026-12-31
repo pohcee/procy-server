@@ -226,6 +226,8 @@ type APIListener struct {
 	accessRequestsGrantCheck   devicesUngranted
 	// publicPorts is the organization's public ports setting (Repositories.PublicPorts); nil: no routes, no check
 	publicPorts *publicPortsAPI
+	// direct introduces browsers to devices (Repositories.DirectConnections); nil: no routes
+	direct *directAPI
 	// signupAPI serves the signup routes; nil without APIListenerOptions.Signup
 	signupAPI *signup.Handler
 	// signup is APIListenerOptions.Signup (signup through an [oidc] provider); nil without it
@@ -474,6 +476,7 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 		languages: &languages.Resolver{Preferences: repos.Preferences, Organizations: o.OrganizationLanguages,
 			Log: allog.Fork("languages")},
 		publicPorts:       newPublicPortsAPI(repos),
+		direct:            newDirectAPI(repos),
 		accessRequestsNow: o.AccessRequestsNow,
 	}
 	a.initCredentials(repos)
@@ -483,6 +486,7 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 	a.initDoors(ctx, repos, o.Doors)
 	a.initCloudStorage(ctx, repos, o.CloudStorage)
 	a.initDeviceProfiles(ctx, repos, o.Cluster)
+	a.initDirectDevices(ctx, repos, o.Cluster)
 	a.initRemoteSessions(ctx, repos)
 	a.initRecordings(ctx, repos)
 	a.initFeatures(repos, o.Operator)

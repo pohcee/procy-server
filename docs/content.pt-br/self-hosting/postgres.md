@@ -2,7 +2,7 @@
 title: "Postgres e clusters (prévia)"
 weight: 60
 slug: postgres
-source_hash: 4ff668a3b3a616d4fa77bb22f6c4e022e269aaeea5ecb5fd059a305e72bb7bbf
+source_hash: 59d229e863dce55e00b25760e45a42fd429e7e61265d1507aed0927edc4401e6
 ---
 {{< toc >}}
 
@@ -128,6 +128,32 @@ As [solicitações de acesso](/docs/remote-access/access-requests/) precisam de 
 concede: por meio delas, os processos de dispositivos leem quais dispositivos precisam de aprovação, para recusar portas públicas a eles, e registram a quais
 grupos de clientes que exigem aprovação cada dispositivo corresponde quando se conecta. Até lá, o servidor se recusa a ativar as solicitações
 de acesso.
+
+### Atualizar para a 0.52 {#upgrading-to-052}
+
+A 0.52 adiciona as [conexões diretas](/docs/devices/direct-connections/). O `rportd migrate` adiciona as tabelas `direct_connections`,
+`direct_devices` e `direct_reports`, a coluna `path` a `doors` e a `tunnel_connections`, e uma nova versão de
+`ingest_tunnel_connections`. A função de dispositivos precisa de direitos sobre duas funções novas, `device_entry_doors_path(text, text)` e
+`device_door_path(text, text)`: execute o comando com `--grant-device-to`, como sempre.
+
+Atualize primeiro os processos de dispositivos. Até que todos os nós rodem a 0.52, um nó anterior a ela manda as conexões dos túneis
+entre dispositivos pelo servidor, e não manda nenhuma de um túnel que vai somente diretamente. As conexões diretas precisam de
+`stun_servers` na [seção `[direct]`](/docs/devices/direct-connections/#on-your-own-server) de todos os nós.
+
+### Voltar da 0.52 para a 0.51 {#going-back-from-052-to-051}
+
+Um processo de dispositivos da 0.51 se recusa a iniciar enquanto a função de banco de dados dele puder executar funções que ele não
+conhece, com uma mensagem que as nomeia. Antes que o primeiro nó volte, retire esses direitos, como dono das funções ou como
+superusuário. Coloque o nome da sua função de dispositivos no lugar de `procy_device`:
+
+```sql
+REVOKE EXECUTE ON FUNCTION device_entry_doors_path(text, text), device_door_path(text, text) FROM procy_device;
+```
+
+Depois coloque a versão antiga em um nó depois do outro. Para avançar de novo, execute o `rportd migrate` com `--grant-device-to`.
+
+A partir daí, os túneis que vão diretamente quando possível passam pelo servidor. Os túneis que vão somente diretamente, e os de
+páginas web, param. As configurações ficam e voltam a funcionar quando você estiver de novo na 0.52.
 
 ### Atualizar para a 0.50 {#upgrading-to-050}
 

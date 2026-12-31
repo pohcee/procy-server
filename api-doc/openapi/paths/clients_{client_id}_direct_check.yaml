@@ -1,0 +1,71 @@
+get:
+  tags:
+    - Direct connections
+  summary: Get the last check of a device's direct tunnel
+  description: >-
+    Answers at once, without asking the device; `checked_at` says when it was checked. The server checks each device with a tunnel
+    about every 10 minutes, and after a change.
+  operationId: ClientDirectCheckGet
+  parameters:
+    - name: client_id
+      in: path
+      required: true
+      schema:
+        type: string
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/DirectCheck.yaml
+    '403':
+      description: No `tunnels` permission, or no access to the device
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: Device not found
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+post:
+  tags:
+    - Direct connections
+  summary: Check a device's direct tunnel now
+  description: >-
+    Takes up to about 10 seconds. A check never disturbs open connections.
+  operationId: ClientDirectCheckPost
+  parameters:
+    - name: client_id
+      in: path
+      required: true
+      schema:
+        type: string
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/DirectCheck.yaml
+    '403':
+      description: No `tunnels` permission, or no access to the device
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '429':
+      description: More than 120 checks and tests of the device in a minute; `Retry-After` has the seconds
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

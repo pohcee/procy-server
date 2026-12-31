@@ -70,6 +70,12 @@ var DoorsDeviceFunctions = []string{"device_entry_doors(text, text)", "device_do
 // and exit only.
 var DoorMembersDeviceFunctions = []string{"device_door_members(text, text[])", "device_member_entry_doors(text, text)"}
 
+// DoorPathsDeviceFunctions are the functions through which a device process with [doors] on reads the tunnels between
+// devices with the path of their connections (migration 2690, direct connections). Granted by migrate.GrantDevice, allowed
+// by CheckDeviceRole, never required: until they are granted, the device process reads the doors through
+// DoorsDeviceFunctions, which leave out those that may only be direct, and sends the others' connections through the server.
+var DoorPathsDeviceFunctions = []string{"device_entry_doors_path(text, text)", "device_door_path(text, text)"}
+
 // AccessRequestsDeviceFunctions are the functions through which a device process reads which client groups need
 // approved access requests, to refuse public port tunnels to their devices (migration 2210), and record which devices
 // matched them (migration 2211). Granted by
@@ -207,6 +213,7 @@ func CheckDeviceRole(ctx context.Context, db *sqlx.DB) error {
 	allowed = append(allowed, existingFunctions(ctx, db, PublicPortsDeviceFunctions)...)
 	allowed = append(allowed, existingFunctions(ctx, db, DoorsDeviceFunctions)...)
 	allowed = append(allowed, existingFunctions(ctx, db, DoorMembersDeviceFunctions)...)
+	allowed = append(allowed, existingFunctions(ctx, db, DoorPathsDeviceFunctions)...)
 	allowed = append(allowed, existingFunctions(ctx, db, AccessRequestsDeviceFunctions)...)
 	allowed = append(allowed, existingFunctions(ctx, db, StorageDeviceFunctions)...)
 	var extra []string

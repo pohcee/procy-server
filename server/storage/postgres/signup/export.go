@@ -40,11 +40,14 @@ var exportQueries = []struct {
 	{"device_settings", `SELECT client_id, settings::json AS settings, updated_at, updated_by FROM device_settings WHERE tenant_id = $1 ORDER BY client_id`},
 	{"stored_tunnels", `SELECT id, client_id, created_at, name, scheme, remote_ip, remote_port, public_port, acl,
 		further_options::json AS further_options FROM stored_tunnels WHERE tenant_id = $1 ORDER BY client_id, id`},
-	{"doors", `SELECT d.id, d.name, d.entry_client_id, d.listen, d.sources::json AS sources, d.exit_client_id, d.target, d.enabled,
+	{"doors", `SELECT d.id, d.name, d.entry_client_id, d.listen, d.sources::json AS sources, d.exit_client_id, d.target, d.path, d.enabled,
 		d.created_at, d.created_by, d.updated_at, d.updated_by, d.profile_id,
 		coalesce((SELECT json_agg(json_build_object('client_id', m.client_id, 'role', m.role, 'position', m.position) ORDER BY m.role, m.position)
 			FROM door_members m WHERE m.tenant_id = d.tenant_id AND m.door_id = d.id), '[]') AS members
 		FROM doors d WHERE d.tenant_id = $1 ORDER BY d.name, d.id`},
+	// public keys only; the private ones never leave the organization's application
+	{"direct_connections", `SELECT setting::json AS setting, updated_at, updated_by FROM direct_connections WHERE tenant_id = $1`},
+	{"direct_devices", `SELECT client_id, setting::json AS setting, updated_at, updated_by FROM direct_devices WHERE tenant_id = $1 ORDER BY client_id`},
 	// never the secret column (the service-account key); key_email only says who the key acts as
 	{"storage_locations", `SELECT id, name, kind, bucket, prefix, CASE WHEN keyless THEN 'procy' ELSE access END AS access, key_email,
 		add_only, created_at, created_by, updated_at, updated_by
@@ -72,6 +75,7 @@ func (s Store) Export(ctx context.Context, org string) (*signup.Export, error) {
 		"users": &e.Users, "user_groups": &e.UserGroups, "clients": &e.Clients, "client_groups": &e.ClientGroups,
 		"device_profiles": &e.DeviceProfiles, "device_settings": &e.DeviceSettings,
 		"stored_tunnels": &e.Tunnels, "doors": &e.Doors,
+		"direct_connections": &e.DirectConnections, "direct_devices": &e.DirectDevices,
 		"storage_locations": &e.StorageLocations, "storage_copies": &e.StorageCopies, "storage_drives": &e.StorageDrives, "storage_backups": &e.StorageBackups, "schedules": &e.Schedules, "library": &e.Library,
 	}
 	err := postgres.InTenantID(ctx, s.DB, tenant.ID(org), func(tx *sqlx.Tx) error {

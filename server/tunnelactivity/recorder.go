@@ -392,9 +392,13 @@ const OverflowSource = "0.0.0.0"
 
 // Conn is the handle of an open connection. A nil *Conn records nothing; only its first Fail or Close counts.
 type Conn struct {
-	r     *Recorder
+	r *Recorder
+
+	mu    sync.Mutex
 	c     Connection
-	ended atomic.Bool
+	ended bool
+	// what went directly between the two ends, beside the server
+	directToDevice, directToUser int64
 }
 
 // Key is the connection's key ("" for a nil handle).
@@ -403,6 +407,28 @@ func (c *Conn) Key() string {
 		return ""
 	}
 	return c.c.Key
+}
+
+// maxDirect bounds what a device may say that a connection carried.
+const maxDirect = 1 << 58
+
+// Direct says that the connection goes directly between its two ends, and how much did so far, as they counted it. The
+// connection's end adds it to what went through the server.
+func (c *Conn) Direct(bytesToDevice, bytesToUser int64) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.ended {
+		return
+	}
+	c.directToDevice = min(max(bytesToDevice, c.directToDevice), maxDirect)
+	c.directToUser = min(max(bytesToUser, c.directToUser), maxDirect)
+	if c.c.Path == "" {
+		c.c.Path = PathDirect
+		c.r.put(c.c)
+	}
 }
 
 // Fail ends the connection: the node couldn't reach the tunnel's target through the device.
@@ -427,9 +453,15 @@ func (c *Conn) CloseBecause(at time.Time, reason string, bytesToDevice, bytesToU
 }
 
 func (c *Conn) end(at time.Time, status Status, reason string, toDevice, toUser int64) {
-	if c == nil || !c.ended.CompareAndSwap(false, true) {
+	if c == nil {
 		return
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.ended {
+		return
+	}
+	c.ended = true
 	e := c.c
 	end := at.UTC()
 	if at.IsZero() {
@@ -440,7 +472,7 @@ func (c *Conn) end(at time.Time, status Status, reason string, toDevice, toUser 
 	}
 	e.EndedAt = &end
 	e.Status, e.Reason = status, reason
-	e.BytesToDevice, e.BytesToUser = max(toDevice, 0), max(toUser, 0)
+	e.BytesToDevice, e.BytesToUser = max(toDevice, 0)+c.directToDevice, max(toUser, 0)+c.directToUser
 	c.r.put(e)
 }
 

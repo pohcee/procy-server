@@ -2,7 +2,7 @@
 title: "Ajuste fino do servidor"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: ccb882b55e657703e5dc27484042339d3a9dbaa180997f24f9008d9a70191843
+source_hash: 206e4e39099d0489a783f5d95ddea898e4f5030d3c42a496ef00332037e96784
 ---
 {{< toc >}}
 
@@ -105,6 +105,11 @@ As outras configurações são os limites deles. Estes são os padrões:
 * Desativados, o servidor recusa as conexões deles e a API `/doors` responde `404`. Os túneis que você criou são mantidos.
 
 Em um cluster, use as mesmas configurações em todos os nós.
+
+## Conexões diretas {#direct-connections}
+
+Para as [conexões diretas](/docs/devices/direct-connections/) (a partir da versão 0.52.0), informe servidores STUN em `[direct]`; este
+servidor pode ser um deles. Veja [no seu próprio servidor](/docs/devices/direct-connections/#on-your-own-server).
 
 ## Armazenamento em nuvem {#cloud-storage}
 

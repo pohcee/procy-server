@@ -2,7 +2,7 @@
 title: "procyコマンドでデバイスに接続する（SSH・リモートデスクトップ・ポート転送）"
 weight: 9
 slug: connecting-with-procy
-source_hash: eaa10135c196b2f04307f8f653d2d0ed6be7608002ef8eb83d92d0aebb9b7c8c
+source_hash: 77f74794d85844e8404d82670db4eedfdbec6b97c287a59b87b10e8afac974e2
 ---
 {{< toc >}}
 
@@ -80,6 +80,33 @@ procy rdp office-pc
 
 `procy rsync` と `procy sshfs` はLinuxとmacOSで使えます。
 
+## デバイスへ直接 {#straight-to-the-device}
+
+通常、データはデバイスまで暗号化された状態でProcyサーバーを経由します。データをサーバーを介さずに、お使いのコンピューターからデバイスへ直接送ることもできます。暗号化には同じ鍵を使います。その場合、組織の転送量には含まれません。
+
+```shell
+procy scp --path direct-first backup.tar web-01:/srv/
+procy --path direct forward web-01 8443
+export PROCY_PATH=direct-first
+```
+
+| `--path` | 動作 |
+| --- | --- |
+| `relay` | Procyサーバーを経由します。 |
+| `direct-first` | ネットワークが許す場合は直接、そうでなければサーバー経由です。 |
+| `direct` | 直接のみです。直接つながらない場合、`procy` は遅くとも15秒後に終了コード5で終了します。 |
+
+* `direct-first` では、最初の接続は直接の経路を最大4秒待ちます。失敗した後は、そのデバイスへの接続は2分間、直接を試さずにサーバーを経由します。
+* `ssh`、`scp`、`rsync`、`sshfs`、`rdp`、`forward`、`connect` で使えます。`--path` はオプションの先頭か、コマンドの前に置いてください。`PROCY_PATH` はすべてのコマンドに適用されます。
+* どちらも指定しない場合は、組織の設定が使われます。**設定 → 組織 → 直接接続 → 利用者の接続**、または管理者向けの `procy direct path` です。管理者が変更していなければ `relay` です。これは既定値であり、強制ではありません。コマンドごとに別の経路を選べます。また、1.17.0より前の `procy` は常にサーバーを経由します。
+* コマンドの最初の行に、どの経路を使ったかが表示されます。
+* `procy` 1.17.0と、デバイスのProcyクライアント0.52.0、セルフホストの場合はサーバー0.52.0が必要です。接続は、デバイスまで暗号化されるものでなければなりません。
+* アクセス権はいつもどおり適用されます。サーバーが両端を引き合わせ、サインインやアクセス権が切れると直接接続も終了します。
+* 直接接続も、ほかの接続と同じく[途切れても続きます](#connections-that-go-on-after-a-break)。再び直接つながるか、`direct-first` の場合は直接の経路がなくなっていればサーバー経由で続きます。
+* `procy mount` は常にサーバーを経由します。サーバーがデバイスにサインインするためです。
+
+ネットワークで何を許可する必要があるかは、[直接接続](/docs/devices/direct-connections/#what-the-network-must-allow)にあります。
+
 ## 独自のSSH設定 {#your-own-ssh-configuration}
 
 `procy connect --stdio DEVICE [HOST:]PORT` は、標準入力と標準出力をデバイスのポートにつなぎます。たとえば `~/.ssh/config` の `ProxyCommand` として使います。
@@ -104,8 +131,9 @@ Host web-01.procy
 | `2` | サーバーまたはデバイスが接続を拒否した。`procy` は別の方法を試さない |
 | `3` | Procyサーバーが古く、この機能に対応していない（[古いサーバー](#older-servers-and-devices)を参照） |
 | `4` | `--end-to-end` が指定されたが、デバイスまで暗号化された接続にならない |
+| `5` | `--path direct` が指定されたが、直接接続できない |
 
-`procy ssh`、`scp`、`rsync`、`sshfs` は、接続できないときは同じコード `2` と `4` で終了します。それ以外の場合は、`ssh`、`scp`、`rsync`、`sshfs` の終了コードで終わります。
+`procy ssh`、`scp`、`rsync`、`sshfs` は、接続できないときは同じコード `2`、`4`、`5` で終了します。それ以外の場合は、`ssh`、`scp`、`rsync`、`sshfs` の終了コードで終わります。
 
 ## サーバーやデバイスが一時的に応答しないとき {#when-the-server-or-the-device-is-away-for-a-moment}
 
@@ -213,4 +241,4 @@ Public ports are off in your organization. Use procy forward DEVICE PORT instead
 
 * 1つの接続は、サーバーへの1つのHTTPS接続（WebSocket）です。ホスト型Procyでは、ロードバランサーが24時間後にこの接続を終了します。`procy forward` は待ち受けを続け、次の接続は新しい接続になります。
 * TCPのみです。UDPには、組織で公開ポートが許可されていれば、[ポートトンネル](/docs/remote-access/managing-tunnels/)を使ってください。
-* お使いのコンピューターに必要なのは、Procyサーバーへの送信方向のポート443だけです。[ネットワーク要件](/docs/hosted/network-requirements/)を参照してください。
+* お使いのコンピューターに必要なのは、Procyサーバーへの送信方向のポート443だけです。ただし、データを[デバイスへ直接](#straight-to-the-device)送る場合は別です。[ネットワーク要件](/docs/hosted/network-requirements/)を参照してください。

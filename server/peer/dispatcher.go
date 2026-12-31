@@ -17,6 +17,7 @@ import (
 	"github.com/pohcee/procy-server/server/jobrunner"
 	"github.com/pohcee/procy-server/share/comm"
 	"github.com/pohcee/procy-server/share/devicesettings"
+	"github.com/pohcee/procy-server/share/direct/introduce"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/storage"
@@ -519,4 +520,51 @@ func (d *Dispatcher) PutSettings(ctx context.Context, clientID string, put devic
 		return nil, err
 	}
 	return reply, nil
+}
+
+// DirectOffer is careful: the browser tries again by itself.
+func (d *Dispatcher) DirectOffer(ctx context.Context, clientID string, offer introduce.OfferRequest) (*introduce.Answer, error) {
+	var answer *introduce.Answer
+	err := d.onClient(ctx, clientID, careful, func(loc *Location, local dispatch.Dispatcher) (err error) {
+		if local != nil {
+			answer, err = local.DirectOffer(ctx, clientID, offer)
+			return err
+		}
+		answer = &introduce.Answer{}
+		return d.client.call(ctx, loc, targetOf(ctx, clientID), opDirectOffer, offer, answer)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return answer, nil
+}
+
+// PutDirect is careful, as PutSettings.
+func (d *Dispatcher) PutDirect(ctx context.Context, clientID string, set introduce.Settings) (*introduce.State, error) {
+	return d.directState(ctx, clientID, opPutDirect, set, func(l dispatch.Dispatcher) (*introduce.State, error) {
+		return l.PutDirect(ctx, clientID, set)
+	})
+}
+
+// DirectCheck is careful, as PutSettings.
+func (d *Dispatcher) DirectCheck(ctx context.Context, clientID string) (*introduce.State, error) {
+	return d.directState(ctx, clientID, opDirectCheck, nil, func(l dispatch.Dispatcher) (*introduce.State, error) {
+		return l.DirectCheck(ctx, clientID)
+	})
+}
+
+func (d *Dispatcher) directState(ctx context.Context, clientID, op string, args any,
+	here func(dispatch.Dispatcher) (*introduce.State, error)) (st *introduce.State, err error) {
+	err = d.onClient(ctx, clientID, careful, func(loc *Location, local dispatch.Dispatcher) (err error) {
+		if local != nil {
+			st, err = here(local)
+			return err
+		}
+		st = &introduce.State{}
+		return d.client.call(ctx, loc, targetOf(ctx, clientID), op, args, st)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return st, nil
 }

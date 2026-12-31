@@ -41,6 +41,13 @@ properties:
   target:
     type: string
     example: 127.0.0.1:11112
+  path:
+    type: string
+    enum: [relay, direct_first, direct]
+    default: relay
+    description: >-
+      How the connections go: `relay` through the Procy server, `direct_first` directly between the two devices when their
+      networks allow it and else through the server, `direct` only directly. Both devices need Procy client 0.52.0.
   enabled:
     type: boolean
   created_at:
@@ -110,6 +117,9 @@ properties:
     example: "[[doors.exit]]\n  # tunnel Warehouse to ERP, from the entry device warehouse-gateway\n  target = '127.0.0.1:11112'\n  entry_keys = ['SHA256:…']\n"
   open_connections:
     type: integer
+  open_direct:
+    type: integer
+    description: Those that go directly between the two devices
   devices:
     type: array
     description: The state of each device of the tunnel, its entries then its exits, in order
@@ -142,6 +152,9 @@ properties:
         open:
           type: integer
           description: The open connections this entry device took
+        open_direct:
+          type: integer
+          description: Those that go directly to the exit device
   today:
     type: object
     description: The tunnel's connections since midnight UTC, from the tunnel activity

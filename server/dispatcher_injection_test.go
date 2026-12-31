@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/pohcee/procy-server/share/devicesettings"
+	"github.com/pohcee/procy-server/share/direct/introduce"
 	"github.com/pohcee/procy-server/share/session"
 	"github.com/pohcee/procy-server/share/storage"
 
@@ -191,4 +192,16 @@ func TestPutTunnelWithoutStartedTunnel(t *testing.T) {
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code, w.Body.String())
 	assert.Contains(t, w.Body.String(), "expected 1 started tunnel, got 0")
+}
+
+func (d *recordingDispatcher) DirectOffer(context.Context, string, introduce.OfferRequest) (*introduce.Answer, error) {
+	return nil, nil
+}
+
+func (d *recordingDispatcher) PutDirect(context.Context, string, introduce.Settings) (*introduce.State, error) {
+	return nil, nil
+}
+
+func (d *recordingDispatcher) DirectCheck(context.Context, string) (*introduce.State, error) {
+	return nil, nil
 }

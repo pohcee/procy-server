@@ -77,9 +77,11 @@ func (c *Client) handleConnectChannel(ch ssh.NewChannel) {
 	ctx, cancel := context.WithTimeout(context.Background(), connectSetupTimeout)
 	raw := &resultFirst{Channel: stream, setup: ctx}
 	opts := session.AcceptOptions{
-		Key:   c.deviceKey,
-		ALPN:  session.ALPNPerson,
-		Check: personCheck(personKey, req.Target),
+		Key:    c.deviceKey,
+		ALPN:   session.ALPNPerson,
+		Check:  personCheck(personKey, req.Target),
+		Links:  c.directLinks(),
+		Report: c.reportPath(stream),
 		Dial: func(ctx context.Context, _ string) (net.Conn, error) {
 			return dialFirst(ctx, addrs) // the target equals req.Target (Check)
 		},
@@ -118,8 +120,11 @@ func (c *Client) handleConnectChannel(ch ssh.NewChannel) {
 		upstream = closeWriteless{up}
 	}
 	how := ""
+	if session.TrafficOf(inner).Path == session.PathDirect {
+		how = ", directly"
+	}
 	if resumable != nil {
-		how = ", resumable"
+		how += ", resumable"
 		c.resumeStarted(req.ConnectionID, resumable)
 	}
 	c.Infof("%s connected to %s (connection %s), encrypted to this device%s", req.Person, req.Target, req.ConnectionID, how)
@@ -199,6 +204,8 @@ func (c *Client) acceptAttach(ch ssh.NewChannel, req session.ChannelRequest, per
 		Holder:       c.resume.holder,
 		ConnectionID: req.ResumeOf,
 		Person:       req.Person,
+		Links:        c.directLinks(),
+		Report:       c.reportPath(stream),
 	}, req.ResumeOf)
 	raw.setupDone.Store(true)
 	cancel()
@@ -245,6 +252,16 @@ func (c *Client) sendResult(stream ssh.Channel, connectionID string, res session
 	payload, _ := json.Marshal(res)
 	if _, err := stream.SendRequest(session.ResultRequest, false, payload); err != nil {
 		c.Debugf("Could not send the result of connection %s: %v", connectionID, err)
+	}
+}
+
+// reportPath tells the server on the connection's channel how its bytes go (session.PathRequest).
+func (c *Client) reportPath(stream ssh.Channel) func(session.PathReport) {
+	return func(r session.PathReport) {
+		payload, _ := json.Marshal(r)
+		if _, err := stream.SendRequest(session.PathRequest, false, payload); err != nil {
+			c.Debugf("Could not send how a connection goes: %v", err)
+		}
 	}
 }
 

@@ -12,7 +12,9 @@ import (
 
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/share/clientconfig"
+	"github.com/pohcee/procy-server/share/direct/introduce"
 	sharedoors "github.com/pohcee/procy-server/share/doors"
+	"github.com/pohcee/procy-server/share/session"
 )
 
 // FirstClientVersion is the first release of the rport client with doors (0.32.0 came out without them). Clients
@@ -26,6 +28,9 @@ const FirstClientOnByLines = "0.34.0"
 
 // FirstClientManaged is the first release whose client takes doors from the server, without lines in its file.
 const FirstClientManaged = "0.46.0"
+
+// FirstClientDirect is the first release whose client takes direct connections (Door.Path).
+const FirstClientDirect = "0.52.0"
 
 // Values of StatusView.Status, in the order in which they are checked: the first that applies is the status.
 const (
@@ -47,10 +52,12 @@ const (
 type ClientView struct {
 	Online       bool
 	DoorsVersion int
-	DeviceKey    string                    // its fingerprint; "" when unknown
-	Config       *clientconfig.DoorsConfig // its reported [doors]; nil when it reported no configuration
-	Name         string
-	Version      string // of its rport client
+	// DirectVersion is chshare.ConnectionRequest.DirectVersion.
+	DirectVersion int
+	DeviceKey     string                    // its fingerprint; "" when unknown
+	Config        *clientconfig.DoorsConfig // its reported [doors]; nil when it reported no configuration
+	Name          string
+	Version       string // of its rport client
 	// TunnelAllowed is its [client] tunnel_allowed, which applies to the doors that the server sets on it as an exit.
 	TunnelAllowed []string
 }
@@ -86,8 +93,8 @@ func ClientViewOf(c *clientdata.Client) ClientView {
 	lock := c.GetLock()
 	lock.RLock()
 	defer lock.RUnlock()
-	v := ClientView{Online: c.DisconnectedAt == nil, DoorsVersion: c.DoorsVersion, DeviceKey: c.DeviceKey, Name: c.Name,
-		Version: c.Version}
+	v := ClientView{Online: c.DisconnectedAt == nil, DoorsVersion: c.DoorsVersion, DirectVersion: c.DirectVersion,
+		DeviceKey: c.DeviceKey, Name: c.Name, Version: c.Version}
 	if c.ClientConfiguration != nil {
 		doors := c.ClientConfiguration.Doors
 		v.Config = &doors
@@ -138,6 +145,10 @@ func status(d Door, entry, exit ClientView, reply *sharedoors.Status) (string, s
 		return StatusEntryNoKey, noKeyDetail("entry", entry)
 	case doorsOn(exit) && exit.DoorsVersion < sharedoors.Version:
 		return StatusExitNoKey, noKeyDetail("exit", exit)
+	case directMissing(d, entry):
+		return StatusEntryNeedsUpdate, directDetail("entry", entry)
+	case directMissing(d, exit):
+		return StatusExitNeedsUpdate, directDetail("exit", exit)
 	}
 	if detail := entryMismatch(d, entry, exit); detail != "" {
 		return StatusEntryNotConfigured, detail
@@ -181,6 +192,15 @@ func nodeUpdatingDetail(role string, v ClientView) string {
 
 func noKeyDetail(role string, v ClientView) string {
 	return fmt.Sprintf("the %s device %s can't read its device.key; see its log", role, v.Name)
+}
+
+// directMissing: d goes directly between its devices or not at all, and v's client can't do that.
+func directMissing(d Door, v ClientView) bool {
+	return d.Path == session.PathDirect && v.DirectVersion < introduce.DeviceVersion
+}
+
+func directDetail(role string, v ClientView) string {
+	return fmt.Sprintf("the %s device %s runs rport %s; tunnels that only go directly need %s or later", role, v.Name, v.Version, FirstClientDirect)
 }
 
 // linesOn reports whether v's client uses the lines of its own file.

@@ -18,6 +18,7 @@ import (
 	"github.com/pohcee/procy-server/server/credentials"
 	"github.com/pohcee/procy-server/server/operator"
 	"github.com/pohcee/procy-server/server/routes"
+	"github.com/pohcee/procy-server/share/direct/introduce"
 	"github.com/pohcee/procy-server/share/security"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -245,6 +246,7 @@ func (al *APIListener) initRouter() {
 		secureAPI.HandleFunc("/me/sign-in", al.handlePutMeSignIn).Methods(http.MethodPut)
 	}
 	al.addOrganizationLanguageRoutes(adminOnly)
+	al.addDirectRoutes(api, secureAPI, adminOnly, clientDetails)
 	al.addRecordingRoutes(secureAPI, adminOnly)
 	al.addFeatureRoutes(secureAPI, adminOnly, operatorRouter)
 	if al.publicPorts != nil {
@@ -443,16 +445,16 @@ func (al *APIListener) initRouter() {
 	}
 
 	if al.requestLogOptions != nil {
-		r.Use(func(next http.Handler) http.Handler { return requestlog.WrapWith(next, *al.requestLogOptions) })
+		r.Use(exceptDirect(func(next http.Handler) http.Handler { return requestlog.WrapWith(next, *al.requestLogOptions) }))
 	}
 	if al.accessLogFile != nil {
-		r.Use(func(next http.Handler) http.Handler {
+		r.Use(exceptDirect(func(next http.Handler) http.Handler {
 			return redactForAccessLog(handlers.CombinedLoggingHandler(al.accessLogFile, next))
-		})
+		}))
 	}
 
 	if len(al.config.API.CORS) > 0 {
-		r.Use(cors.New(cors.Options{
+		r.Use(exceptDirect(cors.New(cors.Options{
 			AllowedOrigins:   al.config.API.CORS,
 			AllowCredentials: true,
 			AllowedMethods: []string{
@@ -463,7 +465,7 @@ func (al *APIListener) initRouter() {
 				http.MethodDelete,
 			},
 			AllowedHeaders: []string{"Authorization", "Content-Type", filesTokenHeader},
-		}).Handler)
+		}).Handler))
 
 		// gorilla/mux only applies r.Use() middlewares to matched routes. None of the routes above
 		// are registered for OPTIONS, so without this catch-all, preflight requests 404 before the
@@ -490,6 +492,8 @@ func (al *APIListener) applyMaxBytes(r *mux.Router) {
 		case name == billing.WebhookRouteName:
 			// provider events (Stripe: invoices with many lines) are larger than API requests
 			route.HandlerFunc(middleware.MaxBytes(route.GetHandler(), billing.MaxWebhookBody))
+		case name == routes.DirectConnectRouteName:
+			route.HandlerFunc(middleware.MaxBytes(route.GetHandler(), introduce.MaxRequest))
 		case name == routes.SessionFileUploadRouteName:
 			// as large as was prepared; it isn't kept here
 		case name == routes.SessionFilesRouteName:

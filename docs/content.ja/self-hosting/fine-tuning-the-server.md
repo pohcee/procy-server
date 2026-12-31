@@ -2,7 +2,7 @@
 title: "サーバーのチューニング（再接続・公開ポート・デバイス間トンネル）"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: ccb882b55e657703e5dc27484042339d3a9dbaa180997f24f9008d9a70191843
+source_hash: 206e4e39099d0489a783f5d95ddea898e4f5030d3c42a496ef00332037e96784
 ---
 {{< toc >}}
 
@@ -110,6 +110,10 @@ source_hash: ccb882b55e657703e5dc27484042339d3a9dbaa180997f24f9008d9a70191843
 * 無効にすると、サーバーはその接続を拒否し、`/doors` APIは `404` を返します。作成したトンネルは保持されます。
 
 クラスターでは、すべてのノードで同じ設定を使ってください。
+
+## 直接接続 {#direct-connections}
+
+[直接接続](/docs/devices/direct-connections/)（バージョン0.52.0以降）には、`[direct]` にSTUNサーバーを指定します。このサーバー自体をSTUNサーバーにすることもできます。[ご自身のサーバーで](/docs/devices/direct-connections/#on-your-own-server)をご覧ください。
 
 ## クラウドストレージ {#cloud-storage}
 

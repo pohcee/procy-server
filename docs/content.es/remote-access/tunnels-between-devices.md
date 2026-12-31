@@ -2,7 +2,7 @@
 title: "Túneles entre dispositivos"
 weight: 11
 slug: tunnels-between-devices
-source_hash: 099dca580fe7928eb28b8512d59315a2141121dfbc7d45aa85a42fcd266dd339
+source_hash: 4574d1d833b59356380e19ee58b56535ddd598f69833eecc7835e4f472a8c399
 ---
 {{< toc >}}
 
@@ -43,7 +43,8 @@ túnel](/docs/remote-access/tcp-tunnel/).
 
 ## Qué va cifrado {#what-is-encrypted}
 
-Los servidores de Procy retransmiten este tráfico cifrado y no ven su contenido. Procy no cifra las otras dos partes del
+Los servidores de Procy retransmiten este tráfico cifrado y no ven su contenido. Con [Camino de los datos](#how-the-data-goes)
+también puede ir directamente de dispositivo a dispositivo, cifrado del mismo modo. Procy no cifra las otras dos partes del
 recorrido: de la máquina de la LAN al dispositivo de entrada, y del dispositivo de salida al destino.
 
 | Parte del recorrido | Cifrada |
@@ -137,6 +138,8 @@ Abre **Túneles**, elige **Nuevo túnel** y haz que empiece en una dirección de
 
 En la API y en `rport.conf`, la dirección y el puerto son un único valor, con las direcciones IPv6 entre corchetes: `[2001:db8::20]:11112`.
 
+* **Camino de los datos**: a través del servidor de Procy, salvo que elijas otra cosa. Consulta [más abajo](#how-the-data-goes).
+
 Los dispositivos reciben el túnel en pocos segundos. También puedes crearlo [a través de la API](#api).
 
 Si muchos dispositivos necesitan el mismo túnel, configúralo una vez en un [perfil de
@@ -187,6 +190,25 @@ públicos](/docs/hosted/organizations/#public-ports) desactivados.
 
    Esto demuestra que el dispositivo de entrada responde, no que lo haga el destino.
 3. Busca la conexión en la [actividad de túneles](/docs/remote-access/tunnel-activity/). `allowed` significa que el dispositivo de salida llegó al destino.
+
+## Camino de los datos {#how-the-data-goes}
+
+Los datos de un túnel pueden ir directamente del dispositivo de entrada al dispositivo de salida, sin el servidor de Procy en
+medio. Entonces no cuentan como tráfico de tu organización. Elígelo en el formulario del túnel:
+
+| Opción | Qué hace |
+| --- | --- |
+| **A través del servidor de Procy** | Como siempre. Funciona en cualquier red que permita a los dispositivos llegar a Procy. |
+| **Directamente si es posible** | Directamente donde las dos redes lo permiten; si no, a través del servidor de Procy. |
+| **Solo directamente** | Nunca a través del servidor de Procy. Donde las redes no lo permiten, se rechazan las conexiones. |
+
+Ambos dispositivos necesitan el cliente de Procy 0.52.0, y también el servidor si lo alojas tú. No se configura nada en los
+dispositivos. La primera conexión tarda un poco más mientras los dos se encuentran: con **Directamente si es posible**, 4 segundos
+como máximo, y después pasa por el servidor. Si no hubo vía directa, el siguiente intento es a los 2 minutos. Una conexión abierta
+sigue por la vía en la que empezó; cuando una directa se interrumpe, la aplicación tiene que volver a conectarse.
+
+La página del túnel y el **Mapa** muestran cuántas de las conexiones abiertas son directas. Lo que deben permitir las redes, y cómo
+comprobarlo, está en [conexiones directas](/docs/devices/direct-connections/).
 
 ## Líneas en rport.conf {#lines-in-rportconf}
 
@@ -373,6 +395,7 @@ devuelve los valores de esta tabla.
 | Conexión cerrada | `wrong_key` | La clave del dispositivo de salida no es la que espera el dispositivo de entrada: la de `exit_key` en sus líneas, o la de Procy. |
 | Conexión cerrada | `exit_unknown` | El dispositivo de entrada pidió un dispositivo de salida que el túnel no tiene (o ya no tiene). |
 | Conexión cerrada | `not_configured` | El dispositivo de salida no deja que el dispositivo de entrada llegue a este destino: `tunnel_allowed` lo excluye, o un dispositivo con líneas no tiene ningún `[[doors.exit]]` con este destino y la clave del dispositivo de entrada. |
+| Conexión cerrada | `no_direct_connection` | El túnel va [solo directamente](#how-the-data-goes) y las dos redes no lo permiten. Consulta [conexiones directas](/docs/devices/direct-connections/#what-the-network-must-allow). |
 | Conexión cerrada | `door limit: …` | El túnel alcanzó un [límite](#limits). |
 | Conexión cerrada | `the organization's transfer limit` | La organización alcanzó su [tope de transferencia](/docs/hosted/billing-and-usage/). |
 
@@ -597,7 +620,8 @@ Puedes [cambiarlos](/docs/self-hosting/fine-tuning-the-server/#tunnels-between-d
   que volver a conectarse. Con [conmutación por error](#failover-several-entry-or-exit-devices), su nueva conexión
   funciona al instante.
 * Un túnel tiene como máximo 8 dispositivos de entrada y 8 dispositivos de salida.
-* Los bytes cuentan como tráfico de túneles del dispositivo de entrada que recibió la conexión, una vez por conexión.
+* Los bytes cuentan como tráfico de túneles del dispositivo de entrada que recibió la conexión, una vez por conexión. Los de
+  las conexiones [directas](#how-the-data-goes) no cuentan.
 
 ## API {#api}
 
@@ -626,6 +650,8 @@ túnel, las líneas `entry_config` y `exit_config` para los dispositivos que las
 
 * `GET /doors` las enumera; `filter[client_id]` limita la lista a un dispositivo. `GET /doors/{id}` devuelve una.
 * `PUT /doors/{id}` reemplaza el túnel **completo**, así que envía todos los campos. `"enabled": false` lo desactiva; sin `enabled`, el túnel se activa.
+* `path` indica [el camino de los datos](#how-the-data-goes): `relay` (el predeterminado), `direct_first` o `direct`. Si falta en
+  un `PUT`, se queda como está. `open_direct` en la respuesta es cuántas de las conexiones abiertas son directas.
 * `DELETE /doors/{id}` lo elimina.
 * Para la [conmutación por error](#failover-several-entry-or-exit-devices), envía `entry_client_ids` y `exit_client_ids`
   con todos los dispositivos, en orden, en lugar de `entry_client_id` y `exit_client_id`. La respuesta tiene ambas

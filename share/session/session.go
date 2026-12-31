@@ -79,7 +79,7 @@ func Dial(ctx context.Context, raw io.ReadWriteCloser, o DialOptions) (Conn, err
 		return nil, setupFailed(ctx, raw, err)
 	}
 	hello := o.Hello
-	hello.Resume = nil
+	hello.Resume, hello.Direct = nil, o.helloDirect()
 	budget := o.Budget
 	if budget == nil {
 		budget = defaultDialBudget
@@ -117,11 +117,16 @@ func Dial(ctx context.Context, raw io.ReadWriteCloser, o DialOptions) (Conn, err
 		unreserve()
 		return nil, setupFailed(ctx, raw, errors.New("the device's answer has a resume that wasn't offered or can't be used"))
 	}
+	inner, err := o.dialPath(ctx, tc, raw, hello.Direct, a.Direct)
+	if err != nil {
+		unreserve()
+		return nil, setupFailed(ctx, raw, err)
+	}
 	if !stop() {
 		unreserve()
+		_ = inner.Close()
 		return nil, setupFailed(ctx, raw, ctx.Err())
 	}
-	inner := &tlsConn{Conn: tc, raw: raw}
 	if a.Resume == nil {
 		unreserve()
 		return inner, nil
@@ -133,7 +138,7 @@ func Dial(ctx context.Context, raw io.ReadWriteCloser, o DialOptions) (Conn, err
 	err = s.attachLocked(inner, 0)
 	s.mu.Unlock()
 	if err != nil {
-		_ = raw.Close()
+		_ = inner.Close()
 		return nil, err
 	}
 	return s, nil
@@ -194,13 +199,19 @@ func Accept(ctx context.Context, raw io.ReadWriteCloser, o AcceptOptions) (inner
 		}
 		return nil, nil, setupFailed(ctx, raw, err)
 	}
-	if err := writeMessage(tc, Answer{OK: true, Resume: ra}); err != nil {
+	da, direct := o.answerDirect(fp, h.Direct)
+	if err := writeMessage(tc, Answer{OK: true, Resume: ra, Direct: da}); err != nil {
+		direct.done()
+		return fail(err)
+	}
+	conn, err := direct.acceptPath(ctx, &tlsConn{Conn: tc, raw: raw})
+	if err != nil {
 		return fail(err)
 	}
 	if !stop() {
+		_ = conn.Close()
 		return fail(ctx.Err())
 	}
-	conn := &tlsConn{Conn: tc, raw: raw}
 	if s == nil {
 		return conn, up, nil
 	}

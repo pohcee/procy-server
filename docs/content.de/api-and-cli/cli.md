@@ -2,7 +2,7 @@
 title: "procy-cli: die Procy-Befehlszeile"
 weight: 20
 slug: cli
-source_hash: 8f80166a2ca7fcd3810790ff1d651737468ded647d73d032598dcebd687052af
+source_hash: d1de84c06f03d85690623cb258fab82c8750bb5fa98ee1a554aecc2cc30119fc
 ---
 {{< toc >}}
 
@@ -90,6 +90,9 @@ welche auf der Registerkarte **Einstellungen → Zugangsdaten und Metadaten** de
 danach der Benutzername seiner RDP-Zugangsdaten: Ein Windows-Gerät braucht keine SSH-Zugangsdaten. Gelesen wird nur der
 Benutzername: Bei SSH authentifizieren Sie sich wie gewohnt, zum Beispiel mit Ihrem SSH-Schlüssel.
 
+Mit `--path direct-first` oder `--path direct` oder mit `PROCY_PATH` gehen die Daten direkt zum Gerät statt über den
+Procy-Server. Siehe [Direkt zum Gerät](/docs/remote-access/connecting-with-procy/#straight-to-the-device).
+
 ## Befehle {#commands}
 
 Alle Befehle zeigen mit `-h` oder `--help` eine Hilfe an.
@@ -121,6 +124,7 @@ $ procy forward --local 8443 web-01 192.168.1.50:443
 
 * `--local PORT` lauscht auf einem anderen lokalen Port als dem des Geräts. Ein belegter Port ist ein Fehler.
 * `--end-to-end` lehnt Verbindungen ab, die nicht bis zum Gerät verschlüsselt wären.
+* `--path` gibt an, welchen Weg die Verbindungen nehmen: `relay`, `direct-first` oder `direct`.
 * `--wait SECONDS` gibt an, wie lange es auf einen Server oder ein Gerät wartet, der bzw. das kurz weg ist (60, sofern
   `PROCY_CONNECT_WAIT` keine andere Zeit angibt; `0` wartet nicht).
 
@@ -150,6 +154,7 @@ procy connect --check -- web-01 22
   können; `PROCY_RESUME=0` schaltet das aus. Siehe
   [Verbindungen, die nach einer Unterbrechung weiterlaufen](/docs/remote-access/connecting-with-procy/#connections-that-go-on-after-a-break).
 * `--end-to-end` lehnt eine Verbindung ab, die nicht bis zum Gerät verschlüsselt wäre.
+* `--path` gibt an, welchen Weg die Verbindung nimmt: `relay`, `direct-first` oder `direct`.
 
 | Exit-Code | Bedeutung |
 | --- | --- |
@@ -158,6 +163,7 @@ procy connect --check -- web-01 22
 | `2` | abgelehnt (kein Zugriff, Gerät offline, auf dem Gerät nicht erlaubt, ...); es wird nichts anderes versucht |
 | `3` | der Procy-Server ist dafür zu alt; der Aufrufer kann stattdessen einen Tunnel öffnen |
 | `4` | `--end-to-end`, und die Verbindung wäre nicht bis zum Gerät verschlüsselt |
+| `5` | `--path direct`, und es gibt keine direkte Verbindung |
 
 Ein Beispiel für `ssh_config` finden Sie unter [Mit procy verbinden](/docs/remote-access/connecting-with-procy/#your-own-ssh-configuration).
 
@@ -361,6 +367,22 @@ procy operator requests --decline ID --answer "TEXT"       # die Administratoren
 auszuschalten beendet seinen Zugriff sofort, und seine Dateien werden nach 30 Tagen gelöscht, sofern er nicht vorher
 wieder eingeschaltet wird. `--json` gibt aus, was der Server geantwortet hat. Alle anderen erhalten „Only Procy's
 operators (administrators of the organization _system) may do this.“
+
+### procy direct {#procy-direct}
+
+Für Administratoren: [direkte Verbindungen](/docs/devices/direct-connections/).
+
+```text
+procy direct                                      # was für die Organisation eingestellt ist
+procy direct path direct-first                    # wie procy verbindet, wenn ein Befehl nichts anderes sagt
+procy direct key add 2026-a public.pem            # der Schlüssel, mit dem Ihre Webanwendung signiert
+procy direct page add https://app.example.com     # ihre Seiten
+procy direct tunnel DEVICE 8090                   # die Seiten diesen einen Port des Geräts erreichen lassen
+procy direct port DEVICE 7651                     # ein UDP-Port, den der Router des Standorts an das Gerät weiterleitet
+procy direct check DEVICE                         # ob direkte Verbindungen dort funktionieren können
+```
+
+`procy direct --help` listet alle Befehle auf. `--json` gibt aus, was der Server geantwortet hat.
 
 ### procy-tunnel {#procy-tunnel}
 

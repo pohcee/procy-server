@@ -303,7 +303,10 @@ func TestNodeMoveClientRefusals(t *testing.T) {
 	// a viewer of the source can't move anything (the API checks the source)
 	tokC := h.loginTo(t, "alice", "c")
 	addMovableClient(t, d, "c", "cv1", nil)
-	code, out = h.do(t, http.MethodPost, "/clients/cv1/move", tokC, map[string]string{"organization": "a"})
+	require.Eventually(t, func() bool { // the server takes a moment to see a row that it didn't write
+		code, out = h.do(t, http.MethodPost, "/clients/cv1/move", tokC, map[string]string{"organization": "a"})
+		return code != http.StatusNotFound
+	}, 10*time.Second, 50*time.Millisecond)
 	assert.Equal(t, http.StatusForbidden, code, out["_raw"])
 
 	// nothing moved

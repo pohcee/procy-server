@@ -269,7 +269,7 @@ func (s *Service) StatesHere(ctx context.Context, ids []string) map[string]Entry
 				continue
 			}
 			d := Door{TenantID: tid, ID: id, EntryClientID: entry}
-			r := EntryReply{Reply: s.Reply(d), Open: s.openOf(d, entry)}
+			r := EntryReply{Reply: s.Reply(d), Open: s.openOf(d, entry), OpenDirect: s.directOf(d, entry)}
 			if st == nil {
 				// Reply and Open for an API process before failover, which reads only those
 				st = &EntryState{Reply: r.Reply, Open: s.Open(d), Entries: map[string]EntryReply{}}

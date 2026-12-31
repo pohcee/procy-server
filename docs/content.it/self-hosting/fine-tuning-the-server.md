@@ -2,7 +2,7 @@
 title: "Ottimizzare il server"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: ccb882b55e657703e5dc27484042339d3a9dbaa180997f24f9008d9a70191843
+source_hash: 206e4e39099d0489a783f5d95ddea898e4f5030d3c42a496ef00332037e96784
 ---
 {{< toc >}}
 
@@ -105,6 +105,11 @@ Le altre impostazioni sono i loro limiti. Questi sono i valori predefiniti:
 * Quando sono disattivati, il server rifiuta le loro connessioni e l’API `/doors` risponde `404`. I tunnel che hai creato vengono conservati.
 
 In un cluster, usa le stesse impostazioni su ogni nodo.
+
+## Connessioni dirette {#direct-connections}
+
+Per le [connessioni dirette](/docs/devices/direct-connections/) (dalla versione 0.52.0), indica i server STUN in `[direct]`; anche
+questo server può esserlo. Vedi [sul tuo server](/docs/devices/direct-connections/#on-your-own-server).
 
 ## Archiviazione cloud {#cloud-storage}
 

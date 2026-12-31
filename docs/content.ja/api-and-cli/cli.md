@@ -2,7 +2,7 @@
 title: "procy-cli：ターミナルからデバイスに接続するコマンドラインツール"
 weight: 20
 slug: cli
-source_hash: 8f80166a2ca7fcd3810790ff1d651737468ded647d73d032598dcebd687052af
+source_hash: d1de84c06f03d85690623cb258fab82c8750bb5fa98ee1a554aecc2cc30119fc
 ---
 {{< toc >}}
 
@@ -72,6 +72,8 @@ procy (its [connections] accept_people setting).」のようなサーバーの�
 
 SSHのユーザー名は、デバイスの既定のSSH[認証情報](/docs/remote-access/terminal/#credentials)から取得されます。デバイスの **設定 → 認証情報とメタデータ** タブで追加してください。ない場合は、デバイスの保管庫の `ssh-user` 項目、次にRDPの認証情報のユーザー名が使われます。WindowsデバイスにはSSHの認証情報は不要です。読み取られるのはユーザー名だけです。SSHへの認証は、SSH鍵など通常の方法で行います。
 
+`--path direct-first` や `--path direct`、または `PROCY_PATH` を指定すると、データはProcyサーバーを経由せずにデバイスへ直接送られます。[デバイスへ直接](/docs/remote-access/connecting-with-procy/#straight-to-the-device)をご覧ください。
+
 ## コマンド {#commands}
 
 すべてのコマンドは、`-h` または `--help` でヘルプを表示します。
@@ -103,6 +105,7 @@ $ procy forward --local 8443 web-01 192.168.1.50:443
 
 * `--local PORT` で、デバイスのポートとは別のローカルポートで待ち受けます。使用中のポートはエラーになります。
 * `--end-to-end` は、デバイスまで暗号化されない接続を拒否します。
+* `--path` は接続の経路を指定します。`relay`、`direct-first`、`direct` のいずれかです。
 * `--wait SECONDS` は、一時的に応答しないサーバーやデバイスを待つ時間です（`PROCY_CONNECT_WAIT` で別の時間を指定しない限り60。`0` は待ちません）。
 
 `127.0.0.1` と `::1` でのみ待ち受け、Ctrl+C、サインアウト、アクセス権の喪失、またはデバイスによる拒否があるまで続けます。サーバーやデバイスが一時的に応答しない場合も待ち受けを続け、新しい接続は待機します。詳しくは[procyで接続する](/docs/remote-access/connecting-with-procy/#forward-a-port)をご覧ください。
@@ -122,6 +125,7 @@ procy connect --check -- web-01 22
 * `--scheme` は、トンネルのアクティビティでのサービス名（`ssh`、`rdp`、`scp`、`rsync`、`sshfs`、`forward`）を指定します。
 * デバイスまで暗号化された接続は、サーバーとデバイスが対応していれば、経路が短時間途切れても続きます。`PROCY_RESUME=0` で無効になります。[中断後も続く接続](/docs/remote-access/connecting-with-procy/#connections-that-go-on-after-a-break)をご覧ください。
 * `--end-to-end` は、デバイスまで暗号化されない接続を拒否します。
+* `--path` は接続の経路を指定します。`relay`、`direct-first`、`direct` のいずれかです。
 
 | 終了コード | 意味 |
 | --- | --- |
@@ -130,6 +134,7 @@ procy connect --check -- web-01 22
 | `2` | 拒否された（アクセス権なし、デバイスがオフライン、デバイスで許可されていない、など）。ほかの方法は試しません |
 | `3` | Procyサーバーが古く、これに対応していない。呼び出し側は代わりにトンネルを開いてもかまいません |
 | `4` | `--end-to-end` が指定されているが、接続がデバイスまで暗号化されない |
+| `5` | `--path direct` が指定されているが、直接接続できない |
 
 `ssh_config` の例は[procyで接続する](/docs/remote-access/connecting-with-procy/#your-own-ssh-configuration)にあります。
 
@@ -306,6 +311,22 @@ procy operator requests --decline ID --answer "TEXT"       # the administrators 
 `ORG` は組織のIDまたは名前です。機能を有効にすると、その未処理のリクエストも閉じられます。`--limit`
 を付けない場合、組織はそれまでの上限、またはサーバーの既定値のままです。Procyストレージを無効にすると、そのアクセスはすぐに止まり、それまでに再び有効にしない限り、ファイルは30日後に削除されます。`--json` を付けると、サーバーの応答をそのまま出力します。ほかの人には「Only Procy's
 operators (administrators of the organization _system) may do this.」と表示されます。
+
+### procy direct {#procy-direct}
+
+管理者向けです。[直接接続](/docs/devices/direct-connections/)を扱います。
+
+```text
+procy direct                                      # what is set for the organization
+procy direct path direct-first                    # how procy connects unless a command says otherwise
+procy direct key add 2026-a public.pem            # the key that your web application signs with
+procy direct page add https://app.example.com     # its pages
+procy direct tunnel DEVICE 8090                   # let the pages reach this one port of the device
+procy direct port DEVICE 7651                     # a UDP port that the site's router forwards to the device
+procy direct check DEVICE                         # whether direct connections can work there
+```
+
+`procy direct --help` ですべてのコマンドが表示されます。`--json` を付けると、サーバーの応答をそのまま出力します。
 
 ### procy-tunnel {#procy-tunnel}
 

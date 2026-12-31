@@ -28,7 +28,7 @@ jobs:
       # candidate's name. Changes of a stable release are listed since the last stable one.
       - name: Choose the tags for GoReleaser
         run: |
-          exclude=(--exclude 'share/*') # the tags of the Go modules under share/
+          exclude=(--exclude 'share/*' --exclude 'third_party/*') # the tags of the Go modules there
           [[ $GITHUB_REF_NAME == *-* ]] || exclude+=(--exclude '*-*')
           prev=$(git describe --tags --abbrev=0 "${exclude[@]}" "$GITHUB_REF_NAME^" 2>/dev/null || true)
           echo "GORELEASER_CURRENT_TAG=$GITHUB_REF_NAME" >> "$GITHUB_ENV"

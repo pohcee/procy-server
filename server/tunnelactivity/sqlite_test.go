@@ -144,3 +144,26 @@ func TestSQLiteRetentionKeepsLongOpenConnections(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []string{"open-40d", "ended-recently"}, keys)
 }
+
+func TestSQLitePath(t *testing.T) {
+	now := time.Now().UTC()
+	s := newSQLiteStore(t, now.Add(-time.Hour))
+	ctx := tenant.WithID(context.Background(), "default")
+	c := Connection{Key: "k", TenantID: "default", ClientID: "c1", Protocol: ProtocolConnect, SourceIP: "203.0.113.7", Status: StatusAllowed, StartedAt: now}
+	path := func() string {
+		t.Helper()
+		all, _, err := s.List(ctx, Filter{})
+		require.NoError(t, err)
+		require.Len(t, all, 1)
+		return all[0].Path
+	}
+	require.NoError(t, s.Write(ctx, []Connection{c}))
+	assert.Equal(t, "", path())
+	direct := c
+	direct.Path = PathDirect
+	require.NoError(t, s.Write(ctx, []Connection{direct}))
+	assert.Equal(t, PathDirect, path())
+	c.EndedAt = &now
+	require.NoError(t, s.Write(ctx, []Connection{c}))
+	assert.Equal(t, PathDirect, path())
+}

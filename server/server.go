@@ -678,6 +678,7 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 	s.runTunnelActivity(ctx)
 	s.runPublicPorts(ctx)
+	s.runSTUN(ctx)
 	s.runDoors(ctx)
 	s.runCloudStorage(ctx)
 	s.runDeviceProfiles(ctx)

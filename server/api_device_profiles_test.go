@@ -148,7 +148,7 @@ func TestDeviceProfileTunnelsAPI(t *testing.T) {
 	a := newDoorsAPI(t)
 	p := &profilesTestAPI{a.credentialsAPI}
 	tunnel := map[string]any{"id": "mine", "name": "ERP", "direction": "from_device", "client_ids": []string{"c3"}, "listen_host": "127.0.0.1", "port": 8080,
-		"sources": []string{"127.0.0.1"}, "target": "127.0.0.1:80"}
+		"sources": []string{"127.0.0.1"}, "target": "127.0.0.1:80", "path": "direct"}
 	in := map[string]any{"name": "Sites", "client_ids": []string{"c1", "c2"}, "tunnels": []any{tunnel}}
 	v := p.create(in)
 	require.Len(t, v.Tunnels, 1)
@@ -172,6 +172,7 @@ func TestDeviceProfileTunnelsAPI(t *testing.T) {
 	// a client of the API before tunnels keeps them; the same id keeps the tunnel
 	a.ok(http.StatusOK, "root", http.MethodPut, "/device-profiles/"+v.ID, map[string]any{"name": "Sites 2", "client_ids": []string{"c1"}})
 	tunnel["id"], tunnel["port"] = v.Tunnels[0].ID, 8081
+	delete(tunnel, "path") // left out by a client from before it: it stays
 	in["client_ids"] = []string{"c1"}
 	a.ok(http.StatusOK, "root", http.MethodPut, "/device-profiles/"+v.ID, in)
 	require.NoError(t, a.al.deviceProfiles.SyncTunnels(storageTestCtx()))
@@ -179,7 +180,7 @@ func TestDeviceProfileTunnelsAPI(t *testing.T) {
 	list = nil
 	p.get("root", "/doors", &list)
 	require.Len(t, list, 1)
-	assert.Equal(t, []string{first, "127.0.0.1:8081"}, []string{list[0].ID, list[0].Listen})
+	assert.Equal(t, []string{first, "127.0.0.1:8081", "direct"}, []string{list[0].ID, list[0].Listen, list[0].Path})
 	var got deviceProfileView
 	p.get("root", "/device-profiles/"+v.ID, &got)
 	assert.Equal(t, []deviceprofiles.TunnelDevice{{TunnelID: v.Tunnels[0].ID, ClientID: "c1", DoorID: first, Listen: "127.0.0.1:8081"}}, *got.TunnelDevices)

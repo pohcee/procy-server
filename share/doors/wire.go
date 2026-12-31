@@ -84,6 +84,9 @@ type Definition struct {
 	// Shared (from a server with VersionManaged): the door has several entries, so Listen may be an address that moves
 	// between them. An entry with from_server then waits for it while another one holds it, as with shared_address.
 	Shared bool `json:"shared,omitempty"`
+	// Path (to an entry with ConnectionRequest.DirectVersion >= 1) is how the connections go: session.PathDirectFirst or
+	// session.PathDirect; "": through the server. The server never sends a tunnel with PathDirect to another entry.
+	Path string `json:"path,omitempty"`
 }
 
 // DefaultMaxConnections is Definition.MaxConnections when the server doesn't say.

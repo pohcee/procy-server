@@ -2,7 +2,7 @@
 title: "Postgres et clusters (aperçu)"
 weight: 60
 slug: postgres
-source_hash: 4ff668a3b3a616d4fa77bb22f6c4e022e269aaeea5ecb5fd059a305e72bb7bbf
+source_hash: 59d229e863dce55e00b25760e45a42fd429e7e61265d1507aed0927edc4401e6
 ---
 {{< toc >}}
 
@@ -139,6 +139,35 @@ et que le rôle des appareils ait des droits sur `device_access_policies(text)` 
 y lisent quels appareils nécessitent une approbation, afin de leur refuser les ports publics, et enregistrent, à la
 connexion de chaque appareil, les groupes d’appareils soumis à approbation auxquels il correspond. D’ici là, le serveur
 refuse d’activer les demandes d’accès.
+
+### Mise à niveau vers la 0.52 {#upgrading-to-052}
+
+La 0.52 ajoute les [connexions directes](/docs/devices/direct-connections/). `rportd migrate` ajoute les tables
+`direct_connections`, `direct_devices` et `direct_reports`, la colonne `path` à `doors` et à `tunnel_connections`, et une
+nouvelle version de `ingest_tunnel_connections`. Le rôle des appareils a besoin de droits sur deux nouvelles fonctions,
+`device_entry_doors_path(text, text)` et `device_door_path(text, text)` : exécutez la commande avec `--grant-device-to`,
+comme toujours.
+
+Mettez d’abord à niveau les processus d’appareils. Tant que tous les nœuds ne sont pas en 0.52, un nœud plus ancien fait
+passer par le serveur les connexions des tunnels entre appareils, et ne fait passer aucune connexion d’un tunnel qui passe
+uniquement en direct. Les connexions directes ont besoin de `stun_servers` dans la
+[section `[direct]`](/docs/devices/direct-connections/#on-your-own-server) de chaque nœud.
+
+### Revenir de la 0.52 à la 0.51 {#going-back-from-052-to-051}
+
+Un processus d’appareils en 0.51 refuse de démarrer tant que son rôle de base de données peut exécuter des fonctions qu’il
+ne connaît pas, avec un message qui les nomme. Avant que le premier nœud ne revienne en arrière, retirez ces droits, en
+tant que propriétaire des fonctions ou superutilisateur. Remplacez `procy_device` par le nom de votre rôle des appareils :
+
+```sql
+REVOKE EXECUTE ON FUNCTION device_entry_doors_path(text, text), device_door_path(text, text) FROM procy_device;
+```
+
+Remettez ensuite l’ancienne version sur un nœud après l’autre. Pour revenir à la nouvelle version, exécutez `rportd migrate`
+avec `--grant-device-to`.
+
+Les tunnels qui passent en direct si possible passent alors par le serveur. Les tunnels qui passent uniquement en direct, et
+ceux depuis des pages web, s’arrêtent. Les réglages sont conservés et fonctionnent de nouveau quand vous revenez à la 0.52.
 
 ### Mise à niveau vers la 0.50 {#upgrading-to-050}
 

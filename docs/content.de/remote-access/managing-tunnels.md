@@ -2,18 +2,19 @@
 title: "Tunnel verwalten: Fernzugriff ohne VPN"
 weight: 10
 slug: managing-tunnels
-source_hash: d974a14943db890c085336adb90ee5e18c5fec96f994cf1063bbe7e1422f4d3f
+source_hash: d7f6347659a872ed4c49bec2026ab74263aaedb1bd13dd21c199ebbbb18ff1eb
 ---
 {{< toc >}}
 
-Ein Tunnel führt zu einem Port hinter einem Gerät, ohne VPN und ohne einen Port im Netzwerk des Geräts zu öffnen. Es gibt zwei Arten. Sie unterscheiden sich darin, wo sie beginnen:
+Ein Tunnel führt zu einem Port hinter einem Gerät, ohne VPN und ohne einen Port im Netzwerk des Geräts zu öffnen. Es gibt drei Arten. Sie unterscheiden sich darin, wo sie beginnen:
 
 | Tunnel | Beginnt an | Führt zu | Verwenden Sie ihn, wenn |
 | --- | --- | --- | --- |
 | **Zu einem Gerät** | einem Port auf dem Procy-Server | einem Port auf oder hinter einem Gerät | Sie SSH, Remotedesktop oder eine Webseite eines Geräts von einem anderen Computer aus brauchen |
 | **Zwischen Geräten** (Beta) | einer Adresse auf einem Gerät | einem Port auf oder hinter einem zweiten Gerät | ein Rechner ohne Procy einen einzelnen Dienst anderswo erreichen muss |
+| **Von Webseiten** (Beta) | dem Browser einer Person, die Ihre Webanwendung benutzt | einem Programm auf einem Gerät | Ihre Anwendung Daten verwendet, die auf einem Gerät liegen |
 
-Diese Seite behandelt Tunnel **zu einem Gerät**: sie in der Weboberfläche und über die API anlegen, verwenden und schließen. Zur anderen Art siehe [Tunnel zwischen Geräten](/docs/remote-access/tunnels-between-devices/). Beide funktionieren mit gehostetem Procy und auf selbst gehosteten Servern.
+Diese Seite behandelt Tunnel **zu einem Gerät**: sie in der Weboberfläche und über die API anlegen, verwenden und schließen. Zu den anderen siehe [Tunnel zwischen Geräten](/docs/remote-access/tunnels-between-devices/) und [Tunnel von Webseiten](/docs/devices/direct-connections/#tunnels-from-web-pages). Alle funktionieren mit gehostetem Procy und auf selbst gehosteten Servern.
 
 ![On-Demand-Tunnel: Das Gerät verbindet sich nach außen und wartet; Sie fordern einen Tunnel an; der Server öffnet einen Port und teilt das dem Gerät über seine bestehende Verbindung mit; Sie verbinden sich mit diesem Port und landen auf dem Port des Geräts](/docs/images/procy-on-demand-tunnel.svg)
 
@@ -23,7 +24,8 @@ Das Gerät hält eine ausgehende Verbindung zum Server. Wenn Sie einen Tunnel an
 **Ohne Port auf dem Server:** [`procy forward`](/docs/remote-access/connecting-with-procy/) und die Befehle `procy ssh`, `scp`, `rsync`, `sshfs` und `rdp` erreichen einen Port eines Geräts über Ihre Anmeldung, über Port 443, und öffnen keinen Port auf dem Server. Verwenden Sie einen Port-Tunnel, wenn sich ein Programm auf einem anderen Computer verbinden muss oder für UDP, und nur dort, wo Ihre Organisation öffentliche Ports erlaubt.
 {{< /hint >}}
 
-Die Seite **Tunnel** listet beide Arten auf. Ihre **Karte** zeigt Ihre Geräte mit ihren Tunneln zu einem Gerät. Die Karte
+Die Seite **Tunnel** listet alle Arten auf. Ihre **Karte** zeigt Ihre Geräte mit ihren Tunneln. Daten, die
+[direkt](/docs/devices/direct-connections/) laufen, ohne den Procy-Server, sind eine gerade Linie zwischen den beiden Enden. Die Karte
 und die Auswahl **Laufwerke** der Liste zeigen außerdem die [verbundenen Laufwerke](/docs/remote-access/drives/),
 [Cloud-Laufwerke und Kopien](/docs/remote-access/cloud-storage/#the-tunnels-page) jedes Geräts.
 

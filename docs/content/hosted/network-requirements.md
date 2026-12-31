@@ -12,7 +12,8 @@ IT and network administrators of the sites where your devices and users are. If 
 same rules apply with your own server's names and ports.
 
 Everything is **outbound** from your network. Procy never needs an inbound port or a port forward on your side:
-the device connects out and keeps the connection open.
+the device connects out and keeps the connection open. The one exception is optional: for
+[direct connections](/docs/devices/direct-connections/), a site with a strict router can forward one UDP port to a device.
 
 ## Devices (the Procy client)
 
@@ -76,6 +77,21 @@ are no port tunnels, and everything goes over port 443. UDP to a device is the o
 
 This is about the people's computers. The devices themselves still connect as described
 [above](#devices-the-procy-client), on port 80 or 443.
+
+## Direct connections
+
+[Direct connections](/docs/devices/direct-connections/) go straight between two devices, or between a person's computer or browser and a
+device, and not through Procy. They are optional, and off unless an administrator of your organization turns them on for a tunnel or for
+`procy`. Both ends then also need, outbound:
+
+| Destination | Port | Why |
+| --- | --- | --- |
+| `us-central1.connect.procy.sh`, `us-east1.connect.procy.sh` | UDP 3478 | Learning its outside address (STUN). Carries no data. |
+| the other end, so any address | UDP, any port | The connection itself, encrypted from end to end. |
+
+Where this isn't allowed, or the routers at both ends are strict, one UDP port can be
+[forwarded to the device](/docs/devices/direct-connections/#forward-a-port). Without a direct way, tunnels between devices and
+`procy` can go through Procy as always.
 
 ## If your firewall allows IP addresses only
 

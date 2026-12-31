@@ -11,15 +11,17 @@ import (
 	"github.com/pohcee/procy-server/server/cloudstorage"
 	"github.com/pohcee/procy-server/server/cluster"
 	"github.com/pohcee/procy-server/server/deviceprofiles"
+	"github.com/pohcee/procy-server/server/directconn"
 	"github.com/pohcee/procy-server/server/doors"
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
-// settingsEvents tells the device profiles service, which is made after the client listener, of the devices that
-// connect here. Without a service (a device process) it does nothing: the api processes hear of connects on the change
-// feed.
+// settingsEvents tells the services that send devices their settings (device profiles, direct connections), which are
+// made after the client listener, of the devices that connect here. Without them (a device process) it does nothing: the
+// api processes hear of connects on the change feed.
 type settingsEvents struct {
-	to atomic.Pointer[deviceprofiles.Service]
+	to     atomic.Pointer[deviceprofiles.Service]
+	direct atomic.Pointer[directconn.Service]
 }
 
 func (e *settingsEvents) Connected(ctx context.Context, clientID string) {
@@ -31,16 +33,44 @@ func (e *settingsEvents) Connected(ctx context.Context, clientID string) {
 	}
 }
 
-// setupDeviceProfiles passes the client listener's events to the service the API listener made, if it did.
+// DirectConnected is Connected for a device that takes direct connections.
+func (e *settingsEvents) DirectConnected(ctx context.Context, clientID string) {
+	if e == nil {
+		return
+	}
+	if to := e.direct.Load(); to != nil {
+		to.Connected(ctx, clientID)
+	}
+}
+
+// setupDeviceProfiles passes the client listener's events to the services the API listener made, if it did.
 func (s *Server) setupDeviceProfiles() {
 	if s.apiListener != nil && s.apiListener.deviceProfiles != nil {
 		s.settingsEvents.to.Store(s.apiListener.deviceProfiles)
 	}
+	if d := s.directService(); d != nil {
+		s.settingsEvents.direct.Store(d)
+	}
+}
+
+// settingsServices are the services that follow the devices on the change feed.
+func (s *Server) settingsServices() watchers {
+	ws := watchers{}
+	if s.apiListener != nil && s.apiListener.deviceProfiles != nil {
+		ws = append(ws, s.apiListener.deviceProfiles)
+	}
+	if d := s.directService(); d != nil {
+		ws = append(ws, d)
+	}
+	return ws
 }
 
 func (s *Server) runDeviceProfiles(ctx context.Context) {
 	if s.apiListener != nil && s.apiListener.deviceProfiles != nil {
 		go s.apiListener.deviceProfiles.Run(ctx)
+	}
+	if d := s.directService(); d != nil {
+		go d.Run(ctx)
 	}
 }
 

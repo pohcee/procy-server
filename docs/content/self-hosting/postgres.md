@@ -130,6 +130,32 @@ grants: device processes read through them which devices need approval, to refus
 client groups that need approval each device matches when it connects. Until then, the server refuses to turn access
 requests on.
 
+### Upgrading to 0.52
+
+0.52 adds [direct connections](/docs/devices/direct-connections/). `rportd migrate` adds the tables `direct_connections`,
+`direct_devices` and `direct_reports`, the column `path` to `doors` and to `tunnel_connections`, and a new version of
+`ingest_tunnel_connections`. The device role needs rights on two new functions, `device_entry_doors_path(text, text)` and
+`device_door_path(text, text)`: run the command with `--grant-device-to`, as always.
+
+Upgrade the device processes first. Until every node runs 0.52, a node on an older release sends the connections of tunnels
+between devices through the server. For a tunnel that goes only directly, it takes no connections. Direct connections need `stun_servers` in the
+[`[direct]` section](/docs/devices/direct-connections/#on-your-own-server) of every node.
+
+### Going back from 0.52 to 0.51
+
+A device process of 0.51 refuses to start while its database role may run functions it doesn't know, with a message that
+names them. Before the first node goes back, take those rights away, as the owner of the functions or a superuser. Put
+the name of your device role in place of `procy_device`:
+
+```sql
+REVOKE EXECUTE ON FUNCTION device_entry_doors_path(text, text), device_door_path(text, text) FROM procy_device;
+```
+
+Then set the old version on one node after the other. To go forward again, run `rportd migrate` with `--grant-device-to`.
+
+Tunnels that go directly when possible then go through the server. Tunnels that go only directly, and those from web pages, stop. The
+settings stay, and work again when you're back on 0.52.
+
 ### Upgrading to 0.50
 
 0.50 adds [backups](/docs/devices/backups/), add-only storage locations and locations without a key. `rportd migrate`
