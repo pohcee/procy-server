@@ -3,6 +3,7 @@
 # real procy-direct, STUN server and Chrome. Needs nothing but unprivileged user namespaces. MAX_BROWSERS, BIG (bytes).
 # PROCY=1: with a Procy server on the internet and the Procy client on the devices, instead of procy-direct alone.
 # BROWSER=dev2: the browser is in the network of the devices.
+# CLI=FILE: with PROCY, runs procy.sh with this procy program in place of the browser and the scenarios.
 # PORT=1: the devices have a UDP port that natA may forward (FORWARD in net.sh).
 set -e
 cd "$(dirname "$0")/.."
@@ -63,5 +64,8 @@ unshare -Urnm test/net.sh bash -c '
 	done
 	sleep 0.5
 	[ -z "$PROCY" ] || { echo -n "check: "; ip netns exec inet curl -s -u admin:test-password -X POST http://203.0.113.1:3000/api/v1/clients/dev/direct/check; echo; }
-	ip netns exec ${BROWSER:-br} node test/browser.mjs /run "$T/sums" "$@"; r=$?
+	if [ -n "$CLI" ]; then
+		ip netns exec dev python3 -m http.server -b 127.0.0.1 -d "$T/files" 9000 >/dev/null 2>&1 &
+		sleep 0.5; ip netns exec ${BROWSER:-br} test/procy.sh; r=$?
+	else ip netns exec ${BROWSER:-br} node test/browser.mjs /run "$T/sums" "$@"; r=$?; fi
 	kill $(jobs -p); exit $r' x "$@"
