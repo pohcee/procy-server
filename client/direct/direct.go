@@ -68,7 +68,9 @@ func Child() int {
 		}
 		return a
 	}}))
-	err = daemon.Run(ctx, cfg, log, func(p sharedirect.Program) { _ = json.NewEncoder(os.Stdout).Encode(p) })
+	err = daemon.Run(ctx, cfg, log, func(p sharedirect.Program) {
+		_ = json.NewEncoder(os.Stdout).Encode(p) // #nosec G117 -- a pipe to rport, which needs the secret
+	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -233,13 +235,13 @@ func (m *Manager) Offer(ctx context.Context, payload []byte) introduce.Answer {
 	}
 	ctx, cancel := context.WithTimeout(ctx, offerTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.API+"/v1/offer", bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.API+"/v1/offer", bytes.NewReader(payload)) // #nosec G704 -- the loopback address of [direct] listen
 	if err != nil {
 		return failed("the request can't be made")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+p.Secret)
-	res, err := m.http.Do(req)
+	res, err := m.http.Do(req) // #nosec G704 -- as above
 	if err != nil {
 		return failed("direct connections don't answer on the device")
 	}

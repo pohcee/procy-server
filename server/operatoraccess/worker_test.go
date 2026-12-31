@@ -524,7 +524,7 @@ func TestWorkerRunWakesAndStops(t *testing.T) {
 	done := make(chan struct{})
 	go func() { w.Run(ctx); close(done) }()
 	n := joined
-	n.State = StatePending
+	n.State, n.CreatedAt = StatePending, c.now() // not joined's date: a notice older than StaleAfter isn't sent
 	store.mu.Lock()
 	store.notices[1], store.next[1] = &n, c.now()
 	store.mu.Unlock()
