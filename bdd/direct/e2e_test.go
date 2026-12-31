@@ -228,8 +228,8 @@ func TestDirectConnection(t *testing.T) {
 			var status int
 			var out map[string]any
 			p.WaitFor("the pair's client to be back after the restart", 30*time.Second, func() bool {
-				b := newBrowser(t) // one browser may only try ten times a minute
-				status, out = ask(t, p, sign.sign(c.ID, b.fp), b.offer)
+				another := newBrowser(t) // one browser may only try ten times a minute
+				status, out = ask(t, p, sign.sign(c.ID, another.fp), another.offer)
 				return out["code"] != "offline"
 			})
 			assert.Equal(t, http.StatusBadGateway, status)
