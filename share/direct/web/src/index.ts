@@ -53,7 +53,8 @@ export interface ConnectionStats {
 }
 
 /**
- * A direct connection to one local port of a device. Events: "connections" when one of several broke, "close" at the end
+ * A direct connection to one local port of a device. Events: "connections" when another one opened or one
+ * of several broke, "close" at the end
  * (then `error` says why). A closed client stays closed: make a new one to connect again.
  */
 export class DirectClient extends EventTarget {
@@ -61,6 +62,9 @@ export class DirectClient extends EventTarget {
 	/** Why it closed. */
 	error?: DirectError;
 	private links: Link[] = [];
+
+	/** How many of the connections are open now. */
+	get openConnections(): number { return this.links.filter((l) => l.open).length; }
 
 	constructor(private o: Options) { super(); }
 
@@ -114,10 +118,11 @@ export class DirectClient extends EventTarget {
 		const cfg: RTCConfiguration = { certificates: [cert], iceServers: this.o.stun?.length ? [{ urls: this.o.stun }] : [] };
 		let why: Code | undefined;
 		const n = Math.min(8, Math.max(1, this.o.connections ?? 4));
-		this.links = Array.from({ length: n }, () => new Link(cfg, (code) => {
+		const changed = () => { if (this.state === 'connected') this.dispatchEvent(new Event('connections')); };
+		this.links = Array.from({ length: n }, () => new Link(cfg, changed, (code) => {
 			why ??= code;
 			if (this.state !== 'connected') return;
-			if (this.links.some((l) => l.open)) this.dispatchEvent(new Event('connections'));
+			if (this.openConnections) changed();
 			else this.shut(new DirectError(why ?? 'lost'));
 		}));
 		const links = this.links;
@@ -147,13 +152,13 @@ class Link {
 	private forwarded = new Set<string>();
 	private last: Partial<ConnectionStats> = {};
 
-	constructor(cfg: RTCConfiguration, private closed: (code?: Code) => void) {
+	constructor(cfg: RTCConfiguration, opened: () => void, private closed: (code?: Code) => void) {
 		this.pc = new RTCPeerConnection(cfg);
 		this.opened = new Promise((r) => { this.setOpened = r; });
 		const control = this.pc.createDataChannel('procy-control');
 		control.onmessage = (e) => {
 			const m = JSON.parse(e.data as string) as { hello?: number; error?: Code };
-			if (m.hello === 1) { this.open = true; this.setOpened(true); }
+			if (m.hello === 1) { this.open = true; this.setOpened(true); opened(); }
 			if (m.error || (m.hello && m.hello !== 1)) this.close(m.error ?? 'bad_request');
 		};
 		control.onclose = () => this.close();

@@ -34,12 +34,13 @@ type Config struct {
 	UDPPort          int      `json:"udp_port"`
 	OutsidePort      int      `json:"outside_port"`
 	OutsideAddresses []string `json:"outside_addresses"`
-	// Device is this device's ID and Keys the public keys of whoever signs tokens (introduce.ParseKeys). With keys, offers
-	// need a token for this device; without, whoever has the secret is trusted to have checked it.
-	Device      string            `json:"device"`
-	Keys        map[string]string `json:"keys"`
-	MaxBrowsers int               `json:"max_browsers"`
-	IdleSeconds int               `json:"idle_seconds"`
+	// Device is this device's ID and Keys the public keys of whoever signs tokens (introduce.ParseKeys): offers need a
+	// token for this device. Both are needed, unless UncheckedTokens says that whoever has the secret checks them.
+	Device          string            `json:"device"`
+	Keys            map[string]string `json:"keys"`
+	UncheckedTokens bool              `json:"unchecked_tokens"`
+	MaxBrowsers     int               `json:"max_browsers"`
+	IdleSeconds     int               `json:"idle_seconds"`
 }
 
 // Run runs until ctx is done. It writes what happens to log, and calls ready (which may be nil) when offers can come.
@@ -54,6 +55,10 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger, ready func(direct.Pr
 	if ip := net.ParseIP(host); err != nil || ip == nil || !ip.IsLoopback() {
 		return errors.New("listen must be a loopback address with a port, such as 127.0.0.1:7650")
 	}
+	check, err := tokenCheck(cfg)
+	if err != nil {
+		return err
+	}
 	if err = os.MkdirAll(cfg.Dir, 0o755); err != nil {
 		return err
 	}
@@ -64,10 +69,6 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger, ready func(direct.Pr
 	prog, err := direct.WriteProgram(filepath.Join(cfg.Dir, "program.json"), cfg.ProgramGroup, direct.Program{
 		V: direct.Version, Device: cfg.Device, Fingerprint: id.Fingerprint(), API: "http://" + cfg.Listen,
 	})
-	if err != nil {
-		return err
-	}
-	check, err := tokenCheck(cfg)
 	if err != nil {
 		return err
 	}
@@ -102,15 +103,18 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger, ready func(direct.Pr
 }
 
 func tokenCheck(cfg Config) (func(token, fingerprint string) error, error) {
-	if len(cfg.Keys) == 0 {
+	if cfg.UncheckedTokens {
+		if len(cfg.Keys) > 0 {
+			return nil, errors.New("unchecked_tokens and keys exclude each other")
+		}
 		return nil, nil
+	}
+	if len(cfg.Keys) == 0 || cfg.Device == "" {
+		return nil, errors.New("keys and device are needed, to check tokens")
 	}
 	keys, err := introduce.ParseKeys(cfg.Keys)
 	if err != nil {
 		return nil, err
-	}
-	if cfg.Device == "" {
-		return nil, errors.New("keys need device, the ID that tokens are for")
 	}
 	return func(token, fingerprint string) error {
 		c, err := keys.Verify(token, fingerprint, time.Now())

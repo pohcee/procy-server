@@ -23,8 +23,7 @@ the Procy client, or the application's own server.
 - **The port is the device's choice.** `target` is in the device's configuration. Nothing that a browser or a token says
   can name another port or address.
 - **Direct only.** The device takes no relay address from an offer and uses no relay of its own.
-- **The token comes first.** With `keys` configured, the device answers no offer whose token isn't good for this device
-  and this browser's key.
+- **The token comes first.** The device answers no offer whose token isn't good for this device and this browser's key.
 - **The page knows the device.** The client compares the key in the answer with the one that the application's server
   names. An introducer that swaps keys gets no connection.
 - **Your program knows the browser.** Every stream starts with a line that says which key the browser proved to have.
@@ -89,7 +88,8 @@ With `stun_listen = "0.0.0.0:3478"` in its `[direct]`, Procy's server is a STUN 
 | `udp_port` | A UDP port of the device that the site forwards to it; see below. Off by default. |
 | `outside_port` | The forwarded port on the outside. The same as `udp_port` by default. |
 | `outside_addresses` | The site's outside IP addresses. By default the one that the STUN server sees. |
-| `device`, `keys` | Who signs tokens, by key ID. Two keys at a time allow a change without a break. **Without `keys` no token is checked**: whoever knows the secret is trusted to have done it. |
+| `device`, `keys` | This device's ID in tokens, and who signs them, by key ID. Two keys at a time allow a change without a break. Without both it doesn't start. |
+| `unchecked_tokens` | `true` in place of `keys`: **no token is checked**, and whoever knows the secret is trusted to have done it. For tests, or an introducer on the device that checks them itself. |
 | `max_browsers` | Browsers at a time. One more gets `busy`. |
 | `idle_seconds` | A connection without an open stream ends after this. One that never got a byte from your program ends after two minutes. |
 
@@ -191,6 +191,8 @@ try {
 	// e.code: no_direct_connection, busy, rate_limited (e.retryAfter), refused, wrong_device, …
 	return useAnotherWay();
 }
+// connect() is done with the first connection. The others follow within moments, and streams go to the least busy one.
+client.addEventListener('connections', () => console.log(client.openConnections));
 client.addEventListener('close', () => console.log(client.error.code));
 
 const stream = client.open();
@@ -204,8 +206,12 @@ const data = await new Response(stream.readable).arrayBuffer();
   without Procy, have your server pass token and offers on to the device's `/v1/offer`.
 - `client.stats()` has the round trip time (`rtt`, in seconds), the bytes and the `way` of each connection: `local`, `ipv6`,
   `forwarded` or `stun`.
+- The event `connections` says that another connection opened or that one broke, and `client.openConnections` how many are
+  open. A stream stays on its connection, so for the full speed open some streams only when there are several.
+- One connection carries about 10 MB/s at most, on any line: the device spreads out what it sends, because browsers lose
+  packets that come in bursts. `connections: 8` in the options makes more of them; 4 are the default.
 - For several devices, make a client for each.
-- `client.open({ connection: 2 })` picks a connection. A stream stays on its connection.
+- `client.open({ connection: 2 })` picks a connection.
 - `client.open({ window: 4 << 20 })` lets more be on its way, for one fast stream over a long distance: a stream gets at
   most `window` per round trip.
 - In a worker: make a `MessageChannel`, call `client.openTo(port1)`, send `port2` to the worker, and use

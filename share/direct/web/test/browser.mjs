@@ -62,12 +62,13 @@ for (const name of names) {
 		const key = async (at) => (await (await fetch(at + '/v1/identity')).json()).fingerprint;
 		window.fp = await key(''); window.fp2 = await key('/dev2');
 		window.auth = async (name, fp) => (await fetch('/authorize', { method: 'POST', body: JSON.stringify({ name, fp }) })).json();
-		window.client = async (o = {}) => {
+		window.client = async (o = {}, before = () => {}) => {
 			const c = new d.DirectClient({
 				stun: ${JSON.stringify(process.env.STUN?.split(' ') ?? ['stun:203.0.113.1:3478', ...(process.env.IPV6 ? ['stun:[2600:c::1]:3478'] : [])])}, connections: 4,
 				authorize: async ({ fingerprint }) => { c.fp = fingerprint; return { ...await auth('dev', fingerprint), device: window.fp }; },
 				...o,
 			});
+			before(c);
 			await c.connect();
 			return c;
 		};

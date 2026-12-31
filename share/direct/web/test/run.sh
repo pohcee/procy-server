@@ -20,7 +20,7 @@ for d in dev dev2; do
 	n=1; [ $d = dev2 ] && n=2
 	port=; [ -n "$PORT" ] && port=", \"udp_port\": 4000, \"outside_port\": 400$n"
 	cat >"$T/config-$d" <<X
-{"target":"127.0.0.1:8090","dir":"$T/$d","device":"$d",
+{"target":"127.0.0.1:8090","dir":"$T/$d","device":"$d","unchecked_tokens":true,
  "stun":[$stun],"max_browsers":${MAX_BROWSERS:-16}$port}
 X
 done

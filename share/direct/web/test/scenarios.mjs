@@ -8,13 +8,15 @@ export const scenarios = {
 	async connects({ page, sums }) {
 		const out = await page.evaluate(async () => {
 			const t = performance.now();
-			const c = await client();
-			const ms = performance.now() - t;
+			let events = 0;
+			const c = await client({}, (c) => c.addEventListener('connections', () => { events++; }));
+			const ms = performance.now() - t, first = c.openConnections;
 			const md5 = (await file(c, 'f1')).md5;
 			await sleep(1500);
-			return { ms, md5, stats: await c.stats() };
+			return { ms, md5, first, events, open: c.openConnections, stats: await c.stats() };
 		});
 		assert.equal(out.md5, sums.f1);
+		assert.ok(out.first >= 1 && out.first + out.events === out.open, JSON.stringify(out));
 		return { ms: Math.round(out.ms), ...out.stats[0], connections: out.stats.filter((s) => s.open).length };
 	},
 	// Every byte arrives, in order: in a page, in a worker, several streams at once.
