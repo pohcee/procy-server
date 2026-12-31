@@ -15,6 +15,7 @@ import (
 	"io"
 	"math"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -188,6 +189,8 @@ const (
 	// irrespective of the receive buffer size
 	// see getMaxTSNOffset.
 	maxTSNOffset = 40000
+	// maxResetsInRequest is how many streams one request can name in a packet of the smallest usual size.
+	maxResetsInRequest = 500
 	// maxReconfigRequests is the maximum number of reconfig requests we will keep outstanding.
 	maxReconfigRequests = 1000
 
@@ -279,8 +282,10 @@ type Association struct {
 	abortSentCh        chan struct{}
 
 	// Reconfig
-	myNextRSN        uint32
-	reconfigs        map[uint32]*chunkReconfig
+	myNextRSN uint32
+	reconfigs map[uint32]*chunkReconfig
+	// streams to reset once the peer answered the request in reconfigs: one at a time (PROCY.md)
+	waitingResets    []uint16
 	reconfigRequests map[uint32]*paramOutgoingResetRequest
 
 	// Non-RFC internal data
@@ -1495,10 +1500,17 @@ func (a *Association) gatherOutboundDataAndReconfigPackets(
 		a.schedulePTOAfterSendLocked()
 	}
 
-	if len(sisToReset) > 0 || a.willRetransmitReconfig { //nolint:nestif
+	a.waitingResets = append(a.waitingResets, sisToReset...)
+	if len(a.waitingResets) > 0 || a.willRetransmitReconfig { //nolint:nestif
 		rawPackets = a.gatherOutboundReconfigPackets(rawPackets)
 
-		if len(sisToReset) > 0 {
+		// RFC 6525 5.1.1: there MUST NOT be more than one request in flight. A browser answers a second one with an
+		// error, and its stream would never be reset.
+		if len(a.waitingResets) > 0 && len(a.reconfigs) == 0 {
+			// all of them in one packet
+			n := min(len(a.waitingResets), maxResetsInRequest)
+			sisToReset = slices.Clone(a.waitingResets[:n])
+			a.waitingResets = a.waitingResets[n:]
 			rsn := a.generateNextRSN()
 			tsn := a.myNextTSN - 1
 			c := &chunkReconfig{
@@ -2349,6 +2361,7 @@ func (a *Association) restartAssociation(candidate restartCookie, init *chunkIni
 	a.pendingQueue = pending
 	a.controlQueue = newControlQueue()
 	clear(a.reconfigs)
+	a.waitingResets = nil
 	clear(a.reconfigRequests)
 	a.pendingInboundSSNs = nil
 	a.pendingInboundMIDs = nil
@@ -4003,6 +4016,9 @@ func (a *Association) handleReconfigParam(raw param) (*packet, error) {
 		delete(a.reconfigs, par.reconfigResponseSequenceNumber)
 		if len(a.reconfigs) == 0 {
 			a.tReconfig.stop()
+			if len(a.waitingResets) > 0 {
+				a.awakeWriteLoop()
+			}
 		}
 
 		return nil, nil //nolint:nilnil
