@@ -2,7 +2,7 @@
 title: "Requisitos de red y reglas de firewall"
 weight: 60
 slug: network-requirements
-source_hash: ea829674b9ed280acbd64b91d06aeae4a9b77130f9dfdb0db2f0cc1b88dfd749
+source_hash: a3b55fc20e2f457137b6e3596c80673982c03754e691692638e56dd3783458c9
 ---
 {{< toc >}}
 
@@ -11,7 +11,8 @@ administradores de TI y de red de las sedes donde están tus dispositivos y usua
 mismas reglas con los nombres y puertos de tu servidor.
 
 Todo es **saliente** desde tu red. Procy nunca necesita un puerto entrante ni una redirección de puertos en tu lado:
-el dispositivo se conecta hacia fuera y mantiene la conexión abierta.
+el dispositivo se conecta hacia fuera y mantiene la conexión abierta. La única excepción es opcional: una aplicación web que usa
+[conexiones directas](/docs/devices/direct-connections/) puede pedirte que redirijas un puerto UDP a un dispositivo.
 
 ## Dispositivos (el cliente de Procy) {#devices-the-procy-client}
 

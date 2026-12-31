@@ -2,7 +2,7 @@
 title: "Neuigkeiten in Procy"
 weight: 5
 slug: whats-new
-source_hash: 8eee2696b73ee19ce1f5b846999989e387a34ae6fd833aa0aa2ec76be1f84d2e
+source_hash: 1035c32f6f0711416e2833f49022077a878e2c93224ba3dd998ee988497a549e
 ---
 {{< toc >}}
 
@@ -11,6 +11,15 @@ Clients und Geräte funktionieren mit jeder hier aufgeführten Änderung weiter:
 steht das dabei.
 
 ## Dezember 2026 {#december-2026}
+
+### Direktverbindungen: Webseiten direkt zu einem Programm auf einem Gerät (Beta) {#direct-connections-web-pages-straight-to-a-program-on-a-device-beta}
+
+Die Seiten Ihrer eigenen Webanwendung können jetzt Daten direkt mit einem Programm auf einem Gerät austauschen, durchgehend
+verschlüsselt und nicht über einen Server. Procy macht Browser und Gerät nur miteinander bekannt. Die Einstellungen des
+Geräts nennen das eine Programm, das erreichbar ist, und Ihre Anwendung signiert für jeden Browser einen kurzlebigen Ausweis.
+Die meisten Netzwerke brauchen keine Änderung, bei den anderen kann ein UDP-Port an das Gerät weitergeleitet werden. In der
+Voreinstellung aus. Nötig sind der Procy-Client 0.52.0 auf den Geräten und Server 0.52.0, wenn Sie ihn selbst betreiben.
+Siehe [Direktverbindungen](/docs/devices/direct-connections/).
 
 ### Weniger Menüpunkte und Geräte-Tabs {#fewer-menu-items-and-device-tabs}
 

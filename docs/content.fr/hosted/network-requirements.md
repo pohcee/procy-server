@@ -2,7 +2,7 @@
 title: "Exigences réseau : pare-feu et proxy pour procy.sh"
 weight: 60
 slug: network-requirements
-source_hash: ea829674b9ed280acbd64b91d06aeae4a9b77130f9dfdb0db2f0cc1b88dfd749
+source_hash: a3b55fc20e2f457137b6e3596c80673982c03754e691692638e56dd3783458c9
 ---
 {{< toc >}}
 
@@ -11,7 +11,8 @@ administrateurs informatiques et réseau des sites où se trouvent vos appareils
 mêmes règles s’appliquent avec les noms et les ports de votre serveur.
 
 Tout est **sortant** depuis votre réseau. Procy n’a jamais besoin d’un port entrant ni d’une redirection de port de votre côté :
-l’appareil se connecte vers l’extérieur et garde la connexion ouverte.
+l’appareil se connecte vers l’extérieur et garde la connexion ouverte. La seule exception est facultative : une application web qui utilise des
+[connexions directes](/docs/devices/direct-connections/) peut vous demander de rediriger un port UDP vers un appareil.
 
 ## Appareils (le client Procy) {#devices-the-procy-client}
 

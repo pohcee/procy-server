@@ -2,7 +2,7 @@
 title: "Netzwerkanforderungen und Firewall-Regeln"
 weight: 60
 slug: network-requirements
-source_hash: ea829674b9ed280acbd64b91d06aeae4a9b77130f9dfdb0db2f0cc1b88dfd749
+source_hash: a3b55fc20e2f457137b6e3596c80673982c03754e691692638e56dd3783458c9
 ---
 {{< toc >}}
 
@@ -11,7 +11,8 @@ muss. Sie richtet sich an die IT- und Netzwerkadministratoren der Standorte, an 
 Wenn Sie einen eigenen Procy-Server betreiben, gelten dieselben Regeln mit den Namen und Ports Ihres eigenen Servers.
 
 Alle Verbindungen sind **ausgehend** aus Ihrem Netzwerk. Procy braucht auf Ihrer Seite nie einen eingehenden Port oder eine
-Portweiterleitung: Das Gerät baut die Verbindung nach außen auf und hält sie offen.
+Portweiterleitung: Das Gerät baut die Verbindung nach außen auf und hält sie offen. Die eine Ausnahme ist freiwillig: Eine Webanwendung, die
+[Direktverbindungen](/docs/devices/direct-connections/) nutzt, kann Sie bitten, einen UDP-Port an ein Gerät weiterzuleiten.
 
 ## Geräte (der Procy-Client) {#devices-the-procy-client}
 

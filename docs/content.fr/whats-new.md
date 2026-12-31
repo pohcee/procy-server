@@ -2,7 +2,7 @@
 title: "Nouveautés"
 weight: 5
 slug: whats-new
-source_hash: 8eee2696b73ee19ce1f5b846999989e387a34ae6fd833aa0aa2ec76be1f84d2e
+source_hash: 1035c32f6f0711416e2833f49022077a878e2c93224ba3dd998ee988497a549e
 ---
 {{< toc >}}
 
@@ -10,6 +10,15 @@ Les principaux changements de Procy, du plus récent au plus ancien. Chacun renv
 de fonctionner avec chacun des changements listés ici : lorsqu’une fonctionnalité nécessite un client plus récent, c’est indiqué.
 
 ## Décembre 2026 {#december-2026}
+
+### Connexions directes : des pages web droit vers un programme d’un appareil (bêta) {#direct-connections-web-pages-straight-to-a-program-on-a-device-beta}
+
+Les pages de votre propre application web peuvent maintenant échanger des données directement avec un programme d’un appareil,
+chiffrées de bout en bout et sans passer par un serveur. Procy ne fait que mettre en relation le navigateur et l’appareil. Les
+réglages de l’appareil désignent l’unique programme accessible, et votre application signe pour chaque navigateur un
+laissez-passer de courte durée. La plupart des réseaux n’ont besoin d’aucun changement ; pour les autres, un port UDP peut être
+redirigé vers l’appareil. Désactivé par défaut. Il faut le client Procy 0.52.0 sur les appareils, et le serveur 0.52.0 si vous
+l’hébergez vous-même. Voir [connexions directes](/docs/devices/direct-connections/).
 
 ### Moins d’entrées de menu et d’onglets d’appareil {#fewer-menu-items-and-device-tabs}
 

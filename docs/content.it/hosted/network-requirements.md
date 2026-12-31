@@ -2,7 +2,7 @@
 title: "Requisiti di rete e regole del firewall"
 weight: 60
 slug: network-requirements
-source_hash: ea829674b9ed280acbd64b91d06aeae4a9b77130f9dfdb0db2f0cc1b88dfd749
+source_hash: a3b55fc20e2f457137b6e3596c80673982c03754e691692638e56dd3783458c9
 ---
 {{< toc >}}
 
@@ -12,7 +12,8 @@ dispositivi e i tuoi utenti. Se gestisci un tuo server Procy, valgono le stesse 
 server.
 
 Tutto il traffico è **in uscita** dalla tua rete. Procy non ha mai bisogno di una porta in entrata né di un port
-forwarding dalla tua parte: il dispositivo si collega in uscita e tiene aperta la connessione.
+forwarding dalla tua parte: il dispositivo si collega in uscita e tiene aperta la connessione. L’unica eccezione è facoltativa: un’applicazione web che usa
+[connessioni dirette](/docs/devices/direct-connections/) può chiederti di inoltrare una porta UDP a un dispositivo.
 
 ## Dispositivi (il client Procy) {#devices-the-procy-client}
 
