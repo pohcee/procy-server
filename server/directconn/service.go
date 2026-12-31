@@ -347,7 +347,8 @@ func Last(c *Client, org Setting, d Device, r Report) Check {
 	return *r.Checked
 }
 
-// Check asks the device now, and keeps the answer.
+// Check asks the device now, and keeps the answer. One about a device without a tunnel for web pages has what its network
+// allows, and isn't kept.
 func (s *Service) Check(ctx context.Context, clientID string) (Check, error) {
 	c, err := s.o.Clients.Client(ctx, clientID)
 	if err != nil {
@@ -361,7 +362,10 @@ func (s *Service) Check(ctx context.Context, clientID string) (Check, error) {
 	if err != nil {
 		return Check{}, err
 	}
-	if k, ok := known(c, org, d, time.Now().UTC().Truncate(time.Second)); ok {
+	k, ok := known(c, org, d, time.Now().UTC().Truncate(time.Second))
+	// Without a tunnel for web pages, or keys for it, the device's network still matters to its other tunnels.
+	network := ok && (k.Reason == ReasonNotSetUp || k.Reason == ReasonNoKeys) && c != nil && c.Connected && c.Version >= introduce.DeviceVersion
+	if ok && !network {
 		return k, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
@@ -373,6 +377,12 @@ func (s *Service) Check(ctx context.Context, clientID string) (Check, error) {
 	}
 	st, err := s.o.Sender.DirectCheck(ctx, clientID)
 	wg.Wait()
+	if network {
+		if err == nil {
+			k.STUN, k.SamePort, k.PortReached = st.STUN, st.SamePort, reached
+		}
+		return k, nil
+	}
 	out := judge(st, err, d, reached)
 	out.At = time.Now().UTC().Truncate(time.Second)
 	if err := s.o.Store.SaveCheck(context.WithoutCancel(ctx), clientID, out); err != nil {

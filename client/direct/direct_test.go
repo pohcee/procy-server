@@ -74,6 +74,10 @@ func TestProcess(t *testing.T) {
 	assert.Equal(t, introduce.StateOff, m.Apply(ctx, introduce.Settings{STUN: []string{"192.0.2.1:3478"}}).State)
 	assert.Equal(t, sharedirect.CodeNotSetUp, code(t, offer()))
 	assert.Zero(t, m.process())
+	// but a test needs no tunnel
+	b, _ := json.Marshal(introduce.OfferRequest{Test: true, Offers: []string{"v=0"}})
+	assert.Equal(t, sharedirect.CodeBadRequest, code(t, m.Offer(ctx, b)))
+	assert.Equal(t, sharedirect.CodeNotSetUp, code(t, offer()))
 
 	set := introduce.Settings{Target: "127.0.0.1:9", Keys: map[string]string{"a": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}}
 	s := m.Apply(ctx, set)

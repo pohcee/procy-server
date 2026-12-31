@@ -186,7 +186,11 @@ func TestServiceCheck(t *testing.T) {
 		t.Helper()
 		assert.Equal(t, [2]string{result, reason}, [2]string{c.Result, c.Reason})
 	}
-	is(ResultUnavailable, ReasonNotSetUp, check("on"))
+	w.state = introduce.State{State: introduce.StateOff, STUN: &yes, SamePort: &no}
+	c := check("on")
+	is(ResultUnavailable, ReasonNotSetUp, c)
+	assert.Equal(t, []*bool{&yes, &no}, []*bool{c.STUN, c.SamePort}, "other tunnels need the network too")
+	is(ResultUnavailable, ReasonNotSetUp, check("off"))
 	for _, id := range []string{"on", "old", "off"} {
 		_, err := st.SetDevice(orgCtx, Device{ClientID: id, Web: &Web{Name: "a", Target: "127.0.0.1:80", Enabled: true}}, "jason")
 		require.NoError(t, err)
@@ -237,7 +241,7 @@ func TestServiceCheck(t *testing.T) {
 	reached = &no
 	w.state.STUN = &yes
 	w.state.SamePort = &yes
-	c := check("on")
+	c = check("on")
 	is(ResultDepends, ReasonPort, c)
 	assert.Equal(t, &no, c.PortReached)
 	reached = nil

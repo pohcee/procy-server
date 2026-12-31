@@ -35,7 +35,9 @@ properties:
   program:
     type: boolean
     nullable: true
-    description: The program takes connections; null when not known, as for the next three
+    description: >-
+      The program takes connections; null when not known, as for the next three. A new check says those three also without a
+      tunnel: they matter to all direct connections of the device
   stun:
     type: boolean
     nullable: true

@@ -326,7 +326,8 @@ func (m *Manager) Offer(ctx context.Context, payload []byte) introduce.Answer {
 	m.mu.Lock()
 	off := !m.started
 	m.mu.Unlock()
-	if off {
+	var req introduce.OfferRequest
+	if off && (json.Unmarshal(payload, &req) != nil || !req.Test) { // a test needs no tunnel
 		return Failed(sharedirect.CodeNotSetUp, "the device has no direct tunnel for web pages")
 	}
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
