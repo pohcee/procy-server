@@ -84,3 +84,11 @@ func (NotConnectedDispatcher) PutSettings(context.Context, string, devicesetting
 func (NotConnectedDispatcher) DirectOffer(context.Context, string, introduce.OfferRequest) (*introduce.Answer, error) {
 	return nil, ErrNotConnected
 }
+
+func (NotConnectedDispatcher) PutDirect(context.Context, string, introduce.Settings) (*introduce.State, error) {
+	return nil, ErrNotConnected
+}
+
+func (NotConnectedDispatcher) DirectCheck(context.Context, string) (*introduce.State, error) {
+	return nil, ErrNotConnected
+}

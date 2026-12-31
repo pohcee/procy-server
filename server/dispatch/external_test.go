@@ -66,3 +66,11 @@ var (
 func (externalDispatcher) DirectOffer(context.Context, string, introduce.OfferRequest) (*introduce.Answer, error) {
 	return nil, nil
 }
+
+func (externalDispatcher) PutDirect(context.Context, string, introduce.Settings) (*introduce.State, error) {
+	return nil, nil
+}
+
+func (externalDispatcher) DirectCheck(context.Context, string) (*introduce.State, error) {
+	return nil, nil
+}

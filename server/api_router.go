@@ -246,7 +246,7 @@ func (al *APIListener) initRouter() {
 		secureAPI.HandleFunc("/me/sign-in", al.handlePutMeSignIn).Methods(http.MethodPut)
 	}
 	al.addOrganizationLanguageRoutes(adminOnly)
-	al.addDirectRoutes(api, adminOnly)
+	al.addDirectRoutes(api, secureAPI, adminOnly, clientDetails)
 	al.addRecordingRoutes(secureAPI, adminOnly)
 	al.addFeatureRoutes(secureAPI, adminOnly, operatorRouter)
 	if al.publicPorts != nil {

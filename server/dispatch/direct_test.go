@@ -41,3 +41,20 @@ func TestLocalDirectOffer(t *testing.T) {
 	assert.ErrorIs(t, err, ErrDirectUnsupported)
 	assert.Empty(t, conn.types)
 }
+
+func TestLocalPutDirect(t *testing.T) {
+	conn := &recordingConn{ConnMock: test.NewConnMock(), reply: []byte(`{"state":"ready","target":"127.0.0.1:80"}`)}
+	cl := clients.New(t).ID("c1").Logger(testLog).Connection(conn).Build()
+	cl.DirectVersion = 1
+	d, _ := newLocal(t, cl)
+	st, err := d.PutDirect(defaultCtx(), "c1", introduce.Settings{Target: "127.0.0.1:80", STUN: []string{"stun.example.com:3478"}})
+	require.NoError(t, err)
+	assert.Equal(t, introduce.StateReady, st.State)
+	assert.JSONEq(t, `{"target":"127.0.0.1:80","stun":["stun.example.com:3478"]}`, string(conn.payload))
+	_, err = d.DirectCheck(defaultCtx(), "c1")
+	require.NoError(t, err)
+	assert.Equal(t, []string{introduce.PutRequest, introduce.CheckRequest}, conn.types)
+	cl.DirectVersion = 0
+	_, err = d.PutDirect(defaultCtx(), "c1", introduce.Settings{})
+	assert.ErrorIs(t, err, ErrDirectUnsupported)
+}

@@ -68,6 +68,14 @@ type Refusal struct {
 
 func (r *Refusal) Error() string { return r.Code + ": " + r.Message }
 
+// Direct is what procy needs to connect directly to the device (PROTOCOL.md section 11).
+type Direct struct {
+	// Path is the organization's default for a command that says none: session.PathRelay, PathDirectFirst or PathDirect.
+	Path string `json:"path"`
+	// STUN tell procy its outside address, "host:port".
+	STUN []string `json:"stun"`
+}
+
 // answer is the first frame, server → procy.
 type answer struct {
 	Type         string `json:"type"` // "answer"
@@ -87,8 +95,10 @@ type answer struct {
 	// resumable; procy offers resuming only then. ResumeOf: an attachment's stream (/ws/resume).
 	Resume   int    `json:"resume,omitempty"`
 	ResumeOf string `json:"resume_of,omitempty"`
-	Code     string `json:"code,omitempty"`
-	Message  string `json:"message,omitempty"`
+	// Direct (mode device): this server introduces the two ends to each other; an older one leaves it out.
+	Direct  *Direct `json:"direct,omitempty"`
+	Code    string  `json:"code,omitempty"`
+	Message string  `json:"message,omitempty"`
 }
 
 // control is any later text frame: {"type":"eof"} either way, {"type":"end",…} and {"type":"pause",…} (resumable

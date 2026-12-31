@@ -15,6 +15,7 @@ import (
 	"github.com/pohcee/procy-server/server/doors"
 	"github.com/pohcee/procy-server/server/repotest"
 	"github.com/pohcee/procy-server/share/logger"
+	"github.com/pohcee/procy-server/share/session"
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
@@ -88,6 +89,7 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		d.Sources = []string{"192.0.2.31", "2001:db8::/32"}
 		require.NoError(t, s.Insert(a, d))
 		require.NotEmpty(t, d.ID)
+		assert.Equal(t, session.PathRelay, d.Path)
 		assert.Equal(t, []string{"192.0.2.31/32", "2001:db8::/32"}, d.Sources, "normalized on insert")
 
 		got, err := s.Get(a, d.ID)
@@ -103,6 +105,7 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		require.NoError(t, err)
 		assert.Nil(t, missing)
 
+		got.Path = session.PathDirectFirst
 		got.Name, got.Enabled, got.Sources, got.Target = "renamed", false, []string{"192.0.2.64/26"}, "[::1]:104"
 		got.UpdatedAt, got.UpdatedBy = t0.Add(time.Hour), "jane"
 		found, err := s.Update(a, got)

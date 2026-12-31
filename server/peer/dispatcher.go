@@ -538,3 +538,33 @@ func (d *Dispatcher) DirectOffer(ctx context.Context, clientID string, offer int
 	}
 	return answer, nil
 }
+
+// PutDirect is careful, as PutSettings.
+func (d *Dispatcher) PutDirect(ctx context.Context, clientID string, set introduce.Settings) (*introduce.State, error) {
+	return d.directState(ctx, clientID, opPutDirect, set, func(l dispatch.Dispatcher) (*introduce.State, error) {
+		return l.PutDirect(ctx, clientID, set)
+	})
+}
+
+// DirectCheck is careful, as PutSettings.
+func (d *Dispatcher) DirectCheck(ctx context.Context, clientID string) (*introduce.State, error) {
+	return d.directState(ctx, clientID, opDirectCheck, nil, func(l dispatch.Dispatcher) (*introduce.State, error) {
+		return l.DirectCheck(ctx, clientID)
+	})
+}
+
+func (d *Dispatcher) directState(ctx context.Context, clientID, op string, args any,
+	here func(dispatch.Dispatcher) (*introduce.State, error)) (st *introduce.State, err error) {
+	err = d.onClient(ctx, clientID, careful, func(loc *Location, local dispatch.Dispatcher) (err error) {
+		if local != nil {
+			st, err = here(local)
+			return err
+		}
+		st = &introduce.State{}
+		return d.client.call(ctx, loc, targetOf(ctx, clientID), op, args, st)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return st, nil
+}

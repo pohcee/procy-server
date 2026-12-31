@@ -31,7 +31,10 @@ type Key struct {
 type Setting struct {
 	Keys []Key `json:"keys"`
 	// Origins are the web pages that may ask, as "https://app.example.com".
-	Origins   []string  `json:"origins"`
+	Origins []string `json:"origins"`
+	// ProcyPath is how people's connections with procy go unless a command says otherwise: session.PathRelay ("" too),
+	// session.PathDirectFirst or session.PathDirect.
+	ProcyPath string    `json:"procy_path"`
 	UpdatedAt time.Time `json:"-"`
 	UpdatedBy string    `json:"-"`
 }
@@ -40,8 +43,9 @@ type Setting struct {
 type Store interface {
 	// Get returns the setting; an empty one when nothing was set.
 	Get(ctx context.Context) (Setting, error)
-	// Set replaces Keys and Origins, as Normalize returned them.
+	// Set replaces Keys, Origins and ProcyPath, as Normalize returned them.
 	Set(ctx context.Context, s Setting, by string) (Setting, error)
+	DeviceStore
 }
 
 // Normalize checks keys and origins and writes them as they are kept.
@@ -52,6 +56,10 @@ func Normalize(s Setting) (Setting, error) {
 	}
 	if len(s.Origins) > MaxOrigins {
 		return out, fmt.Errorf("at most %d origins", MaxOrigins)
+	}
+	var err error
+	if out.ProcyPath, err = NormalPath(s.ProcyPath); err != nil {
+		return out, err
 	}
 	ids := map[string]bool{}
 	for _, k := range s.Keys {

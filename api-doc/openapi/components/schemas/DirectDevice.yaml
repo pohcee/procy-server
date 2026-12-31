@@ -1,0 +1,51 @@
+type: object
+properties:
+  client_id:
+    type: string
+  client_name:
+    type: string
+  connected:
+    type: boolean
+  supported:
+    type: boolean
+    description: The device's Procy client takes direct connections (0.52.0 or later)
+  tunnel:
+    type: object
+    allOf:
+      - $ref: ./DirectTunnel.yaml
+    nullable: true
+  forwarded:
+    type: object
+    allOf:
+      - $ref: ./DirectForwarded.yaml
+    nullable: true
+  check:
+    $ref: ./DirectCheck.yaml
+  state:
+    type: object
+    nullable: true
+    description: What the device said when it got its settings; null when it never did
+    properties:
+      state:
+        type: string
+        enum: ['off', ready, refused_by_device, error]
+      detail:
+        type: string
+      target:
+        type: string
+        description: The target in use
+      program_file:
+        type: string
+        description: Where the program on the device finds its secret
+      browsers:
+        type: integer
+  state_at:
+    type: string
+    format: date-time
+    nullable: true
+  updated_at:
+    type: string
+    format: date-time
+    nullable: true
+  updated_by:
+    type: string

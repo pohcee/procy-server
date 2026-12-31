@@ -455,6 +455,16 @@ func (c *Client) GetSettingsCapability() (version int, connectedAt time.Time) {
 	return c.SettingsVersion, connectedAt
 }
 
+// GetDirectCapability is GetSettingsCapability for direct connections.
+func (c *Client) GetDirectCapability() (version int, connectedAt time.Time) {
+	c.flock.RLock()
+	defer c.flock.RUnlock()
+	if c.ConnectedAt != nil {
+		connectedAt = *c.ConnectedAt
+	}
+	return c.DirectVersion, connectedAt
+}
+
 // GroupSubject is what the client offers to the rules of client groups.
 func (c *Client) GroupSubject() cgroups.Subject {
 	c.flock.RLock()

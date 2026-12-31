@@ -1,0 +1,18 @@
+type: object
+required: [udp_port]
+description: A UDP port that the site's router forwards to the device; all direct connections of the device use it.
+properties:
+  udp_port:
+    type: integer
+    description: On the device
+    example: 47000
+  outside_port:
+    type: integer
+    description: The port outside, when it is another one
+  outside_addresses:
+    type: array
+    maxItems: 8
+    description: The site's public IP addresses; without any, the one that the STUN server sees
+    items:
+      type: string
+      example: 203.0.113.10

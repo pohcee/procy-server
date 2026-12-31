@@ -147,6 +147,8 @@ type doorInput struct {
 	// (exit_client_id) is unchanged, the door keeps its others: a client of the API before them doesn't drop them.
 	EntryClientIDs []string `json:"entry_client_ids"`
 	ExitClientIDs  []string `json:"exit_client_ids"`
+	// Path is how its connections go: relay (the default), direct_first or direct. Left out of a PUT, it stays.
+	Path *string `json:"path"`
 }
 
 // doorToday counts the door's connections since midnight UTC, from the tunnel activity.
@@ -169,6 +171,7 @@ type doorView struct {
 	EntryConfig      string    `json:"entry_config"` // TOML for the entry's rport.conf, if it needs it (Devices)
 	ExitConfig       string    `json:"exit_config"`
 	OpenConnections  int       `json:"open_connections"`
+	OpenDirect       int       `json:"open_direct"` // those that go directly between the two devices
 	Today            doorToday `json:"today"`
 	// Devices is the state of each of its devices: the entries, then the exits, in order.
 	Devices []doors.DeviceStatus `json:"devices"`
@@ -318,6 +321,12 @@ func (al *APIListener) doorFromInput(req *http.Request, old *doors.Door) (*doors
 	d := &doors.Door{Name: in.Name, EntryClientID: in.EntryClientID, Listen: in.Listen, Sources: in.Sources,
 		ExitClientID: in.ExitClientID, Target: in.Target, Enabled: in.Enabled == nil || *in.Enabled,
 		EntryClientIDs: entries, ExitClientIDs: exits}
+	switch {
+	case in.Path != nil:
+		d.Path = *in.Path
+	case old != nil:
+		d.Path = old.Path
+	}
 	if len(entries) > 0 {
 		d.EntryClientID = entries[0]
 	}
@@ -552,7 +561,7 @@ func (al *APIListener) doorViewWith(ctx context.Context, d doors.Door, s doors.S
 	entry := al.doorClient(ctx, d.EntryClientID)
 	exit := al.doorClient(ctx, d.ExitClientID)
 	v := doorView{Door: d, Status: s.Status, StatusDetail: s.Detail, EntryConfig: s.EntryConfig, ExitConfig: s.ExitConfig,
-		OpenConnections: s.Open, Today: al.doorToday(ctx, d), Devices: s.Devices}
+		OpenConnections: s.Open, OpenDirect: s.OpenDirect, Today: al.doorToday(ctx, d), Devices: s.Devices}
 	if v.Devices == nil {
 		v.Devices = []doors.DeviceStatus{}
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -81,7 +82,7 @@ func TestDeviceStoreMembers(t *testing.T) {
 	assert.Equal(t, door.ID, list[0].ID)
 	assert.True(t, list[0].IsEntry("c3"))
 
-	for _, f := range postgres.DoorMembersDeviceFunctions {
+	for _, f := range slices.Concat(postgres.DoorMembersDeviceFunctions, postgres.DoorPathsDeviceFunctions) {
 		_, err := d.Owner.Exec("REVOKE EXECUTE ON FUNCTION " + f + " FROM " + pgtest.DeviceRole)
 		require.NoError(t, err)
 	}
@@ -101,7 +102,7 @@ func TestDeviceStoreMembers(t *testing.T) {
 	}
 	out, err := os.ReadFile(logFile.Name())
 	require.NoError(t, err)
-	assert.Equal(t, 1, strings.Count(string(out), "rportd migrate --grant-device-to"), string(out))
+	assert.Equal(t, 1, strings.Count(string(out), "first entry and exit device only"), string(out))
 
 	require.NoError(t, migrate.GrantDevice(context.Background(), d.Owner, pgtest.DeviceRole))
 	s.Forget(repotest.TenantA, door.ID)

@@ -15,6 +15,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	clientsmigration "github.com/pohcee/procy-server/db/migration/clients"
+	"github.com/pohcee/procy-server/db/sqlite"
 	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/server/directconn"
 	"github.com/pohcee/procy-server/server/dispatch"
@@ -24,18 +26,18 @@ import (
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
-type memDirect map[tenant.ID]directconn.Setting
-
-func (m memDirect) Get(ctx context.Context) (directconn.Setting, error) {
-	tid, err := tenant.FromContext(ctx)
-	return m[tid], err
-}
-
-func (m memDirect) Set(ctx context.Context, s directconn.Setting, by string) (directconn.Setting, error) {
-	tid, err := tenant.FromContext(ctx)
-	s.UpdatedBy = by
-	m[tid] = s
-	return s, err
+// directStore is a store with the organization acme, its device dev-1 and what the test sets.
+func directStore(t *testing.T, st directconn.Setting) directconn.Store {
+	db, err := sqlite.New(":memory:", clientsmigration.FS, sqlite.DataSourceOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { db.Close() })
+	db.SetMaxOpenConns(1)
+	_, err = db.Exec("INSERT INTO clients (tenant_id, id, client_auth_id, details) VALUES ('acme', 'dev-1', 'a', '{}')")
+	require.NoError(t, err)
+	s := directconn.NewSQLiteStore(db)
+	_, err = s.Set(tenant.WithID(context.Background(), "acme"), st, "jason")
+	require.NoError(t, err)
+	return s
 }
 
 type directDispatcher struct {
@@ -43,10 +45,12 @@ type directDispatcher struct {
 	tenant tenant.ID
 	device string
 	calls  int
+	test   bool
 	err    error
 }
 
-func (d *directDispatcher) DirectOffer(ctx context.Context, id string, _ introduce.OfferRequest) (*introduce.Answer, error) {
+func (d *directDispatcher) DirectOffer(ctx context.Context, id string, o introduce.OfferRequest) (*introduce.Answer, error) {
+	d.test = o.Test
 	d.tenant, _ = tenant.FromContext(ctx)
 	d.device = id
 	d.calls++
@@ -70,9 +74,9 @@ func newDirectWorld(t *testing.T) *directWorld {
 	pub, key, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
 	w := &directWorld{disp: &directDispatcher{}, key: key, now: time.Now()}
-	d := newDirectAPI(&Repositories{DirectConnections: memDirect{"acme": {
+	d := newDirectAPI(&Repositories{DirectConnections: directStore(t, directconn.Setting{
 		Keys:    []directconn.Key{{ID: "k1", Key: base64.RawURLEncoding.EncodeToString(pub)}},
-		Origins: []string{"https://app.example.com"}}}})
+		Origins: []string{"https://app.example.com"}})})
 	d.now = func() time.Time { return w.now }
 	// with [api] cors for other pages, whose answers these routes must not get
 	w.al = newRouteSnapshotListener(&chconfig.Config{API: chconfig.APIConfig{MaxRequestBytes: 1024, CORS: []string{"https://ui.example.com"}}})
@@ -132,12 +136,16 @@ func TestDirectConnect(t *testing.T) {
 	assert.Equal(t, tenant.ID("acme"), w.disp.tenant)
 	assert.Equal(t, "dev-1", w.disp.device)
 	assert.NotContains(t, w.log.String(), token)
+	// a page can't ask for a test, which the device answers without its program
+	w.send(http.MethodPost, "acme", appOrigin, strings.Replace(offerBody(token, testFP), "{", `{"test":true,`, 1))
+	assert.Equal(t, 2, w.disp.calls)
+	assert.False(t, w.disp.test)
 	assert.NotContains(t, w.log.String(), "192.0.2.1", "the address that httptest sends from")
 
 	w.disp.err = dispatch.ErrClientNotConnected
 	assert.Equal(t, "offline", directCode(t, w.send(http.MethodPost, "acme", appOrigin, offerBody(token, testFP))))
 	w.disp.err = dispatch.ErrDirectUnsupported
-	assert.Equal(t, "unavailable", directCode(t, w.send(http.MethodPost, "acme", appOrigin, offerBody(token, testFP))))
+	assert.Equal(t, "update_needed", directCode(t, w.send(http.MethodPost, "acme", appOrigin, offerBody(token, testFP))))
 	w.disp.err = errors.New("unknown peer call")
 	rec = w.send(http.MethodPost, "acme", appOrigin, offerBody(token, testFP))
 	assert.Equal(t, "unavailable", directCode(t, rec))

@@ -197,3 +197,11 @@ func TestPutTunnelWithoutStartedTunnel(t *testing.T) {
 func (d *recordingDispatcher) DirectOffer(context.Context, string, introduce.OfferRequest) (*introduce.Answer, error) {
 	return nil, nil
 }
+
+func (d *recordingDispatcher) PutDirect(context.Context, string, introduce.Settings) (*introduce.State, error) {
+	return nil, nil
+}
+
+func (d *recordingDispatcher) DirectCheck(context.Context, string) (*introduce.State, error) {
+	return nil, nil
+}

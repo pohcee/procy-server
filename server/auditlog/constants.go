@@ -99,6 +99,8 @@ const (
 	ApplicationUserSSHKey = "user.ssh_key"
 	// ApplicationOrganizationDirect: a change of the organization's keys and origins for direct connections
 	ApplicationOrganizationDirect = "organization.direct"
+	// ApplicationClientDirect: a change of a client's direct tunnel for web pages, or of its forwarded port
+	ApplicationClientDirect = "client.direct"
 	// ApplicationOrganizationPublicPorts: a change of the organization's public ports setting
 	ApplicationOrganizationPublicPorts = "organization.public_ports"
 	// ApplicationOrganizationLanguage: a change of the organization's default language (of emails)

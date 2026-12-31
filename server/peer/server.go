@@ -302,6 +302,14 @@ func (s *Server) call(ctx context.Context, req callRequest) (any, error) {
 			return nil, err
 		}
 		return d.DirectOffer(ctx, id, a)
+	case opPutDirect:
+		var a introduce.Settings
+		if err := decode(&a); err != nil {
+			return nil, err
+		}
+		return d.PutDirect(ctx, id, a)
+	case opDirectCheck:
+		return d.DirectCheck(ctx, id)
 	default:
 		return nil, fmt.Errorf("unknown peer call %q", req.Op)
 	}

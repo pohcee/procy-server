@@ -1,0 +1,93 @@
+get:
+  tags:
+    - Direct connections
+  summary: Get a device's direct tunnel for web pages, and how it is
+  operationId: ClientDirectGet
+  parameters:
+    - name: client_id
+      in: path
+      required: true
+      schema:
+        type: string
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/DirectDevice.yaml
+    '403':
+      description: No `tunnels` permission, or no access to the device
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: Device not found
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+put:
+  tags:
+    - Direct connections
+  summary: Set a device's direct tunnel for web pages, or its forwarded port
+  description: >-
+    Administrators only. A part that is left out stays as it is; `null` removes it. The device is sent it in the background;
+    nothing has to be set on the device. Open connections of web pages end when the program changes. In the audit log as
+    `client.direct`, with the values before and after.
+  operationId: ClientDirectPut
+  parameters:
+    - name: client_id
+      in: path
+      required: true
+      schema:
+        type: string
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          type: object
+          properties:
+            tunnel:
+              type: object
+              allOf:
+                - $ref: ../components/schemas/DirectTunnel.yaml
+              nullable: true
+            forwarded:
+              type: object
+              allOf:
+                - $ref: ../components/schemas/DirectForwarded.yaml
+              nullable: true
+  responses:
+    '200':
+      description: Changed
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/DirectDevice.yaml
+    '400':
+      description: A value that can't be used (`invalid_direct`); the message starts with the field
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: Device not found
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

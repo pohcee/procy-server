@@ -248,6 +248,11 @@ get:
                         description: >-
                           Device profiles have copies and cloud drives (`storage` in `/device-profiles`). Present only
                           when true.
+                      direct_connections:
+                        type: boolean
+                        description: >-
+                          Tunnels can go directly between their two ends (`path` in `/doors`, `/direct-tunnels`,
+                          `/clients/{client_id}/direct`, `procy_path` in `/organization/direct`). Present only when true.
                       filter_values:
                         type: boolean
                         description: >-

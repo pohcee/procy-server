@@ -70,7 +70,7 @@ post:
           schema:
             $ref: ../components/schemas/DirectError.yaml
     '502':
-      description: The device isn't connected (`offline`), or takes no direct connections (`unavailable`)
+      description: The device isn't connected (`offline`), its Procy client is too old (`update_needed`), its own configuration doesn't allow it (`refused_by_device`), or it can't be reached (`unavailable`)
       content:
         application/json:
           schema:

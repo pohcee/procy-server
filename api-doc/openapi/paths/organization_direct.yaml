@@ -25,9 +25,8 @@ put:
   summary: Replace the organization's keys and pages for direct connections (administrators)
   description: >-
     Applications sign tokens with the private keys; the server and the devices check them with the public ones. With two
-    keys, one can be changed without a break. Each device has the keys in its own settings too (`[direct]` in rport.conf):
-    the server can't let anybody in alone. Takes effect at once; open connections stay. In the audit log as
-    `organization.direct`.
+    keys, one can be changed without a break. The server sends the keys to the devices with a direct tunnel. Takes effect at
+    once; open connections stay. In the audit log as `organization.direct`, with the values before and after.
   operationId: OrganizationDirectPut
   requestBody:
     required: true

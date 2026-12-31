@@ -1,0 +1,11 @@
+type: object
+properties:
+  answers:
+    type: array
+    description: The device's answer; empty with a `code`
+    items:
+      type: string
+  code:
+    type: string
+    description: >-
+      Why there is none: `offline`, `update_needed`, `unavailable`, `busy`, or `refused_by_device`

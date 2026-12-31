@@ -32,12 +32,16 @@ type Item struct {
 	// Username and Encryption: left out for a public port, as an older node's items have neither.
 	Username   string `json:"username,omitempty"`
 	Encryption string `json:"encryption,omitempty"`
+	Path       string `json:"path,omitempty"`
 }
 
-// WriteKey is the key of c's write: one for the open, one for the end.
+// WriteKey is the key of c's write: one for the open, one when it became direct, one for the end.
 func (c Connection) WriteKey() string {
 	if c.EndedAt != nil {
 		return c.Key + "/end"
+	}
+	if c.Path != "" {
+		return c.Key + "/" + c.Path
 	}
 	return c.Key + "/open"
 }
@@ -67,6 +71,7 @@ func (c Connection) Item() Item {
 		BytesToUser:   max(c.BytesToUser, 0),
 		Username:      clean(c.Username, 200),
 		Encryption:    c.Encryption,
+		Path:          c.Path,
 	}
 }
 

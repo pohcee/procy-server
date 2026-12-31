@@ -47,6 +47,9 @@ const (
 	// "": a public port.
 )
 
+// PathDirect is the Path of a connection that doesn't go through the server.
+const PathDirect = "direct"
+
 // FlowIdle ends a UDP flow.
 const FlowIdle = 2 * time.Minute
 
@@ -79,6 +82,9 @@ type Connection struct {
 	BytesToUser   int64      `json:"bytes_to_user"`
 	Username      string     `json:"username"`   // who opened it through a sign-in; "" for a public port
 	Encryption    string     `json:"encryption"` // EncryptionDevice, EncryptionServer, or "" for a public port
+	// Path is PathDirect for a connection whose bytes go directly between its two ends (share/direct), which count them; ""
+	// through the server.
+	Path string `json:"path"`
 }
 
 // Writer stores connections (an upsert by tenant and key: a write that has EndedAt is never undone by one that

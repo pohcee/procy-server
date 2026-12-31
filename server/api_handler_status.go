@@ -109,6 +109,7 @@ func (al *APIListener) statusCapabilities() capabilities.Capabilities {
 	c.DeviceProfiles = al.deviceProfiles != nil
 	c.ProfileTunnels = al.deviceProfiles != nil && al.deviceProfiles.TunnelsOn()
 	c.ProfileStorage = al.deviceProfiles != nil && al.deviceProfiles.StorageOn()
+	c.DirectConnections = al.direct != nil && al.direct.service != nil
 	c.FilterValues = true
 	if al.capabilitiesOverride != nil {
 		c = al.capabilitiesOverride(c)

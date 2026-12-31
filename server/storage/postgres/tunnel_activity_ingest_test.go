@@ -195,7 +195,7 @@ func TestTunnelActivityGrantIsOptional(t *testing.T) {
 	exec(t, d.Owner, "REVOKE EXECUTE ON FUNCTION ingest_port_use(jsonb) FROM "+pgtest.DeviceRole)
 	assert.NoError(t, postgres.CheckDeviceRole(ctx, d.Device), "port use isn't required either")
 	for _, f := range slices.Concat(postgres.PublicPortsDeviceFunctions, postgres.DoorsDeviceFunctions, postgres.DoorMembersDeviceFunctions,
-		postgres.AccessRequestsDeviceFunctions, postgres.StorageDeviceFunctions) {
+		postgres.AccessRequestsDeviceFunctions, postgres.StorageDeviceFunctions, postgres.DoorPathsDeviceFunctions) {
 		exec(t, d.Owner, "REVOKE EXECUTE ON FUNCTION "+f+" FROM "+pgtest.DeviceRole)
 	}
 	assert.NoError(t, postgres.CheckDeviceRole(ctx, d.Device), "nor the public ports setting, doors and their members, cloud storage")
@@ -250,4 +250,26 @@ func TestIngestTunnelConnectionsPersonAndEncryption(t *testing.T) {
 	for i, r := range ingest(t, d.Device, "ingest_tunnel_connections", bad...) {
 		assert.Equal(t, "rejected", statuses([]ingestResult{r})[0], "case %d: %s", i, r.Status)
 	}
+}
+
+// A connection becomes direct after it opened, and stays so; an old node's item says nothing about it.
+func TestIngestTunnelConnectionsPath(t *testing.T) {
+	d := pgtest.New(t, "a")
+	path := func() string {
+		t.Helper()
+		var p string
+		require.NoError(t, d.Owner.Get(&p, "SELECT path FROM tunnel_connections WHERE conn_key = 'p'"))
+		return p
+	}
+	in := func(it map[string]any) string {
+		t.Helper()
+		return statuses(ingest(t, d.Device, "ingest_tunnel_connections", it))[0]
+	}
+	require.Equal(t, "applied", in(tunnelConn("key", "p/open", "conn_key", "p")))
+	assert.Equal(t, "", path())
+	require.Equal(t, "applied", in(tunnelConn("key", "p/direct", "conn_key", "p", "path", "direct")))
+	assert.Equal(t, "direct", path())
+	require.Equal(t, "applied", in(tunnelConn("key", "p/end", "conn_key", "p", "ended_at", time.Now().UTC())))
+	assert.Equal(t, "direct", path())
+	assert.Contains(t, in(tunnelConn("key", "q/open", "conn_key", "q", "path", "other")), "rejected")
 }

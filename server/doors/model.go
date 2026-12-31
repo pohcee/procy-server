@@ -17,6 +17,7 @@ import (
 
 	errors2 "github.com/pohcee/procy-server/server/api/errors"
 	sharedoors "github.com/pohcee/procy-server/share/doors"
+	"github.com/pohcee/procy-server/share/session"
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
@@ -35,6 +36,9 @@ type Door struct {
 	UpdatedAt     time.Time `json:"updated_at" db:"updated_at"`
 	CreatedBy     string    `json:"created_by" db:"created_by"`
 	UpdatedBy     string    `json:"updated_by" db:"updated_by"`
+	// Path is how its connections go: session.PathRelay ("" too) through the server, session.PathDirectFirst directly
+	// between the two devices when that works, session.PathDirect only directly.
+	Path string `json:"path" db:"path"`
 	// EntryClientIDs and ExitClientIDs are all its entry and exit devices, in order (failover, PROTOCOL.md section
 	// 7); the first of each is EntryClientID and ExitClientID. Stored apart (door_members): read them with Entries
 	// and Exits, which also answer for a door read without them.
@@ -180,6 +184,13 @@ func (d *Door) Validate() error {
 	if d.Sources, err = NormalizeSources(d.Sources); err != nil {
 		return invalid("sources", "%v", err)
 	}
+	switch d.Path {
+	case "":
+		d.Path = session.PathRelay
+	case session.PathRelay, session.PathDirectFirst, session.PathDirect:
+	default:
+		return invalid("path", "%q isn't %s, %s or %s", d.Path, session.PathRelay, session.PathDirectFirst, session.PathDirect)
+	}
 	return nil
 }
 
@@ -300,5 +311,6 @@ type StatusView struct {
 	Status, Detail          string
 	EntryConfig, ExitConfig string // of the first entry and the first exit
 	Open                    int
+	OpenDirect              int            // those of Open that go directly between the two devices
 	Devices                 []DeviceStatus // each device of the door: its entries, then its exits
 }

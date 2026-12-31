@@ -89,4 +89,9 @@ type Dispatcher interface {
 	// (ErrDirectUnsupported: nothing sent). The caller has checked the token. A node holding the client that is too old
 	// for it answers an error.
 	DirectOffer(ctx context.Context, clientID string, offer introduce.OfferRequest) (*introduce.Answer, error)
+	// PutDirect sends the client its settings for direct connections (put_direct) and returns how they are then. Errors as
+	// DirectOffer's.
+	PutDirect(ctx context.Context, clientID string, s introduce.Settings) (*introduce.State, error)
+	// DirectCheck asks the client how its direct connections are (direct_check). Errors as DirectOffer's.
+	DirectCheck(ctx context.Context, clientID string) (*introduce.State, error)
 }

@@ -486,6 +486,7 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 	a.initDoors(ctx, repos, o.Doors)
 	a.initCloudStorage(ctx, repos, o.CloudStorage)
 	a.initDeviceProfiles(ctx, repos, o.Cluster)
+	a.initDirectDevices(ctx, repos, o.Cluster)
 	a.initRemoteSessions(ctx, repos)
 	a.initRecordings(ctx, repos)
 	a.initFeatures(repos, o.Operator)

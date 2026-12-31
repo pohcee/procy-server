@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -15,11 +17,13 @@ import (
 
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/doors"
+	"github.com/pohcee/procy-server/server/doors/storetest"
 	"github.com/pohcee/procy-server/server/repotest"
 	"github.com/pohcee/procy-server/server/storage/postgres"
 	"github.com/pohcee/procy-server/server/storage/postgres/migrate"
 	"github.com/pohcee/procy-server/server/storage/postgres/pgtest"
 	"github.com/pohcee/procy-server/share/logger"
+	"github.com/pohcee/procy-server/share/session"
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
@@ -188,7 +192,7 @@ func TestDeviceStoreForgetDuringARead(t *testing.T) {
 func TestDeviceStoreWithoutTheGrant(t *testing.T) {
 	d, app := newDB(t)
 	door := insert(t, app, repotest.TenantA, "one", "c1", "c2", 104)
-	for _, f := range postgres.DoorsDeviceFunctions {
+	for _, f := range slices.Concat(postgres.DoorsDeviceFunctions, postgres.DoorPathsDeviceFunctions) {
 		_, err := d.Owner.Exec("REVOKE EXECUTE ON FUNCTION " + f + " FROM " + pgtest.DeviceRole)
 		require.NoError(t, err)
 	}
@@ -233,19 +237,20 @@ func TestDeviceRoleReadsOnlyTheFunctions(t *testing.T) {
 	denied("DELETE FROM doors")
 	denied("SELECT 1 FROM client_sessions")
 
-	// of the functions that name doors or find a node, it may call exactly the three
+	// of the functions that name doors or find a node, it may call exactly these
 	var may []string
 	require.NoError(t, d.Device.Select(&may, `SELECT p.oid::regprocedure::text FROM pg_proc p
 		WHERE p.pronamespace = 'public'::regnamespace AND p.prosecdef AND has_function_privilege(p.oid, 'EXECUTE')
 			AND (p.prosrc ~ '\m(doors|door_members)\M' OR p.proname = 'device_client_node') ORDER BY p.oid::regprocedure::text COLLATE "C"`))
 	assert.Equal(t, []string{"device_client_node(text,text)", "device_door(text,text)", "device_door_members(text,text[])",
-		"device_entry_doors(text,text)", "device_member_entry_doors(text,text)"}, may)
+		"device_door_path(text,text)", "device_entry_doors(text,text)", "device_entry_doors_path(text,text)", "device_member_entry_doors(text,text)"}, may)
 
 	tx := d.Device.MustBegin()
 	defer func() { _ = tx.Rollback() }()
 	tx.MustExec("SELECT set_config('rport.tenant_id', 'b', true)")
 	for _, q := range []string{"SELECT count(*) FROM device_door('a', $1)", "SELECT count(*) FROM device_entry_doors('a', 'c1') WHERE id = $1",
-		"SELECT count(*) + 1 FROM device_client_node('a', $1)"} {
+		"SELECT count(*) + 1 FROM device_client_node('a', $1)",
+		"SELECT count(*) FROM device_door_path('a', $1)", "SELECT count(*) FROM device_entry_doors_path('a', 'c1') WHERE id = $1"} {
 		var n int
 		require.NoError(t, tx.Get(&n, q, door.ID), q)
 		assert.Equal(t, 1, n, q)
@@ -253,7 +258,8 @@ func TestDeviceRoleReadsOnlyTheFunctions(t *testing.T) {
 		require.NoError(t, tx.Get(&tid, "SELECT current_setting('rport.tenant_id')"))
 		assert.Equal(t, "b", tid, q)
 	}
-	for _, q := range []string{"SELECT count(*) FROM device_door(NULL, $1)", "SELECT count(*) FROM device_entry_doors('b', 'c1') WHERE id = $1"} {
+	for _, q := range []string{"SELECT count(*) FROM device_door(NULL, $1)", "SELECT count(*) FROM device_entry_doors('b', 'c1') WHERE id = $1",
+		"SELECT count(*) FROM device_door_path(NULL, $1)", "SELECT count(*) FROM device_entry_doors_path('b', 'c1') WHERE id = $1"} {
 		var n int
 		require.NoError(t, tx.Get(&n, q, door.ID), q)
 		assert.Zero(t, n, q)
@@ -284,3 +290,39 @@ type noClients struct{}
 
 func (noClients) GetActiveByID(context.Context, string) (*clientdata.Client, error) { return nil, nil }
 func (noClients) GetByID(context.Context, string) (*clientdata.Client, error)       { return nil, nil }
+
+// A device process reads how a door's connections go. Until it may, those of a door that may only be direct never go
+// through the server: it doesn't have that door.
+func TestDeviceStorePath(t *testing.T) {
+	d, app := newDB(t)
+	for i, path := range []string{"", session.PathDirectFirst, session.PathDirect} {
+		door := storetest.NewDoor("door"+strconv.Itoa(i), "c1", "c2", 104+i)
+		door.EntryClientIDs, door.Path = []string{"c1", "c3"}, path
+		require.NoError(t, app.Insert(ctxA, door))
+	}
+	read := func(entry string) map[string]string {
+		t.Helper()
+		s, _ := deviceStore(d)
+		list, err := s.EntryDoors(ctxA, entry)
+		require.NoError(t, err)
+		out := map[string]string{}
+		for _, x := range list {
+			assert.Equal(t, []string{"c1", "c3"}, x.Entries())
+			one, err := s.Door(ctxA, x.ID)
+			require.NoError(t, err)
+			assert.Equal(t, x.Path, one.Path)
+			out[x.Name] = x.Path
+		}
+		return out
+	}
+	for _, entry := range []string{"c1", "c3"} {
+		assert.Equal(t, map[string]string{"door0": session.PathRelay, "door1": session.PathDirectFirst, "door2": session.PathDirect}, read(entry))
+	}
+	for _, f := range postgres.DoorPathsDeviceFunctions {
+		_, err := d.Owner.Exec("REVOKE EXECUTE ON FUNCTION " + f + " FROM " + pgtest.DeviceRole)
+		require.NoError(t, err)
+	}
+	for _, entry := range []string{"c1", "c3"} {
+		assert.Equal(t, map[string]string{"door0": "", "door1": ""}, read(entry))
+	}
+}

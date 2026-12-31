@@ -327,6 +327,25 @@ func (p *Peers) Answer(ctx context.Context, peer, link string, offers []string) 
 	return []string{sdp}, nil
 }
 
+// testPeer is the peer of links that only show whether one can be made. No fingerprint is like it.
+const testPeer = "test"
+
+// AnswerTest answers an offer whose connection only shows whether one can be made. It carries nothing, and is over after a
+// short while.
+func (p *Peers) AnswerTest(ctx context.Context, offers []string) (string, []string, error) {
+	id := newID()
+	answers, err := p.Answer(ctx, testPeer, id, offers)
+	if err != nil {
+		return "", nil, err
+	}
+	time.AfterFunc(testLife, func() {
+		if l := p.byID(id, false); l != nil {
+			p.end(l)
+		}
+	})
+	return id, answers, nil
+}
+
 // use counts a stream on the link until its channel is gone.
 func (p *Peers) use(l *peerLink, c *dataConn) {
 	p.mu.Lock()

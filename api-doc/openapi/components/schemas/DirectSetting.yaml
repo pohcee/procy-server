@@ -23,11 +23,24 @@ properties:
     items:
       type: string
       example: https://app.example.com
+  procy_path:
+    type: string
+    enum: [relay, direct_first, direct]
+    default: relay
+    description: >-
+      How connections of people with `procy` go unless a command says otherwise: through the server, directly when that
+      works, or only directly. Left out of a PUT, it stays as it is.
   path:
     type: string
     readOnly: true
     description: Where pages send their offers, on this server
     example: /api/v1/direct/acme/connect
+  stun_servers:
+    type: array
+    readOnly: true
+    description: The STUN servers that the pages need too, as host:port
+    items:
+      type: string
   updated_at:
     type: string
     format: date-time

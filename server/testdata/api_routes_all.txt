@@ -67,6 +67,11 @@ GET /api/v1/clients/{client_id}/metrics
 GET /api/v1/clients/{client_id}/mountpoints
 GET /api/v1/clients/{client_id}/settings
 PUT /api/v1/clients/{client_id}/settings [device-profile-write-device]
+GET /api/v1/clients/{client_id}/direct
+PUT /api/v1/clients/{client_id}/direct
+GET /api/v1/clients/{client_id}/direct/check
+POST /api/v1/clients/{client_id}/direct/check
+POST /api/v1/clients/{client_id}/direct/test
 GET /api/v1/clients/{client_id}/drives
 DELETE /api/v1/clients/{client_id}/drives/{drive_id}
 POST /api/v1/credentials/convert-legacy
@@ -136,6 +141,7 @@ POST /api/v1/me/ssh-keys [me-ssh-key-write]
 PUT /api/v1/me/ssh-keys/{ssh_key_id}
 DELETE /api/v1/me/ssh-keys/{ssh_key_id}
 POST /api/v1/me/ssh-keys/{ssh_key_id}/sign
+GET /api/v1/direct-tunnels
 - /api/v1
 POST /api/v1/commands
 GET /api/v1/commands

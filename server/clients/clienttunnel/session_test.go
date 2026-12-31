@@ -346,6 +346,37 @@ func TestSessionActivity(t *testing.T) {
 		assert.EqualValues(t, 5, g.BytesToUser)
 	})
 
+	t.Run("direct", func(t *testing.T) {
+		d := newRecordingDevice(t, func(ch ssh.NewChannel) {
+			s, reqs, err := ch.Accept()
+			if err != nil {
+				return
+			}
+			go ssh.DiscardRequests(reqs)
+			send := func(name string, v any) {
+				b, _ := json.Marshal(v)
+				_, _ = s.SendRequest(name, false, b)
+			}
+			send(session.PathRequest, session.PathReport{Path: session.PathDirect, Sent: 100, Received: 10})
+			send(session.ResultRequest, session.Result{OK: true})
+			_, _ = io.Copy(io.Discard, s)
+			send(session.PathRequest, session.PathReport{Path: session.PathDirect, Sent: 3000, Received: 2000})
+			_ = s.Close()
+		})
+		rec, w, act := sessionActivity(req)
+		s, err := OpenSession(context.Background(), d.conn, dev, sessionRequest(req, testPersonKey, false), StreamOptions{Activity: act})
+		require.NoError(t, err)
+		_, _ = s.Write([]byte("12345"))
+		require.NoError(t, s.ReadWriteCloser.(interface{ CloseWrite() error }).CloseWrite())
+		_, _ = io.ReadAll(s)
+		require.NoError(t, s.Close())
+		var ended []tunnelactivity.Connection
+		require.Eventually(t, func() bool { ended = w.ended(rec); return len(ended) == 1 }, 3*time.Second, 10*time.Millisecond)
+		assert.Equal(t, tunnelactivity.PathDirect, ended[0].Path)
+		assert.EqualValues(t, 2005, ended[0].BytesToDevice)
+		assert.EqualValues(t, 3000, ended[0].BytesToUser)
+	})
+
 	t.Run("device refuses", func(t *testing.T) {
 		d := newRecordingDevice(t, echoConnect(session.Result{OK: false, Code: session.CodeWrongKey}))
 		rec, w, act := sessionActivity(req)

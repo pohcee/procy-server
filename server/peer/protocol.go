@@ -51,6 +51,10 @@ const (
 	// opDirectOffer carries an introduce.OfferRequest; its result is the device's introduce.Answer. A device process
 	// before it answers "unknown peer call".
 	opDirectOffer = "direct_offer"
+	// opPutDirect carries an introduce.Settings, opDirectCheck nothing; the result of both is the device's
+	// introduce.State. A device process before them answers "unknown peer call".
+	opPutDirect   = "put_direct"
+	opDirectCheck = "direct_check"
 )
 
 // target names the client a peer call is for.

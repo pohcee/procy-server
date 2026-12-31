@@ -200,8 +200,15 @@ func (h *Host) checkToken(token, fingerprint string) error {
 // Offer answers a browser's offers.
 func (h *Host) Offer(ctx context.Context, req introduce.OfferRequest) (introduce.OfferResponse, error) {
 	h.mu.Lock()
-	w, st := h.web, h.state
+	w, st, peers := h.web, h.state, h.peers
 	h.mu.Unlock()
+	if w == nil && req.Test && peers != nil { // whether a connection can be made doesn't depend on a tunnel
+		id, answers, err := peers.AnswerTest(ctx, req.Offers)
+		if err != nil {
+			return introduce.OfferResponse{}, &direct.Error{Code: direct.CodeBadRequest, Message: "the offer can't be used"}
+		}
+		return introduce.OfferResponse{Connection: id, Answers: answers}, nil
+	}
 	if w == nil {
 		if st.State == introduce.StateError {
 			return introduce.OfferResponse{}, &direct.Error{Code: direct.CodeUnavailable, Message: "direct connections don't work on the device: Procy says why"}

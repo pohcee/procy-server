@@ -422,7 +422,15 @@ func TestPeerErrorsKeepTheirMeaning(t *testing.T) {
 	pr.local.err = dispatch.ErrDirectUnsupported
 	_, err = pr.dispatcher.DirectOffer(ctxA(), "c1", introduce.OfferRequest{})
 	assert.ErrorIs(t, err, dispatch.ErrDirectUnsupported)
+	_, err = pr.dispatcher.DirectCheck(ctxA(), "c1")
+	assert.ErrorIs(t, err, dispatch.ErrDirectUnsupported)
 	pr.local.err = nil
+	state, err := pr.dispatcher.PutDirect(ctxA(), "c1", introduce.Settings{Target: "127.0.0.1:80"})
+	require.NoError(t, err)
+	assert.Equal(t, &introduce.State{State: introduce.StateReady, Target: "127.0.0.1:80"}, state)
+	state, err = pr.dispatcher.DirectCheck(ctxA(), "c1")
+	require.NoError(t, err)
+	assert.Equal(t, &introduce.State{State: introduce.StateOff}, state)
 
 	_, err = pr.dispatcher.RunJob(context.Background(), "c1", &models.Job{JID: "j"})
 	assert.ErrorIs(t, err, tenant.ErrMissing)
@@ -711,4 +719,20 @@ func (f *fakeLocal) DirectOffer(ctx context.Context, _ string, offer introduce.O
 		return nil, f.err
 	}
 	return &introduce.Answer{Status: 403, Body: json.RawMessage(`{"code":"refused","message":"` + offer.Token + `"}`)}, nil
+}
+
+func (f *fakeLocal) PutDirect(ctx context.Context, _ string, s introduce.Settings) (*introduce.State, error) {
+	f.seen(ctx)
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &introduce.State{State: introduce.StateReady, Target: s.Target}, nil
+}
+
+func (f *fakeLocal) DirectCheck(ctx context.Context, _ string) (*introduce.State, error) {
+	f.seen(ctx)
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &introduce.State{State: introduce.StateOff}, nil
 }

@@ -59,6 +59,13 @@ properties:
       host:port behind the exit device, normalized. The exit connects only to targets in its own config; the server
       compares this with the configs and never dials it.
     example: 127.0.0.1:11112
+  path:
+    type: string
+    enum: [relay, direct_first, direct]
+    default: relay
+    description: >-
+      How the connections go: `relay` through the Procy server, `direct_first` directly between the two devices when their
+      networks allow it and else through the server, `direct` only directly. Left out of a PUT, it stays as it is.
   enabled:
     type: boolean
     default: true

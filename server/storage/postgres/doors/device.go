@@ -21,8 +21,8 @@ import (
 // keepFor is the most time a DeviceStore answers from what it read before.
 const keepFor = 5 * time.Second
 
-// DeviceStore reads the doors in a device process (storage role "device") through device_entry_doors and device_door
-// (migration 2110), and keeps what it read for at most 5 s, so that each connection through a door doesn't ask the
+// DeviceStore reads the doors in a device process (storage role "device") through device_entry_doors_path and
+// device_door_path (migration 2690; those of 2110 without their grant), and keeps what it read for at most 5 s, so that each connection through a door doesn't ask the
 // database. A door that isn't there isn't kept. While its role may not execute the functions (granted by
 // migrate.GrantDevice), there are no doors; it logs once what to grant.
 type DeviceStore struct {
@@ -34,6 +34,7 @@ type DeviceStore struct {
 
 	warned        atomic.Bool
 	membersWarned atomic.Bool
+	pathsWarned   atomic.Bool
 
 	mu      sync.Mutex
 	doors   map[key]kept
@@ -86,21 +87,22 @@ func (s *DeviceStore) warnNotGranted() {
 
 // EntryDoors returns the doors whose entry is entryClientID.
 func (s *DeviceStore) EntryDoors(ctx context.Context, entryClientID string) ([]doors.Door, error) {
-	return s.read(ctx, s.entries, entryClientID, "SELECT "+columns+" FROM device_entry_doors($1, $2)", true)
+	return s.read(ctx, s.entries, entryClientID, "device_entry_doors", true)
 }
 
 // Door returns the door id, nil when unknown.
 func (s *DeviceStore) Door(ctx context.Context, id string) (*doors.Door, error) {
-	list, err := s.read(ctx, s.doors, id, "SELECT "+columns+" FROM device_door($1, $2)", false)
+	list, err := s.read(ctx, s.doors, id, "device_door", false)
 	if err != nil || len(list) == 0 {
 		return nil, err
 	}
 	return &list[0], nil
 }
 
-// read returns what is kept in from of id, in the tenant of ctx, or what query finds, and keeps that (nothing found
-// only with keepEmpty: ids of doors come from the entry clients).
-func (s *DeviceStore) read(ctx context.Context, from map[key]kept, id, query string, keepEmpty bool) ([]doors.Door, error) {
+// read returns what is kept in from of id, in the tenant of ctx, or what the function finds, and keeps that (nothing
+// found only with keepEmpty: ids of doors come from the entry clients). The function is that of
+// DoorPathsDeviceFunctions, which has the doors of all entries, or without its grant the one of before.
+func (s *DeviceStore) read(ctx context.Context, from map[key]kept, id, function string, keepEmpty bool) ([]doors.Door, error) {
 	tid, err := postgres.TenantOf(ctx)
 	if err != nil {
 		return nil, err
@@ -113,7 +115,16 @@ func (s *DeviceStore) read(ctx context.Context, from map[key]kept, id, query str
 	if ok && !v.expired(began) {
 		return clone(v.doors), nil
 	}
-	list, err := selectDoors(ctx, s.db, tid, query, string(tid), id)
+	entries := keepEmpty
+	list, err := selectDoors(ctx, s.db, tid, "SELECT "+columns+", path FROM "+function+"_path($1, $2)", string(tid), id)
+	if notGranted(err) {
+		list, err = selectDoors(ctx, s.db, tid, "SELECT "+columns+" FROM "+function+"($1, $2)", string(tid), id)
+		if err == nil {
+			s.warnPathsNotGranted()
+		}
+	} else {
+		entries = false // it has them all
+	}
 	if notGranted(err) {
 		s.warnNotGranted()
 		return nil, nil
@@ -121,7 +132,7 @@ func (s *DeviceStore) read(ctx context.Context, from map[key]kept, id, query str
 	if err != nil {
 		return nil, err
 	}
-	if list, err = s.withMembers(ctx, tid, list, id, keepEmpty); err != nil {
+	if list, err = s.withMembers(ctx, tid, list, id, entries); err != nil {
 		return nil, err
 	}
 	if s.loaded != nil {
@@ -179,6 +190,14 @@ func (s *DeviceStore) warnMembersNotGranted() {
 		s.log.Infof("warning: this node serves each tunnel between devices with its first entry and exit device only: its " +
 			"database role may not read the others yet. Grant them with \"rportd migrate --grant-device-to ROLE\" of this " +
 			"release, then update every node (the upgrade notes of the Postgres docs)")
+	}
+}
+
+func (s *DeviceStore) warnPathsNotGranted() {
+	if s.pathsWarned.CompareAndSwap(false, true) {
+		s.log.Infof("warning: this node sends the connections of tunnels between devices through the server, and serves no " +
+			"tunnel that may only be direct: its database role may not read how they go yet. Run \"rportd migrate " +
+			"--grant-device-to ROLE\" of this release")
 	}
 }
 

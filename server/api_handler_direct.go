@@ -47,11 +47,13 @@ const (
 	directRateLimited = "rate_limited"
 	directUnavailable = "unavailable"
 	directOffline     = "offline"
+	directUpdate      = "update_needed"
 )
 
 // directAPI is nil without a store.
 type directAPI struct {
 	store                      directconn.Store
+	service                    *directconn.Service // sends devices their settings; nil: this process doesn't
 	networks, browsers, device *windowCounter
 	now                        func() time.Time
 }
@@ -64,7 +66,7 @@ func newDirectAPI(repos *Repositories) *directAPI {
 		browsers: newWindowCounter(directPerBrowser, time.Minute), device: newWindowCounter(directPerDevice, time.Minute)}
 }
 
-func (al *APIListener) addDirectRoutes(public, adminOnly *mux.Router) {
+func (al *APIListener) addDirectRoutes(public, secureAPI, adminOnly, clientDetails *mux.Router) {
 	if al.direct == nil {
 		return
 	}
@@ -72,6 +74,7 @@ func (al *APIListener) addDirectRoutes(public, adminOnly *mux.Router) {
 	public.HandleFunc(directRoute, al.handleDirectPreflight).Methods(http.MethodOptions)
 	adminOnly.HandleFunc("/organization/direct", al.handleGetDirect).Methods(http.MethodGet)
 	adminOnly.HandleFunc("/organization/direct", al.handlePutDirect).Methods(http.MethodPut)
+	al.addDirectDeviceRoutes(secureAPI, clientDetails)
 }
 
 // isDirectRequest: these have origins of their own and aren't in the access log.
@@ -185,11 +188,12 @@ func (al *APIListener) handleDirectConnect(w http.ResponseWriter, req *http.Requ
 	}
 	ctx, cancel := context.WithTimeout(ctx, directTimeout)
 	defer cancel()
+	in.Test = false // only this server says so (handlePostDirectTest)
 	answer, err := al.dispatcher.DirectOffer(ctx, claims.Device, in)
 	switch {
 	case err == nil:
 	case errors.Is(err, dispatch.ErrDirectUnsupported):
-		directError(w, http.StatusBadGateway, directUnavailable, "the device doesn't take direct connections")
+		directError(w, http.StatusBadGateway, directUpdate, "the device's Procy client is from before direct connections")
 		return
 	case errors.Is(err, dispatch.ErrClientNotConnected):
 		directError(w, http.StatusBadGateway, directOffline, "the device isn't connected")
@@ -207,9 +211,11 @@ func (al *APIListener) handleDirectConnect(w http.ResponseWriter, req *http.Requ
 type directSettingPayload struct {
 	directconn.Setting
 	// Path is where pages send their offers, below the address of this server.
-	Path      string     `json:"path"`
-	UpdatedAt *time.Time `json:"updated_at"`
-	UpdatedBy string     `json:"updated_by"`
+	Path string `json:"path"`
+	// STUNServers are what those pages need too, "host:port".
+	STUNServers []string   `json:"stun_servers"`
+	UpdatedAt   *time.Time `json:"updated_at"`
+	UpdatedBy   string     `json:"updated_by"`
 }
 
 func (al *APIListener) writeDirectSetting(w http.ResponseWriter, req *http.Request, st directconn.Setting) {
@@ -224,7 +230,7 @@ func (al *APIListener) writeDirectSetting(w http.ResponseWriter, req *http.Reque
 	if st.Origins == nil {
 		st.Origins = []string{}
 	}
-	p := directSettingPayload{Setting: st, UpdatedBy: st.UpdatedBy,
+	p := directSettingPayload{Setting: st, UpdatedBy: st.UpdatedBy, STUNServers: al.stunServers(),
 		Path: routes.AllRoutesPrefix + strings.Replace(directRoute, "{organization}", string(tid), 1)}
 	if !st.UpdatedAt.IsZero() {
 		p.UpdatedAt = &st.UpdatedAt
@@ -242,15 +248,31 @@ func (al *APIListener) handleGetDirect(w http.ResponseWriter, req *http.Request)
 	al.writeDirectSetting(w, req, st)
 }
 
-// handlePutDirect handles PUT /organization/direct {"keys": [{"id", "key"}], "origins": [...]} (administrators).
+// directSettingInput: without procy_path, it stays as it is.
+type directSettingInput struct {
+	directconn.Setting
+	ProcyPath *string `json:"procy_path"`
+}
+
+// handlePutDirect handles PUT /organization/direct {"keys": [{"id", "key"}], "origins": [...], "procy_path"}
+// (administrators).
 func (al *APIListener) handlePutDirect(w http.ResponseWriter, req *http.Request) {
 	ctx := req.Context()
-	var in directconn.Setting
+	var in directSettingInput
 	if err := parseRequestBody(http.MaxBytesReader(w, req.Body, maxDirectSetting), &in); err != nil {
 		al.jsonError(w, err)
 		return
 	}
-	st, err := directconn.Normalize(in)
+	old, err := al.direct.store.Get(ctx)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	in.Setting.ProcyPath = old.ProcyPath
+	if in.ProcyPath != nil {
+		in.Setting.ProcyPath = *in.ProcyPath
+	}
+	st, err := directconn.Normalize(in.Setting)
 	if err != nil {
 		al.jsonError(w, apierrors.APIError{HTTPStatus: http.StatusBadRequest, Message: err.Error()})
 		return
@@ -264,6 +286,8 @@ func (al *APIListener) handlePutDirect(w http.ResponseWriter, req *http.Request)
 		al.jsonError(w, err)
 		return
 	}
-	al.auditLog.Entry(auditlog.ApplicationOrganizationDirect, auditlog.ActionUpdate).WithHTTPRequest(req).WithRequest(st).Save()
+	al.auditLog.Entry(auditlog.ApplicationOrganizationDirect, auditlog.ActionUpdate).WithHTTPRequest(req).
+		WithRequest(map[string]directconn.Setting{"old": old, "new": st}).Save()
+	al.directChanged(ctx, "")
 	al.writeDirectSetting(w, req, st)
 }

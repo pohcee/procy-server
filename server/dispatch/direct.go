@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/pohcee/procy-server/share/comm"
 	"github.com/pohcee/procy-server/share/direct/introduce"
 )
@@ -19,6 +17,25 @@ var ErrDirectUnsupported = errors.New("the device doesn't take direct connection
 // DirectOffer sends direct_offer to a client connected here and returns its answer. Neither goes to the log: they have
 // a token and people's addresses.
 func (d *Local) DirectOffer(ctx context.Context, clientID string, offer introduce.OfferRequest) (*introduce.Answer, error) {
+	a, err := askDirect[introduce.Answer](ctx, d, clientID, introduce.RequestType, offer)
+	if err == nil && (a.Status < 200 || a.Status > 599 || len(a.Body) == 0) {
+		return nil, comm.NewClientError(errors.New("the device's answer can't be used"))
+	}
+	return a, err
+}
+
+// PutDirect sends put_direct to a client connected here and returns how its direct connections are then.
+func (d *Local) PutDirect(ctx context.Context, clientID string, s introduce.Settings) (*introduce.State, error) {
+	return askDirect[introduce.State](ctx, d, clientID, introduce.PutRequest, s)
+}
+
+// DirectCheck asks a client connected here how its direct connections are.
+func (d *Local) DirectCheck(ctx context.Context, clientID string) (*introduce.State, error) {
+	return askDirect[introduce.State](ctx, d, clientID, introduce.CheckRequest, struct{}{})
+}
+
+// askDirect sends a request about direct connections to a client connected here, if it takes them.
+func askDirect[A any](ctx context.Context, d *Local, clientID, request string, payload any) (*A, error) {
 	client, _, err := d.client(ctx, clientID)
 	if err != nil {
 		return nil, err
@@ -27,15 +44,33 @@ func (d *Local) DirectOffer(ctx context.Context, clientID string, offer introduc
 	if !ok {
 		return nil, ErrDirectUnsupported
 	}
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > introduce.MaxRequest {
+		return nil, comm.NewClientError(errors.New("the request is too large"))
+	}
 	// the SSH request takes no context: see PutStorage
 	type result struct {
-		answer *introduce.Answer
+		answer *A
 		err    error
 	}
 	done := make(chan result, 1)
 	go func() {
-		a, err := directOffer(conn, offer)
-		done <- result{a, err}
+		ok, reply, err := conn.SendRequest(request, true, b)
+		switch {
+		case err != nil:
+			done <- result{nil, fmt.Errorf("failed to send request: %w", err)}
+		case !ok:
+			done <- result{nil, comm.NewClientError(errors.New("the device refused the request"))}
+		default:
+			a := new(A)
+			if json.Unmarshal(reply, a) != nil {
+				a, err = nil, comm.NewClientError(errors.New("the device's answer can't be used"))
+			}
+			done <- result{a, err}
+		}
 	}()
 	select {
 	case r := <-done:
@@ -43,23 +78,4 @@ func (d *Local) DirectOffer(ctx context.Context, clientID string, offer introduc
 	case <-ctx.Done():
 		return nil, fmt.Errorf("the device didn't answer: %w", ctx.Err())
 	}
-}
-
-func directOffer(conn ssh.Conn, offer introduce.OfferRequest) (*introduce.Answer, error) {
-	b, err := json.Marshal(offer)
-	if err != nil {
-		return nil, err
-	}
-	if len(b) > introduce.MaxRequest {
-		return nil, comm.NewClientError(errors.New("the offers are too large"))
-	}
-	ok, reply, err := conn.SendRequest(introduce.RequestType, true, b)
-	if err != nil {
-		return nil, fmt.Errorf("failed to send request: %w", err)
-	}
-	var a introduce.Answer
-	if !ok || json.Unmarshal(reply, &a) != nil || a.Status < 200 || a.Status > 599 || len(a.Body) == 0 {
-		return nil, comm.NewClientError(errors.New("the device's answer can't be used"))
-	}
-	return &a, nil
 }
