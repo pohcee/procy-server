@@ -1,5 +1,5 @@
 // Runs in the browser's network: serves the page on localhost, starts Chrome and runs the scenarios.
-// node test/browser.mjs FOLDER-OF-SOCKETS SUMS.json SCENARIO...
+// node test/browser.mjs FOLDER-OF-SOCKETS SUMS.json SCENARIO...   STUN: servers, unless they are those of net.sh
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
@@ -48,7 +48,7 @@ for (const name of names) {
 		window.fp = await key(''); window.fp2 = await key('/dev2');
 		window.client = async (o = {}) => {
 			const c = new d.DirectClient({
-				stun: ${JSON.stringify(['stun:203.0.113.1:3478', ...(process.env.IPV6 ? ['stun:[2600:c::1]:3478'] : [])])}, connections: 4,
+				stun: ${JSON.stringify(process.env.STUN?.split(' ') ?? ['stun:203.0.113.1:3478', ...(process.env.IPV6 ? ['stun:[2600:c::1]:3478'] : [])])}, connections: 4,
 				authorize: async ({ fingerprint }) => { c.fp = fingerprint; return { url: '/v1/offer', token: 'x', device: window.fp }; },
 				...o,
 			});
