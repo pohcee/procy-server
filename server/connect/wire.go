@@ -95,7 +95,8 @@ type answer struct {
 	// resumable; procy offers resuming only then. ResumeOf: an attachment's stream (/ws/resume).
 	Resume   int    `json:"resume,omitempty"`
 	ResumeOf string `json:"resume_of,omitempty"`
-	// Direct (mode device): this server introduces the two ends to each other; an older one leaves it out.
+	// Direct: this server introduces the two ends to each other (mode device); an older one leaves it out. In mode server
+	// a direct connection isn't possible, and procy ends one that must be (Path) before it sends a byte.
 	Direct  *Direct `json:"direct,omitempty"`
 	Code    string  `json:"code,omitempty"`
 	Message string  `json:"message,omitempty"`

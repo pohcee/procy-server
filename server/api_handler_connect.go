@@ -353,7 +353,8 @@ type connectPreflight struct {
 	// Reason says why it isn't encrypted to the device (device_old, device_key_missing, node_old); "" when it is.
 	// Optional: a server before it leaves it out.
 	Reason string `json:"reason,omitempty"`
-	// Direct is the answer's of the connection, when it would be encrypted to the device.
+	// Direct is the answer's of the connection. A connection that isn't encrypted to the device can't be direct; its path
+	// still says whether the organization allows another.
 	Direct *connect.Direct `json:"direct,omitempty"`
 }
 
@@ -402,10 +403,10 @@ func (al *APIListener) handleConnectPreflight(w http.ResponseWriter, r *http.Req
 	version, key := client.GetConnectCapability()
 	p := connectPreflight{
 		Version: connect.Version, ClientID: client.GetID(), ClientName: client.GetName(), User: user.Username,
-		Online: client.IsConnected(),
+		Online: client.IsConnected(), Direct: al.connectDirect(r.Context()),
 	}
 	if version >= procysession.Version && key != "" {
-		p.Encrypted, p.DeviceKey, p.Direct = true, key, al.connectDirect(r.Context())
+		p.Encrypted, p.DeviceKey = true, key
 	} else if client.RefusesServer() {
 		// only a connection that the server could read is possible, and the device refuses those
 		al.connectError(w, connect.DeviceRefusal(client.GetName(), chshare.RefuseServer))
