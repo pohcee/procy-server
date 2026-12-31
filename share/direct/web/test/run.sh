@@ -2,6 +2,7 @@
 # test/run.sh SCENARIO...: runs scenarios of scenarios.mjs in the networks of net.sh (which has the settings), with a
 # real procy-direct, STUN server and Chrome. Needs nothing but unprivileged user namespaces. MAX_BROWSERS, BIG (bytes).
 # PROCY=1: with a Procy server on the internet and the Procy client on the devices, instead of procy-direct alone.
+# BROWSER=dev2: the browser is in the network of the devices.
 # PORT=1: the devices have a UDP port that natA may forward (FORWARD in net.sh).
 set -e
 cd "$(dirname "$0")/.."
@@ -60,5 +61,5 @@ unshare -Urnm test/net.sh bash -c '
 		ip netns exec $d "$T/lab" agent /run/$d.sock 127.0.0.1:8090 "$T/files" "$T/$d/program.json" 2>"$T/agent-$d.log" &
 	done
 	sleep 0.5
-	ip netns exec br node test/browser.mjs /run "$T/sums" "$@"; r=$?
+	ip netns exec ${BROWSER:-br} node test/browser.mjs /run "$T/sums" "$@"; r=$?
 	kill $(jobs -p); exit $r' x "$@"
