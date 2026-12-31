@@ -45,6 +45,25 @@ jobs:
           GOOS=darwin go vet ./...
           go test -race ./...
 
+      - name: Test the direct connections module
+        working-directory: share/direct
+        run: |
+          go vet ./...
+          GOOS=windows go vet ./...
+          GOOS=darwin go vet ./...
+          go test -race ./...
+
+      - name: Test our copy of pion/sctp
+        working-directory: third_party/sctp
+        run: go test ./...
+
+      - name: Build the browser's side of direct connections
+        working-directory: share/direct/web
+        run: |
+          npm ci
+          npm run check
+          npm run build
+
       # share/storage: wire types and the GCS client the server, rport and procy share; standard library only
       - name: Test the storage module
         working-directory: share/storage

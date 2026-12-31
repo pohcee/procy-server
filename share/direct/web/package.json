@@ -1,0 +1,21 @@
+{
+  "name": "@pohcee/procy-direct",
+  "version": "0.1.0",
+  "description": "Byte streams from a browser straight to one local port of a Procy device",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --format=esm --target=es2022 --outfile=dist/index.js && tsc --emitDeclarationOnly",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "esbuild": "^0.27.0",
+    "playwright-core": "^1.66.1",
+    "typescript": "^5.9.0"
+  }
+}

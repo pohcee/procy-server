@@ -15,6 +15,9 @@ jobs:
       - name: Test the storage module
         working-directory: share/storage
         run: go test -race ./...
+      - name: Test the direct connections module
+        working-directory: share/direct
+        run: go test ./...
       # The scripts that devices run, in the Windows PowerShell 5.1 they have
       - name: Scripts in Windows PowerShell
         run: go test -v -run "PowerShell" ./server/pairing/

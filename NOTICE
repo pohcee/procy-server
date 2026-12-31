@@ -20,3 +20,6 @@ The module in share/session (github.com/pohcee/procy-server/share/session) is
 written new for Procy and licensed under the Apache License, version 2.0
 (SPDX: Apache-2.0), so that other programs can use it; see
 share/session/LICENSE.
+
+The same goes for the module in share/direct
+(github.com/pohcee/procy-server/share/direct); see share/direct/LICENSE.

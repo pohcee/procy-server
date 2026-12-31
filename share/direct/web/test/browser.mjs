@@ -1,0 +1,87 @@
+// Runs in the browser's network: serves the page on localhost, starts Chrome and runs the scenarios.
+// node test/browser.mjs FOLDER-OF-SOCKETS SUMS.json SCENARIO...
+import http from 'node:http';
+import { readFileSync } from 'node:fs';
+import { chromium } from 'playwright-core';
+
+const [sockets, sumsFile, ...names] = process.argv.slice(2);
+const sums = JSON.parse(readFileSync(sumsFile, 'utf8'));
+const dist = new URL('../dist/index.js', import.meta.url);
+
+export function device(method, path, body, name = 'dev') {
+	return new Promise((resolve, reject) => {
+		const req = http.request({ socketPath: `${sockets}/${name}.sock`, method, path, headers: { 'Content-Type': 'application/json' } }, (res) => {
+			let s = '';
+			res.on('data', (d) => { s += d; });
+			res.on('end', () => resolve({ status: res.statusCode, body: s }));
+		});
+		req.on('error', reject);
+		req.end(body && JSON.stringify(body));
+	});
+}
+
+const server = http.createServer(async (req, res) => {
+	const file = { '/': ['text/html', '<!doctype html><title>test</title>'], '/index.js': ['text/javascript', readFileSync(dist)],
+		'/md5.js': ['text/javascript', readFileSync(new URL('./md5.js', import.meta.url))],
+		'/worker.js': ['text/javascript', readFileSync(new URL('./worker.js', import.meta.url))] }[req.url];
+	if (file) return res.writeHead(200, { 'Content-Type': file[0] }).end(file[1]);
+	let s = '';
+	for await (const d of req) s += d;
+	const [, name, path] = req.url.match(/^\/(dev2)(\/.*)$/) ?? [, 'dev', req.url];
+	const r = await device(req.method, path, s && JSON.parse(s), name);
+	res.writeHead(r.status, { 'Content-Type': 'application/json' }).end(r.body);
+}).listen(0, '127.0.0.1');
+await new Promise((r) => server.on('listening', r));
+
+const browser = await chromium.launch({ executablePath: process.env.CHROME ?? '/usr/bin/google-chrome', args: ['--no-sandbox'] });
+const { scenarios } = await import('./scenarios.mjs');
+let bad = 0;
+for (const name of names) {
+	const page = await (await browser.newContext()).newPage();
+	page.on('pageerror', (e) => console.log('  page error:', e.message));
+	page.on('console', (m) => console.log('  page:', m.text()));
+	await page.goto(`http://127.0.0.1:${server.address().port}/`);
+	await page.addScriptTag({ type: 'module', content: `
+		import * as d from '/index.js'; import { MD5 } from '/md5.js';
+		Object.assign(window, d, { MD5 });
+		const key = async (at) => (await (await fetch(at + '/v1/identity')).json()).fingerprint;
+		window.fp = await key(''); window.fp2 = await key('/dev2');
+		window.client = async (o = {}) => {
+			const c = new d.DirectClient({
+				stun: ${JSON.stringify(['stun:203.0.113.1:3478', ...(process.env.IPV6 ? ['stun:[2600:c::1]:3478'] : [])])}, connections: 4,
+				authorize: async ({ fingerprint }) => { c.fp = fingerprint; return { url: '/v1/offer', token: 'x', device: window.fp }; },
+				...o,
+			});
+			await c.connect();
+			return c;
+		};
+		window.ask = (c, op, o = {}) => JSON.stringify({ op, fp: c.fp, ...o });
+		window.enc = (s) => new TextEncoder().encode(s);
+		window.start = async (c, op, o = {}, open = {}) => {
+			const s = c.open(open), w = s.writable.getWriter();
+			await w.write(enc(ask(c, op, o) + '\\n'));
+			return { s, w };
+		};
+		window.read = async (r, onData) => {
+			const h = new MD5(); let n = 0;
+			for await (const b of r) { h.update(b); n += b.length; await onData?.(n, b); }
+			return { md5: h.hex(), n };
+		};
+		window.file = async (c, id, onData, open) => { const { s, w } = await start(c, 'file', { id }, open); void w.close(); return read(s.readable, onData); };
+		window.code = (p) => p.then((x) => 'ok ' + JSON.stringify(x), (e) => e.code ?? String(e));
+		window.sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+		window.up = true;` });
+	await page.waitForFunction(() => window.up);
+	const started = Date.now();
+	try {
+		const out = await Promise.race([scenarios[name]({ page, sums, device }), new Promise((_, r) => setTimeout(() => r(new Error('took too long')), 280_000))]);
+		console.log(`ok    ${name} (${Date.now() - started} ms) ${out ? JSON.stringify(out) : ''}`);
+	} catch (e) {
+		bad++;
+		console.log(`FAIL  ${name}: ${e.stack}`);
+	}
+	await page.context().close();
+}
+await browser.close();
+server.close();
+process.exit(bad ? 1 : 0);
