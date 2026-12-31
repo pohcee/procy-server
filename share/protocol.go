@@ -69,6 +69,11 @@ type ConnectionRequest struct {
 	// 32 bytes, from <data_dir>/storage.key; "" with StorageVersion 0.
 	SecretsKey string `json:",omitempty"`
 
+	// DirectVersion is introduce.DeviceVersion (share/direct/introduce) when the client's [direct] is on and can be used;
+	// else 0 (every client before it). The server sends direct_offer only to a client with 1 or more. Omitted when 0, so a
+	// client without it sends the request of before.
+	DirectVersion int `json:",omitempty"`
+
 	// SettingsVersion is devicesettings.Version when the client takes settings from the server, devicesettings.Refused
 	// when it refuses them ([client] settings_from_server = false); 0 for every client before it. The server sends
 	// put_settings only to a client with 1 or more (share/devicesettings/PROTOCOL.md).

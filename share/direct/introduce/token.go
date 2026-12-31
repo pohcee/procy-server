@@ -1,4 +1,4 @@
-package direct
+package introduce
 
 import (
 	"crypto/ed25519"
@@ -37,7 +37,7 @@ func ParseKeys(in map[string]string) (Keys, error) {
 	return out, nil
 }
 
-// Claims are what this package reads of a token. It may have others, for the program on the device.
+// Claims are what Procy reads of a token. It may have others, for the program on the device.
 type Claims struct {
 	Audience string `json:"aud"`
 	// Device is the ID of the one device that the token is for.

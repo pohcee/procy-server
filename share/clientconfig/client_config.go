@@ -31,6 +31,9 @@ type Config struct {
 	// Storage is [storage]: copies to cloud storage and cloud drives (share/storage). Omitted when zero, so a Config
 	// made in code, and a client from before, sends the configuration of before; it holds paths and names, no secret.
 	Storage StorageConfig `json:"storage,omitzero" mapstructure:"storage"`
+	// Direct is [direct]: direct connections from web pages to one local port (share/direct). Never sent: it has the site's
+	// addresses, and the connection request says as DirectVersion that it is on.
+	Direct DirectConfig `json:"-" mapstructure:"direct"`
 	// Connections is [connections]: what this client refuses (share/session/PROTOCOL.md section 9). Never sent as
 	// configuration: the connection request carries it as Refuses, and only when something is refused.
 	Connections ConnectionsConfig `json:"-" mapstructure:"connections"`

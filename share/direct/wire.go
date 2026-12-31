@@ -17,8 +17,6 @@ const (
 	Window = 1 << 20
 	// MaxWindow is the most that the device sends of a stream before the browser has read it, whatever it was allowed.
 	MaxWindow = 16 << 20
-	// MaxLinks is how many connections one browser may open for a session.
-	MaxLinks = 8
 	// MaxStreams is how many streams a session may have open.
 	MaxStreams = 64
 

@@ -29,6 +29,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/net/proxy"
 
+	clientdirect "github.com/pohcee/procy-server/client/direct"
 	clientdoors "github.com/pohcee/procy-server/client/doors"
 	"github.com/pohcee/procy-server/client/monitoring"
 	clientstorage "github.com/pohcee/procy-server/client/storage"
@@ -38,6 +39,7 @@ import (
 	"github.com/pohcee/procy-server/share/clientconfig"
 	"github.com/pohcee/procy-server/share/comm"
 	"github.com/pohcee/procy-server/share/devicesettings"
+	"github.com/pohcee/procy-server/share/direct/introduce"
 	"github.com/pohcee/procy-server/share/doors"
 	"github.com/pohcee/procy-server/share/files"
 	"github.com/pohcee/procy-server/share/logger"
@@ -87,6 +89,8 @@ type Client struct {
 	storage            *clientstorage.Manager    // nil without [storage] enabled or without a secrets key
 	secretsKey         *clientstorage.SecretsKey // nil when storage is off
 	storageClose       sync.Once
+	direct             *clientdirect.Manager // nil without direct connections
+	directClose        sync.Once
 	// remotesIgnoredOnce logs once that [connections] accept_from_server = false ignores the own remotes
 	remotesIgnoredOnce sync.Once
 
@@ -191,6 +195,7 @@ func NewClient(config *ClientConfigHolder, filesAPI files.FileAPI) (*Client, err
 		})
 	}
 	client.setupStorage()
+	client.setupDirect()
 	return client, nil
 }
 
@@ -204,6 +209,7 @@ func (c *Client) Run(ctx context.Context) (err error) {
 	c.stopHealth()
 	c.closeResume()
 	c.closeStorage()
+	c.closeDirect()
 
 	if err != nil {
 		return err
@@ -815,7 +821,9 @@ func (c *Client) handleSSHRequests(ctx context.Context, sshClientConn *sshClient
 
 	for r := range sshClientConn.Requests {
 		c.Logger.Debugf("handling request: %s", r.Type)
-		c.Logger.Debugf("payload: %v", string(r.Payload))
+		if r.Type != introduce.RequestType { // it has a token and people's addresses
+			c.Logger.Debugf("payload: %v", string(r.Payload))
+		}
 		var err error
 		var resp interface{}
 		switch r.Type {
@@ -868,6 +876,14 @@ func (c *Client) handleSSHRequests(ctx context.Context, sshClientConn *sshClient
 			// keeps the puts in the order they came.
 			seq := c.nextPutSeq()
 			go c.handlePutStorage(r, sshClientConn.Connection, seq)
+			continue
+		case introduce.RequestType:
+			if c.direct == nil {
+				c.Debugf("Unknown request: %q", r.Type)
+				comm.ReplyError(c.Logger, r, errors.New("unknown request"))
+				continue
+			}
+			go c.handleDirectOffer(ctx, r)
 			continue
 		case session.DropRequest:
 			if c.resume.streams == nil {
@@ -984,6 +1000,7 @@ func (c *Client) Close() error {
 	c.stopHealth()
 	c.closeResume()
 	c.closeStorage()
+	c.closeDirect()
 	c.watchdog.Close()
 	return c.CloseConnection()
 }
@@ -1154,6 +1171,7 @@ func (c *Client) connectionRequest(ctx context.Context) (*chshare.ConnectionRequ
 	connReq.DoorsVersion = clientdoors.Reported(c.configHolder.Doors, connReq.ConnectVersion)
 	connReq.ResumeVersion = c.resumeVersion(connReq.ConnectVersion)
 	connReq.StorageVersion, connReq.SecretsKey = c.storageVersion()
+	connReq.DirectVersion = c.directVersion()
 	connReq.SettingsVersion = devicesettings.Refused
 	if c.configHolder.Client.SettingsFromServer {
 		connReq.SettingsVersion = devicesettings.Version

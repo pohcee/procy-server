@@ -115,12 +115,6 @@ func (i *Identity) Fingerprint() string {
 	return strings.Join(parts, ":")
 }
 
-// NormalFingerprint is a SHA-256 fingerprint as this package writes it, "AB:CD:…", also from "sha-256 ab:cd:…" as in SDP.
-func NormalFingerprint(s string) string {
-	s, _ = cutPrefixFold(strings.TrimSpace(s), "sha-256 ")
-	return strings.ToUpper(strings.TrimSpace(s))
-}
-
 func (i *Identity) certificate() webrtc.Certificate {
 	return webrtc.CertificateFromX509(i.key, i.cert)
 }

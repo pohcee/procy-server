@@ -9,21 +9,9 @@ import (
 	"net"
 	"net/http"
 	"strings"
+
+	"github.com/pohcee/procy-server/share/direct/introduce"
 )
-
-const maxOffer = 512 << 10
-
-// OfferRequest is the body of POST /v1/offer.
-type OfferRequest struct {
-	Token  string   `json:"token"`
-	Offers []string `json:"offers"`
-}
-
-// OfferResponse is its answer.
-type OfferResponse struct {
-	Connection string   `json:"connection"`
-	Answers    []string `json:"answers"`
-}
 
 // MinSecret is the least length of the secret that the programs on the device share.
 const MinSecret = 32
@@ -42,7 +30,7 @@ const MinSecret = 32
 func (s *Service) API() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/offer", func(w http.ResponseWriter, r *http.Request) {
-		var req OfferRequest
+		var req introduce.OfferRequest
 		if !readJSON(w, r, &req) {
 			return
 		}
@@ -51,7 +39,7 @@ func (s *Service) API() http.Handler {
 			writeError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, OfferResponse{id, answers})
+		writeJSON(w, http.StatusOK, introduce.OfferResponse{Connection: id, Answers: answers})
 	})
 	mux.HandleFunc("GET /v1/identity", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"fingerprint": s.Fingerprint()})
@@ -89,7 +77,7 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 		writeError(w, &Error{CodeBadRequest, "send application/json"})
 		return false
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxOffer)).Decode(v); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, introduce.MaxRequest)).Decode(v); err != nil {
 		writeError(w, &Error{CodeBadRequest, "the request can't be read"})
 		return false
 	}

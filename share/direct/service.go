@@ -16,6 +16,8 @@ import (
 	"github.com/pion/ice/v4"
 	"github.com/pion/logging"
 	"github.com/pion/webrtc/v4"
+
+	"github.com/pohcee/procy-server/share/direct/introduce"
 )
 
 // Defaults of Config.
@@ -132,10 +134,10 @@ func (s *Service) Fingerprint() string { return s.cfg.Identity.Fingerprint() }
 // Answer answers the offers (SDP) of one browser, one connection each, all made with the same key. The session it returns
 // the ID of goes on by itself.
 func (s *Service) Answer(ctx context.Context, token string, offers []string) (answers []string, id string, err error) {
-	if len(offers) == 0 || len(offers) > MaxLinks {
-		return nil, "", &Error{CodeBadRequest, fmt.Sprintf("from 1 to %d offers", MaxLinks)}
+	if len(offers) == 0 || len(offers) > introduce.MaxOffers {
+		return nil, "", &Error{CodeBadRequest, fmt.Sprintf("from 1 to %d offers", introduce.MaxOffers)}
 	}
-	fp, err := OfferFingerprint(offers)
+	fp, err := introduce.OfferFingerprint(offers)
 	if err != nil {
 		return nil, "", &Error{CodeBadRequest, err.Error()}
 	}
@@ -289,40 +291,6 @@ func newID() string {
 	b := make([]byte, 12)
 	_, _ = rand.Read(b) // never fails
 	return hex.EncodeToString(b)
-}
-
-// OfferFingerprint is the one fingerprint in the offers. Offers with several keys are refused: a token could be bound
-// to another one than a connection uses.
-func OfferFingerprint(offers []string) (string, error) {
-	fp := ""
-	for _, sdp := range offers {
-		found := false
-		for line := range strings.Lines(sdp) {
-			v, ok := cutPrefixFold(strings.TrimSpace(line), "a=fingerprint:")
-			if !ok {
-				continue
-			}
-			if v, ok = cutPrefixFold(v, "sha-256 "); !ok {
-				return "", errors.New("the offer's key fingerprint isn't SHA-256")
-			}
-			v = NormalFingerprint(v)
-			if fp != "" && fp != v {
-				return "", errors.New("the offers have more than one key")
-			}
-			fp, found = v, true
-		}
-		if !found {
-			return "", errors.New("the offer has no key fingerprint")
-		}
-	}
-	return fp, nil
-}
-
-func cutPrefixFold(s, prefix string) (string, bool) {
-	if len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix) {
-		return s[len(prefix):], true
-	}
-	return s, false
 }
 
 func loopbackAddr(hostport string) bool {

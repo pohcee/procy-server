@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"github.com/pion/webrtc/v4"
+
+	"github.com/pohcee/procy-server/share/direct/introduce"
 )
 
 const testSecret = "0123456789abcdef0123456789abcdef"
@@ -221,7 +223,7 @@ func TestStream(t *testing.T) {
 	st.wait(t, func(m message) bool { return m.More == Window })
 
 	p := <-seen
-	want, _ := OfferFingerprint([]string{b.offer})
+	want, _ := introduce.OfferFingerprint([]string{b.offer})
 	if p.V != Version || p.Secret != testSecret || p.Connection != id || p.Fingerprint != want {
 		t.Fatalf("preamble %+v", p)
 	}
@@ -327,7 +329,7 @@ func TestAnswerRefuses(t *testing.T) {
 	other := strings.Replace(b.offer, "a=fingerprint:sha-256 ", "a=fingerprint:sha-256 00:", 1)
 	s := newService(t, func(c *Config) { c.MaxSessions = 1 })
 	for name, offers := range map[string][]string{
-		"none": {}, "too many": make([]string, MaxLinks+1), "no key": {"v=0\r\n"}, "two keys": {b.offer, other},
+		"none": {}, "too many": make([]string, introduce.MaxOffers+1), "no key": {"v=0\r\n"}, "two keys": {b.offer, other},
 		"sha-1": {strings.ReplaceAll(b.offer, "sha-256", "sha-1")},
 	} {
 		if c := code(s, offers...); c != CodeBadRequest {
@@ -340,7 +342,7 @@ func TestAnswerRefuses(t *testing.T) {
 	}
 	picky := newService(t, func(c *Config) {
 		c.CheckToken = func(token, fp string) error {
-			if want, _ := OfferFingerprint([]string{b.offer}); token != "tok" || fp != want {
+			if want, _ := introduce.OfferFingerprint([]string{b.offer}); token != "tok" || fp != want {
 				t.Errorf("checked %q %q", token, fp)
 			}
 			return errors.New("no")
@@ -431,7 +433,7 @@ func TestAPI(t *testing.T) {
 		t.Error(m)
 	}
 	b := newBrowser(t)
-	body, _ := json.Marshal(OfferRequest{Offers: []string{b.offer}})
+	body, _ := json.Marshal(introduce.OfferRequest{Offers: []string{b.offer}})
 	st, m := do("POST", "/v1/offer", string(body), nil)
 	if st != 200 || m["connection"] == "" {
 		t.Fatal(st, m)

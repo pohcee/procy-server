@@ -44,6 +44,10 @@ func (c *ClientConfigHolder) ParseAndValidate(skipScriptsDirValidation bool) err
 		// Cloud storage is off, and the client says why; everything else works.
 		c.Storage = clientconfig.StorageConfig{Error: err.Error()}
 	}
+	if err := c.Direct.Validate(); err != nil {
+		// Direct connections are off, and the client says why; everything else works.
+		c.Direct = clientconfig.DirectConfig{Error: err.Error()}
+	}
 	if err := c.parseHeaders(); err != nil {
 		return err
 	}
