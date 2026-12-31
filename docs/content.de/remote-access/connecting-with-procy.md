@@ -2,7 +2,7 @@
 title: "Mit procy verbinden: SSH, Remotedesktop und Port-Weiterleitung"
 weight: 9
 slug: connecting-with-procy
-source_hash: 5df833705cfd6e45d75c5c52bd65c2b5c6b0b8910d1ce9ae433e27ba362095a5
+source_hash: 77f74794d85844e8404d82670db4eedfdbec6b97c287a59b87b10e8afac974e2
 ---
 {{< toc >}}
 
@@ -82,7 +82,7 @@ procy rdp office-pc
 
 ## Direkt zum Gerät {#straight-to-the-device}
 
-Normalerweise gehen die Daten über den Procy-Server, bis zum Gerät verschlüsselt. Sie können auch direkt von Ihrem Computer zum Gerät gehen, ohne den Server dazwischen, mit denselben Schlüsseln verschlüsselt. Das ist oft schneller, vor allem bei großen Kopien, und zählt nicht als Datenverkehr Ihrer Organisation:
+Normalerweise gehen die Daten über den Procy-Server, bis zum Gerät verschlüsselt. Sie können auch direkt von Ihrem Computer zum Gerät gehen, ohne den Server dazwischen, mit denselben Schlüsseln verschlüsselt. Sie zählen dann nicht als Datenverkehr Ihrer Organisation:
 
 ```shell
 procy scp --path direct-first backup.tar web-01:/srv/

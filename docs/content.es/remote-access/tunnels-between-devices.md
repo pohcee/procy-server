@@ -2,7 +2,7 @@
 title: "Túneles entre dispositivos"
 weight: 11
 slug: tunnels-between-devices
-source_hash: 16e87d839d4aad681313a2852186851cfa7b4e728fe884dbe9b1f55e28832263
+source_hash: 4574d1d833b59356380e19ee58b56535ddd598f69833eecc7835e4f472a8c399
 ---
 {{< toc >}}
 
@@ -194,7 +194,7 @@ públicos](/docs/hosted/organizations/#public-ports) desactivados.
 ## Camino de los datos {#how-the-data-goes}
 
 Los datos de un túnel pueden ir directamente del dispositivo de entrada al dispositivo de salida, sin el servidor de Procy en
-medio. Suele ser más rápido, y no cuenta como tráfico de tu organización. Elígelo en el formulario del túnel:
+medio. Entonces no cuentan como tráfico de tu organización. Elígelo en el formulario del túnel:
 
 | Opción | Qué hace |
 | --- | --- |

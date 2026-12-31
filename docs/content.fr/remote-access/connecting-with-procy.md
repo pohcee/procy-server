@@ -2,7 +2,7 @@
 title: "Se connecter avec procy : SSH, RDP et redirection de ports"
 weight: 9
 slug: connecting-with-procy
-source_hash: 5df833705cfd6e45d75c5c52bd65c2b5c6b0b8910d1ce9ae433e27ba362095a5
+source_hash: 77f74794d85844e8404d82670db4eedfdbec6b97c287a59b87b10e8afac974e2
 ---
 {{< toc >}}
 
@@ -82,7 +82,7 @@ procy rdp office-pc
 
 ## Directement vers l’appareil {#straight-to-the-device}
 
-Normalement, les données passent par le serveur Procy, chiffrées jusqu’à l’appareil. Elles peuvent aussi aller directement de votre ordinateur à l’appareil, sans le serveur entre les deux, chiffrées avec les mêmes clés. C’est souvent plus rapide, surtout pour les grosses copies, et cela ne compte pas comme trafic de votre organisation :
+Normalement, les données passent par le serveur Procy, chiffrées jusqu’à l’appareil. Elles peuvent aussi aller directement de votre ordinateur à l’appareil, sans le serveur entre les deux, chiffrées avec les mêmes clés. Elles ne comptent alors pas comme trafic de votre organisation :
 
 ```shell
 procy scp --path direct-first backup.tar web-01:/srv/

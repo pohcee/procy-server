@@ -2,7 +2,7 @@
 title: "Tunnels entre appareils : relier deux sites sans VPN"
 weight: 11
 slug: tunnels-between-devices
-source_hash: 16e87d839d4aad681313a2852186851cfa7b4e728fe884dbe9b1f55e28832263
+source_hash: 4574d1d833b59356380e19ee58b56535ddd598f69833eecc7835e4f472a8c399
 ---
 {{< toc >}}
 
@@ -155,7 +155,7 @@ L’appareil de sortie n’a besoin d’aucun port ouvert, pas plus que le serve
 
 ## Chemin des données {#how-the-data-goes}
 
-Les données d’un tunnel peuvent aller directement de l’appareil d’entrée à l’appareil de sortie, sans le serveur Procy entre les deux. C’est souvent plus rapide, et cela ne compte pas comme trafic de votre organisation. Choisissez-le dans le formulaire du tunnel :
+Les données d’un tunnel peuvent aller directement de l’appareil d’entrée à l’appareil de sortie, sans le serveur Procy entre les deux. Elles ne comptent alors pas comme trafic de votre organisation. Choisissez-le dans le formulaire du tunnel :
 
 | Choix | Effet |
 | --- | --- |

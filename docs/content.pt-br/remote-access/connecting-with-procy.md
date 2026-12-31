@@ -2,7 +2,7 @@
 title: "Conectar-se com o procy: SSH, RDP e encaminhamento de portas"
 weight: 9
 slug: connecting-with-procy
-source_hash: 5df833705cfd6e45d75c5c52bd65c2b5c6b0b8910d1ce9ae433e27ba362095a5
+source_hash: 77f74794d85844e8404d82670db4eedfdbec6b97c287a59b87b10e8afac974e2
 ---
 {{< toc >}}
 
@@ -82,7 +82,7 @@ O `procy rdp` escuta em uma porta local livre, abre nela o seu aplicativo de ár
 
 ## Direto para o dispositivo {#straight-to-the-device}
 
-Normalmente os dados passam pelo servidor Procy, criptografados até o dispositivo. Eles também podem ir direto do seu computador para o dispositivo, sem o servidor no meio, criptografados com as mesmas chaves. Muitas vezes isso é mais rápido, principalmente em cópias grandes, e não conta como tráfego da sua organização:
+Normalmente os dados passam pelo servidor Procy, criptografados até o dispositivo. Eles também podem ir direto do seu computador para o dispositivo, sem o servidor no meio, criptografados com as mesmas chaves. Nesse caso, eles não contam como tráfego da sua organização:
 
 ```shell
 procy scp --path direct-first backup.tar web-01:/srv/

@@ -97,7 +97,7 @@ to add it (Settings → System → Optional features → OpenSSH Client).
 ## Straight to the device
 
 Normally the data goes through the Procy server, encrypted to the device. It can also go straight from your computer to the
-device, without the server in between, encrypted with the same keys. That is often faster, above all for large copies, and it
+device, without the server in between, encrypted with the same keys. It then
 doesn't count as traffic of your organization:
 
 ```shell

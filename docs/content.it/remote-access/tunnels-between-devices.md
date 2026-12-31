@@ -2,7 +2,7 @@
 title: "Tunnel tra dispositivi"
 weight: 11
 slug: tunnels-between-devices
-source_hash: 16e87d839d4aad681313a2852186851cfa7b4e728fe884dbe9b1f55e28832263
+source_hash: 4574d1d833b59356380e19ee58b56535ddd598f69833eecc7835e4f472a8c399
 ---
 {{< toc >}}
 
@@ -155,7 +155,7 @@ Il dispositivo di uscita non ha bisogno di porte aperte, e nemmeno il server Pro
 
 ## Percorso dei dati {#how-the-data-goes}
 
-I dati di un tunnel possono andare direttamente dal dispositivo di ingresso al dispositivo di uscita, senza il server Procy in mezzo. Spesso è più veloce, e non conta come traffico della tua organizzazione. Sceglilo nel modulo del tunnel:
+I dati di un tunnel possono andare direttamente dal dispositivo di ingresso al dispositivo di uscita, senza il server Procy in mezzo. In questo caso non contano come traffico della tua organizzazione. Sceglilo nel modulo del tunnel:
 
 | Scelta | Cosa fa |
 | --- | --- |

@@ -190,8 +190,8 @@ organization has [public ports](/docs/hosted/organizations/#public-ports) off.
 
 ## How the data goes
 
-The data of a tunnel can go straight from the entry device to the exit device, without the Procy server in between. That is
-often faster, and it doesn't count as traffic of your organization. Choose it in the tunnel's form:
+The data of a tunnel can go straight from the entry device to the exit device, without the Procy server in between. It then
+doesn't count as traffic of your organization. Choose it in the tunnel's form:
 
 | Choice | What it does |
 | --- | --- |

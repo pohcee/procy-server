@@ -2,7 +2,7 @@
 title: "Conectarse con procy"
 weight: 9
 slug: connecting-with-procy
-source_hash: 5df833705cfd6e45d75c5c52bd65c2b5c6b0b8910d1ce9ae433e27ba362095a5
+source_hash: 77f74794d85844e8404d82670db4eedfdbec6b97c287a59b87b10e8afac974e2
 ---
 {{< toc >}}
 
@@ -99,8 +99,8 @@ cómo añadirlo (Configuración → Sistema → Características opcionales → 
 ## Directamente al dispositivo {#straight-to-the-device}
 
 Normalmente los datos pasan por el servidor de Procy, cifrados hasta el dispositivo. También pueden ir directamente de tu equipo
-al dispositivo, sin el servidor en medio, cifrados con las mismas claves. Suele ser más rápido, sobre todo en copias grandes, y no
-cuenta como tráfico de tu organización:
+al dispositivo, sin el servidor en medio, cifrados con las mismas claves. Entonces no
+cuentan como tráfico de tu organización:
 
 ```shell
 procy scp --path direct-first backup.tar web-01:/srv/

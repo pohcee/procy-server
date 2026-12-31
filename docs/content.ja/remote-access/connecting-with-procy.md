@@ -2,7 +2,7 @@
 title: "procyコマンドでデバイスに接続する（SSH・リモートデスクトップ・ポート転送）"
 weight: 9
 slug: connecting-with-procy
-source_hash: 5df833705cfd6e45d75c5c52bd65c2b5c6b0b8910d1ce9ae433e27ba362095a5
+source_hash: 77f74794d85844e8404d82670db4eedfdbec6b97c287a59b87b10e8afac974e2
 ---
 {{< toc >}}
 
@@ -82,7 +82,7 @@ procy rdp office-pc
 
 ## デバイスへ直接 {#straight-to-the-device}
 
-通常、データはデバイスまで暗号化された状態でProcyサーバーを経由します。データをサーバーを介さずに、お使いのコンピューターからデバイスへ直接送ることもできます。暗号化には同じ鍵を使います。多くの場合、特に大きなコピーでは速くなり、組織の転送量にも含まれません。
+通常、データはデバイスまで暗号化された状態でProcyサーバーを経由します。データをサーバーを介さずに、お使いのコンピューターからデバイスへ直接送ることもできます。暗号化には同じ鍵を使います。その場合、組織の転送量には含まれません。
 
 ```shell
 procy scp --path direct-first backup.tar web-01:/srv/

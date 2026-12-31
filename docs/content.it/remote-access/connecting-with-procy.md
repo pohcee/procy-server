@@ -2,7 +2,7 @@
 title: "Connettersi con procy"
 weight: 9
 slug: connecting-with-procy
-source_hash: 5df833705cfd6e45d75c5c52bd65c2b5c6b0b8910d1ce9ae433e27ba362095a5
+source_hash: 77f74794d85844e8404d82670db4eedfdbec6b97c287a59b87b10e8afac974e2
 ---
 {{< toc >}}
 
@@ -82,7 +82,7 @@ procy rdp office-pc
 
 ## Direttamente al dispositivo {#straight-to-the-device}
 
-Di solito i dati passano dal server Procy, cifrati fino al dispositivo. Possono anche andare direttamente dal tuo computer al dispositivo, senza il server in mezzo, cifrati con le stesse chiavi. Spesso è più veloce, soprattutto per le copie di grandi dimensioni, e non conta come traffico della tua organizzazione:
+Di solito i dati passano dal server Procy, cifrati fino al dispositivo. Possono anche andare direttamente dal tuo computer al dispositivo, senza il server in mezzo, cifrati con le stesse chiavi. In questo caso non contano come traffico della tua organizzazione:
 
 ```shell
 procy scp --path direct-first backup.tar web-01:/srv/

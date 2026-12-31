@@ -2,7 +2,7 @@
 title: "デバイス間トンネル（拠点間をVPNなしでTCP接続）"
 weight: 11
 slug: tunnels-between-devices
-source_hash: 16e87d839d4aad681313a2852186851cfa7b4e728fe884dbe9b1f55e28832263
+source_hash: 4574d1d833b59356380e19ee58b56535ddd598f69833eecc7835e4f472a8c399
 ---
 {{< toc >}}
 
@@ -155,7 +155,7 @@ AmbientCapabilities=CAP_NET_BIND_SERVICE
 
 ## データの経路 {#how-the-data-goes}
 
-トンネルのデータは、Procyサーバーを介さずに、入口デバイスから出口デバイスへ直接送ることができます。多くの場合そのほうが速く、組織の転送量にも含まれません。トンネルのフォームで選びます。
+トンネルのデータは、Procyサーバーを介さずに、入口デバイスから出口デバイスへ直接送ることができます。その場合、組織の転送量には含まれません。トンネルのフォームで選びます。
 
 | 選択肢 | 動作 |
 | --- | --- |
