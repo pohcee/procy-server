@@ -21,10 +21,18 @@ import (
 	"github.com/pohcee/procy-server/share/session"
 )
 
-const childEnv = "DIRECT_TEST_CHILD"
+const (
+	childEnv  = "DIRECT_TEST_CHILD"
+	childSays = "DIRECT_TEST_CHILD_SAYS"
+)
 
 func TestMain(m *testing.M) {
 	if os.Getenv(childEnv) != "" {
+		says := os.Getenv(childSays)
+		_, _ = os.Stderr.WriteString(says)
+		if strings.Contains(says, "panic") {
+			os.Exit(2)
+		}
 		os.Exit(Child())
 	}
 	os.Exit(m.Run())
@@ -102,6 +110,38 @@ func TestProcess(t *testing.T) {
 	assert.Zero(t, m.process())
 	assert.Equal(t, sharedirect.CodeUnavailable, code(t, offer()))
 	assert.Equal(t, http.StatusBadGateway, offer().Status)
+}
+
+func TestWhyItEnded(t *testing.T) {
+	set := introduce.Settings{Target: "127.0.0.1:9", Keys: map[string]string{"a": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}}
+	start := func(says string) (m *Manager, reason func() string) {
+		var out logtest.Log
+		m, err := newManager("device-1", t.TempDir(), logger.NewLogger("direct", out.Output(), logger.LogLevelDebug), os.Args[0], nil,
+			[]string{childEnv + "=1", childSays + "=" + says})
+		require.NoError(t, err)
+		t.Cleanup(m.Close)
+		return m, func() string {
+			var s string
+			require.Eventually(t, func() bool {
+				var ok bool
+				_, s, ok = strings.Cut(out.String(), "direct connections stopped (")
+				s, _, _ = strings.Cut(s, "), starting again")
+				return ok
+			}, 10*time.Second, time.Millisecond)
+			return s
+		}
+	}
+
+	// killed: what it said before isn't the reason
+	m, reason := start("level=INFO msg=\"session made\"\n")
+	require.Equal(t, introduce.StateReady, m.Apply(t.Context(), set).State)
+	kill(t, m)
+	assert.NotContains(t, reason(), "msg=")
+
+	// it says why itself
+	m, reason = start("level=INFO msg=\"session made\"\npanic: no\n")
+	go m.Apply(t.Context(), set)
+	assert.Contains(t, reason(), ": panic: no")
 }
 
 func TestLinks(t *testing.T) {

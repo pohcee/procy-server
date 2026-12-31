@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"encoding/json"
+	"io"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -40,6 +41,20 @@ func TestLocalDirectOffer(t *testing.T) {
 	_, conn, err = send(0, `{"status":200,"body":{}}`)
 	assert.ErrorIs(t, err, ErrDirectUnsupported)
 	assert.Empty(t, conn.types)
+}
+
+// brokenConn is a connection that has ended while its client is still listed.
+type brokenConn struct{ *test.ConnMock }
+
+func (brokenConn) SendRequest(string, bool, []byte) (bool, []byte, error) { return false, nil, io.EOF }
+
+func TestLocalDirectBrokenConnection(t *testing.T) {
+	cl := clients.New(t).ID("c1").Logger(testLog).Connection(brokenConn{test.NewConnMock()}).Build()
+	cl.DirectVersion = 1
+	d, _ := newLocal(t, cl)
+	_, err := d.DirectOffer(defaultCtx(), "c1", introduce.OfferRequest{Token: "t", Offers: []string{"v=0"}})
+	assert.ErrorIs(t, err, ErrClientNotConnected)
+	assert.ErrorIs(t, err, io.EOF)
 }
 
 func TestLocalPutDirect(t *testing.T) {

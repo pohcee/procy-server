@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"time"
 
@@ -200,6 +201,9 @@ func (m *Manager) run() error {
 		for s.Scan() {
 			last = s.Text()
 			m.log.Infof("%s", last)
+			if strings.HasPrefix(last, "level=INFO ") {
+				last = "" // not why it ended
+			}
 		}
 	})
 	terr := m.talk(stdin, stdout)

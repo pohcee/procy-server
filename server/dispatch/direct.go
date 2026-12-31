@@ -61,7 +61,8 @@ func askDirect[A any](ctx context.Context, d *Local, clientID, request string, p
 		ok, reply, err := conn.SendRequest(request, true, b)
 		switch {
 		case err != nil:
-			done <- result{nil, fmt.Errorf("failed to send request: %w", err)}
+			// the connection broke, and the client isn't removed yet
+			done <- result{nil, fmt.Errorf("%w: failed to send request: %w", ErrClientNotConnected, err)}
 		case !ok:
 			done <- result{nil, comm.NewClientError(errors.New("the device refused the request"))}
 		default:
