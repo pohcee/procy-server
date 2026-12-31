@@ -107,6 +107,10 @@ func (s *stream) run() {
 		}
 		_ = s.dc.Close()
 	}()
+	if s.link.sess.test {
+		s.fail(CodeRefused)
+		return
+	}
 	if !s.link.sess.streamOpen() {
 		s.fail(CodeBusy)
 		return

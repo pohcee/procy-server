@@ -11,3 +11,10 @@ func tune(se *webrtc.SettingEngine) error {
 	se.SetSCTPCwndCAStep(growth)
 	return pace(se)
 }
+
+// tunePeer is for a connection to another Procy program, whose receive buffer is large.
+func tunePeer(se *webrtc.SettingEngine) error {
+	se.SetSCTPCwndCAStep(growth)
+	se.SetSCTPMaxReceiveBufferSize(8 << 20)
+	return nil
+}

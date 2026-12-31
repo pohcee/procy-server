@@ -402,8 +402,8 @@ func (l *listener) handle(lan net.Conn) {
 	if !isConn {
 		lanConn = closeWriteless{lan}
 	}
-	l.m.log.Debugf("Tunnel between devices %s: %s connected to %s through %s, encrypted to the exit", door.ID, src,
-		door.target, x.label())
+	l.m.log.Debugf("Tunnel between devices %s: %s connected to %s through %s, encrypted to the exit, %s", door.ID, src,
+		door.target, x.label(), wayName(inner))
 	sent, received := session.Relay(lanConn, inner)
 	l.m.log.Debugf("Tunnel between devices %s: the connection from %s ended (%d bytes sent, %d received)", door.ID, src, sent, received)
 }
@@ -623,15 +623,26 @@ func (l *listener) attempt(ctx context.Context, conn Conn, failover bool, door a
 		PeerKey: x.key,
 		ALPN:    session.ALPNDoor,
 		Hello:   session.Hello{Target: door.target.String()},
+		Path:    door.Path,
+		Links:   l.m.links,
+		// what remains of an attempt after the wait is for the way through the server
+		DirectWait: directWait(door.Path, budget),
+		Report: func(r session.PathReport) {
+			payload, _ := json.Marshal(r)
+			_, _ = ch.SendRequest(session.PathRequest, false, payload)
+		},
 	})
 	raw.setupDone.Store(true)
 	timedOut := ctx.Err() != nil
 	res := session.Result{OK: err == nil}
 	if err != nil {
 		var refused *session.Refused
+		var nd *session.NoDirectError
 		switch {
 		case errors.As(err, &refused):
 			res.Code = refused.Code
+		case errors.As(err, &nd):
+			res.Code = nd.Code
 		case timedOut:
 			res.Code = codeNoAnswer
 		default:
@@ -651,6 +662,14 @@ func (l *listener) attempt(ctx context.Context, conn Conn, failover bool, door a
 		return nil, res.Code
 	}
 	return inner, ""
+}
+
+// directWait is how long an attempt within budget may wait for a direct link.
+func directWait(path string, budget time.Duration) time.Duration {
+	if path == session.PathDirect {
+		return min(session.DefaultDirectOnlyWait, budget*3/4)
+	}
+	return min(session.DefaultDirectWait, budget/3)
 }
 
 // openWithin opens a procy-door channel, waiting at most until ctx ends: no answer is codeNoAnswer, a rejection its

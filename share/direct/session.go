@@ -5,8 +5,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/pion/webrtc/v4"
 )
 
 // session is one browser: its connections (links) and their streams.
@@ -19,6 +17,7 @@ type session struct {
 	stop        context.CancelFunc
 	endOnce     sync.Once
 	links       []*link // not changed after answer
+	test        bool    // carries no streams, and ends soon
 
 	mu         sync.Mutex
 	open       int  // links that are connected
@@ -75,6 +74,11 @@ func (s *session) watchIdle() {
 			return
 		}
 		s.mu.Lock()
+		if s.test && time.Since(s.since) > testLife {
+			s.mu.Unlock()
+			s.end(CodeIdle)
+			return
+		}
 		idle := s.streams == 0 && time.Since(s.lastStream) > s.svc.cfg.Idle
 		s.mu.Unlock()
 		if idle || s.sent.Load() == 0 && time.Since(s.since) > provenTimeout {
@@ -122,9 +126,10 @@ func (s *session) linkEnded(wasOpen bool) {
 	}
 }
 
-func (s *session) notePath(p *webrtc.ICECandidatePair) {
-	path := p.Local.Typ.String() + "/" + p.Remote.Typ.String()
-	s.path.Store(&path)
+func (s *session) notePath(way string) {
+	if way != "" {
+		s.path.Store(&way)
+	}
 }
 
 func (s *session) status() Status {

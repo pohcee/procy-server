@@ -43,8 +43,9 @@ func (m *Manager) HandleExit(ch ssh.NewChannel) {
 	var dial []string // the addresses tunnel_allowed was checked for; nil: target
 	ctx, cancel := context.WithTimeout(context.Background(), m.setup)
 	inner, up, err := session.Accept(ctx, stream, session.AcceptOptions{
-		Key:  m.key,
-		ALPN: session.ALPNDoor,
+		Key:   m.key,
+		ALPN:  session.ALPNDoor,
+		Links: m.links,
 		Check: func(fp string, h session.Hello) *session.Refused {
 			want, err := doors.ParseAddress(h.Target)
 			if err != nil {
@@ -71,8 +72,8 @@ func (m *Manager) HandleExit(ch ssh.NewChannel) {
 	if !ok {
 		upstream = closeWriteless{up}
 	}
-	m.log.Infof("Tunnel between devices %s: %s connected to %s (connection %s), encrypted to this device", open.DoorID,
-		open.EntryName, target, open.ConnectionID)
+	m.log.Infof("Tunnel between devices %s: %s connected to %s (connection %s), encrypted to this device, %s", open.DoorID,
+		open.EntryName, target, open.ConnectionID, wayName(inner))
 	sent, received := session.Relay(inner, upstream)
 	m.log.Debugf("Tunnel between devices %s: connection %s ended (to the target %d bytes, from it %d bytes)", open.DoorID,
 		open.ConnectionID, sent, received)

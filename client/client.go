@@ -91,6 +91,7 @@ type Client struct {
 	storageClose       sync.Once
 	direct             *clientdirect.Manager // nil without direct connections
 	directClose        sync.Once
+	directRefusal      atomic.Pointer[string] // why web pages can't reach the target that Procy set
 	// remotesIgnoredOnce logs once that [connections] accept_from_server = false ignores the own remotes
 	remotesIgnoredOnce sync.Once
 
@@ -196,6 +197,9 @@ func NewClient(config *ClientConfigHolder, filesAPI files.FileAPI) (*Client, err
 	}
 	client.setupStorage()
 	client.setupDirect()
+	if client.doors != nil && client.direct != nil {
+		client.doors.UseLinks(client.direct.Links())
+	}
 	return client, nil
 }
 
@@ -821,7 +825,7 @@ func (c *Client) handleSSHRequests(ctx context.Context, sshClientConn *sshClient
 
 	for r := range sshClientConn.Requests {
 		c.Logger.Debugf("handling request: %s", r.Type)
-		if r.Type != introduce.RequestType { // it has a token and people's addresses
+		if r.Type != introduce.RequestType && r.Type != introduce.PutRequest { // a token, and addresses of people and sites
 			c.Logger.Debugf("payload: %v", string(r.Payload))
 		}
 		var err error
@@ -877,13 +881,20 @@ func (c *Client) handleSSHRequests(ctx context.Context, sshClientConn *sshClient
 			seq := c.nextPutSeq()
 			go c.handlePutStorage(r, sshClientConn.Connection, seq)
 			continue
-		case introduce.RequestType:
+		case introduce.RequestType, introduce.PutRequest, introduce.CheckRequest:
 			if c.direct == nil {
 				c.Debugf("Unknown request: %q", r.Type)
 				comm.ReplyError(c.Logger, r, errors.New("unknown request"))
 				continue
 			}
-			go c.handleDirectOffer(ctx, r)
+			switch r.Type {
+			case introduce.PutRequest:
+				c.handlePutDirect(ctx, r)
+			case introduce.CheckRequest:
+				go c.handleDirectCheck(ctx, r)
+			default:
+				go c.handleDirectOffer(ctx, r)
+			}
 			continue
 		case session.DropRequest:
 			if c.resume.streams == nil {

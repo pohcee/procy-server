@@ -72,6 +72,7 @@ type Manager struct {
 	// allowed checks a target the server names against tunnel_allowed and gives the addresses to dial; nil: every such
 	// target is refused
 	allowed func(target string) (addrs []string, ok bool, err error)
+	links   session.Links // direct links to other devices; nil: none
 	now     func() time.Time
 	setup   time.Duration // setupTimeout; tests shorten it before the first connection
 	grace   time.Duration // [doors] reconnect_grace; 0: listeners stop when the connection ends
@@ -152,6 +153,10 @@ func NewManager(cfg clientconfig.DoorsConfig, key session.Key, l *logger.Logger)
 func (m *Manager) AllowTargets(check func(target string) (addrs []string, ok bool, err error)) {
 	m.allowed = check
 }
+
+// UseLinks gives the direct links to other devices, for tunnels whose Definition.Path asks for one. Call it before the
+// first connection.
+func (m *Manager) UseLinks(l session.Links) { m.links = l }
 
 // Connected starts a new connection to a server. Listeners of an earlier connection are held for the reconnect grace
 // (or stop, without one) until a Put of this connection takes them. With serverDoorsVersion 0 nothing listens, and

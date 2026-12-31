@@ -36,7 +36,7 @@ func (s *Service) API() http.Handler {
 		}
 		answers, id, err := s.Answer(r.Context(), req.Token, req.Offers)
 		if err != nil {
-			writeError(w, err)
+			WriteError(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, introduce.OfferResponse{Connection: id, Answers: answers})
@@ -49,14 +49,14 @@ func (s *Service) API() http.Handler {
 	})
 	mux.HandleFunc("DELETE /v1/connections/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if !s.End(r.PathValue("id")) {
-			writeError(w, &Error{CodeNotFound, "no such connection"})
+			WriteError(w, &Error{CodeNotFound, "no such connection"})
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("DELETE /v1/connections", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("all") != "true" {
-			writeError(w, &Error{CodeBadRequest, "say all=true, or name a connection"})
+			WriteError(w, &Error{CodeBadRequest, "say all=true, or name a connection"})
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]int{"ended": s.EndAll()})
@@ -74,11 +74,11 @@ func (s *Service) API() http.Handler {
 
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	if ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); ct != "application/json" {
-		writeError(w, &Error{CodeBadRequest, "send application/json"})
+		WriteError(w, &Error{CodeBadRequest, "send application/json"})
 		return false
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, introduce.MaxRequest)).Decode(v); err != nil {
-		writeError(w, &Error{CodeBadRequest, "the request can't be read"})
+		WriteError(w, &Error{CodeBadRequest, "the request can't be read"})
 		return false
 	}
 	return true
@@ -96,14 +96,16 @@ func loopbackHost(hostport string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-func writeError(w http.ResponseWriter, err error) {
+// WriteError answers with err: an Error as JSON, with the HTTP status that fits.
+func WriteError(w http.ResponseWriter, err error) {
 	var e *Error
 	if !errors.As(err, &e) {
 		e = &Error{CodeUnavailable, err.Error()}
 	}
 	status := map[string]int{
 		CodeRefused: http.StatusForbidden, CodeUnavailable: http.StatusBadGateway, CodeBusy: http.StatusServiceUnavailable,
-		CodeBadRequest: http.StatusBadRequest, CodeNotFound: http.StatusNotFound, CodeClosed: http.StatusServiceUnavailable,
+		CodeBadRequest: http.StatusBadRequest, CodeNotFound: http.StatusNotFound, CodeNotSetUp: http.StatusNotFound,
+		CodeOwner: http.StatusForbidden, CodeClosed: http.StatusServiceUnavailable,
 	}[e.Code]
 	if status == 0 {
 		status = http.StatusInternalServerError

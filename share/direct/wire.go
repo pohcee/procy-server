@@ -27,14 +27,16 @@ const (
 // Codes are the reasons that a stream or a session fails with. The browser's client adds its own
 // (no_direct_connection, wrong_device, signaling, rate_limited, lost, cancelled).
 const (
-	CodeRefused     = "refused"     // the token isn't good
-	CodeBusy        = "busy"        // too many browsers, or too many streams
-	CodeBadRequest  = "bad_request" // an offer or a message that can't be used
-	CodeUnavailable = "unavailable" // the program on the device can't be reached, or broke the stream off
-	CodeIdle        = "idle"        // no stream was open for a long time
-	CodeClosed      = "closed"      // the device ended the session
-	CodeNotFound    = "not_found"   // API: no such session
-	CodeDenied      = "denied"      // API: without the secret
+	CodeRefused     = "refused"           // the token isn't good
+	CodeBusy        = "busy"              // too many browsers, or too many streams
+	CodeBadRequest  = "bad_request"       // an offer or a message that can't be used
+	CodeUnavailable = "unavailable"       // the program on the device can't be reached, or broke the stream off
+	CodeNotSetUp    = "not_set_up"        // the device has no web tunnel
+	CodeOwner       = "refused_by_device" // the device's own settings refuse direct connections
+	CodeIdle        = "idle"              // no stream was open for a long time
+	CodeClosed      = "closed"            // the device ended the session
+	CodeNotFound    = "not_found"         // API: no such session
+	CodeDenied      = "denied"            // API: without the secret
 )
 
 // Error is a failure with its code.

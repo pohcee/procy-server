@@ -2,7 +2,6 @@ package direct
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"sync"
 	"time"
@@ -43,11 +42,7 @@ func withoutRelays(sdp string) string {
 
 func (l *link) answer(ctx context.Context, offer string) (string, error) {
 	svc := l.sess.svc
-	cfg := webrtc.Configuration{Certificates: []webrtc.Certificate{svc.cfg.Identity.certificate()}}
-	if len(svc.cfg.STUN) > 0 {
-		cfg.ICEServers = []webrtc.ICEServer{{URLs: svc.cfg.STUN}}
-	}
-	pc, err := svc.api.NewPeerConnection(cfg)
+	pc, err := svc.net.connection(svc.net.browser, svc.cfg.Identity)
 	if err != nil {
 		return "", err
 	}
@@ -58,38 +53,10 @@ func (l *link) answer(ctx context.Context, offer string) (string, error) {
 		case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
 			l.stop()
 		case webrtc.PeerConnectionStateConnected:
-			if p, perr := pc.SCTP().Transport().ICETransport().GetSelectedCandidatePair(); perr == nil && p != nil {
-				l.sess.notePath(p)
-			}
+			l.sess.notePath(wayOf(pc))
 		}
 	})
-	if err = pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: withoutRelays(offer)}); err != nil {
-		return "", err
-	}
-	answer, err := pc.CreateAnswer(nil)
-	if err != nil {
-		return "", err
-	}
-	gathered := webrtc.GatheringCompletePromise(pc)
-	if err = pc.SetLocalDescription(answer); err != nil {
-		return "", err
-	}
-	t := time.NewTimer(gatherTimeout)
-	defer t.Stop()
-	select {
-	case <-gathered:
-	case <-t.C:
-	case <-ctx.Done():
-		return "", ctx.Err()
-	}
-	if pc.SCTP() == nil {
-		return "", errors.New("no data channels")
-	}
-	sdp, ok := svc.cfg.Port.offer(pc.LocalDescription().SDP)
-	if !ok {
-		svc.log.Warn("the UDP port isn't offered: no STUN server told the outside address, and none is configured")
-	}
-	return sdp, nil
+	return svc.net.answer(ctx, pc, offer, gatherTimeout)
 }
 
 func (l *link) onChannel(dc *webrtc.DataChannel) {

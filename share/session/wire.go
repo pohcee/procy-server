@@ -42,6 +42,7 @@ const (
 type Hello struct {
 	Target string       `json:"target"`           // host:port, as the person gave it
 	Resume *ResumeHello `json:"resume,omitempty"` // nil: a connection as in v0.1.0
+	Direct *DirectHello `json:"direct,omitempty"` // nil: through the server
 }
 
 // ResumeHello is the resume part of a hello: an offer on a new connection, or an attachment of a held stream.
@@ -59,6 +60,7 @@ type Answer struct {
 	Code    string        `json:"code,omitempty"`
 	Message string        `json:"message,omitempty"`
 	Resume  *ResumeAnswer `json:"resume,omitempty"` // nil: a connection as in v0.1.0
+	Direct  *DirectAnswer `json:"direct,omitempty"` // only to a hello with Direct
 }
 
 // ResumeAnswer is the resume part of an answer.
@@ -108,7 +110,7 @@ const (
 )
 
 // Conn is one end of a connection that can end one direction alone.
-type Conn interface {
+type Conn = interface {
 	io.ReadWriteCloser
 	CloseWrite() error
 }
@@ -126,6 +128,15 @@ type DialOptions struct {
 	Window int
 	// Budget bounds the memory of this process's streams; nil: one shared budget of DefaultDialMemory.
 	Budget *Budget
+	// Path is one of the Path constants; "" is PathRelay. The others need Links. With PathDirect, Dial and Reattach fail
+	// with a *NoDirectError when there is no direct connection, and no byte of the connection goes through the server.
+	Path  string
+	Links Links
+	// DirectWait is the most that a new link may take; 0: DefaultDirectWait or DefaultDirectOnlyWait.
+	DirectWait time.Duration
+	// Report, if set, is told how the bytes go when Path isn't PathRelay: now, every PathEvery while the connection is
+	// direct, and at its end, before the session through the server closes.
+	Report func(PathReport)
 }
 
 // AcceptOptions are the device's side of a session.
@@ -142,6 +153,10 @@ type AcceptOptions struct {
 	ConnectionID string
 	// Person is ChannelRequest.Person, for Held.
 	Person string
+	// Links takes direct connections if the other side wants one; nil: refused.
+	Links Links
+	// Report is as in DialOptions, for connections that the other side wants direct.
+	Report func(PathReport)
 }
 
 // ChannelRequest is the data of a procy-connect channel (JSON in the SSH channel's extra data).

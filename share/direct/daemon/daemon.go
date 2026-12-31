@@ -62,18 +62,8 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger, ready func(direct.Pr
 	if err = os.MkdirAll(cfg.Dir, 0o755); err != nil {
 		return err
 	}
-	id, err := direct.LoadOrCreateIdentity(filepath.Join(cfg.Dir, "key.pem"))
-	if err != nil {
-		return err
-	}
-	prog, err := direct.WriteProgram(filepath.Join(cfg.Dir, "program.json"), cfg.ProgramGroup, direct.Program{
-		V: direct.Version, Device: cfg.Device, Fingerprint: id.Fingerprint(), API: "http://" + cfg.Listen,
-	})
-	if err != nil {
-		return err
-	}
-	svc, err := direct.New(direct.Config{
-		Identity: id, Target: cfg.Target, Secret: prog.Secret, STUN: cfg.STUN,
+	svc, prog, err := openService(cfg.Dir, cfg.ProgramGroup, cfg.Device, cfg.Listen, direct.Config{
+		Target: cfg.Target, STUN: cfg.STUN,
 		Port:        direct.Port{Number: cfg.UDPPort, Outside: cfg.OutsidePort, Addresses: cfg.OutsideAddresses},
 		MaxSessions: cfg.MaxBrowsers,
 		Idle:        time.Duration(cfg.IdleSeconds) * time.Second, CheckToken: check, Logger: log,
@@ -116,11 +106,31 @@ func tokenCheck(cfg Config) (func(token, fingerprint string) error, error) {
 	if err != nil {
 		return nil, err
 	}
-	return func(token, fingerprint string) error {
-		c, err := keys.Verify(token, fingerprint, time.Now())
-		if err == nil && c.Device != cfg.Device {
-			err = errors.New("the token is for another device")
-		}
-		return err
-	}, nil
+	return func(token, fingerprint string) error { return checkToken(keys, cfg.Device, token, fingerprint) }, nil
+}
+
+func checkToken(keys introduce.Keys, device, token, fingerprint string) error {
+	c, err := keys.Verify(token, fingerprint, time.Now())
+	if err == nil && c.Device != device {
+		err = errors.New("the token is for another device")
+	}
+	return err
+}
+
+// openService makes the service with the key and the secret in dir, and tells the program about it there.
+func openService(dir, group, device, api string, cfg direct.Config) (*direct.Service, direct.Program, error) {
+	var prog direct.Program
+	id, err := direct.LoadOrCreateIdentity(filepath.Join(dir, "key.pem"))
+	if err != nil {
+		return nil, prog, err
+	}
+	prog, err = direct.WriteProgram(filepath.Join(dir, direct.ProgramFile), group, direct.Program{
+		V: direct.Version, Device: device, Target: cfg.Target, Fingerprint: id.Fingerprint(), API: "http://" + api,
+	})
+	if err != nil {
+		return nil, prog, err
+	}
+	cfg.Identity, cfg.Secret = id, prog.Secret
+	svc, err := direct.New(cfg)
+	return svc, prog, err
 }

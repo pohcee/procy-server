@@ -9,13 +9,8 @@ import (
 	"log/slog"
 	"net"
 	"slices"
-	"strings"
 	"sync"
 	"time"
-
-	"github.com/pion/ice/v4"
-	"github.com/pion/logging"
-	"github.com/pion/webrtc/v4"
 
 	"github.com/pohcee/procy-server/share/direct/introduce"
 )
@@ -30,6 +25,8 @@ const (
 	connectTimeout = 20 * time.Second
 	// provenTimeout is how long a session may stay without a byte from the program: it hasn't accepted the browser.
 	provenTimeout = 2 * time.Minute
+	// testLife is how long a connection of AnswerTest stays.
+	testLife = 30 * time.Second
 	// keepEnded is how long an ended session stays in Sessions.
 	keepEnded    = time.Hour
 	maxKeptEnded = 1000
@@ -48,6 +45,8 @@ type Config struct {
 	STUN []string
 	// Port is a UDP port that the site forwards to the device.
 	Port Port
+	// Net takes the place of STUN and Port when others use it too. Whoever made it closes it.
+	Net *Net
 	// MaxSessions is how many browsers may be connected at once.
 	MaxSessions int
 	// Idle ends a session that had no stream open for that time.
@@ -57,10 +56,10 @@ type Config struct {
 
 // Service answers offers and joins streams to the target.
 type Service struct {
-	cfg  Config
-	api  *webrtc.API
-	port ice.UDPMux // or nil
-	log  *slog.Logger
+	cfg Config
+	net *Net
+	own bool // Close closes net
+	log *slog.Logger
 
 	mu       sync.Mutex
 	closed   bool
@@ -80,14 +79,6 @@ func New(cfg Config) (*Service, error) {
 	if !loopbackAddr(cfg.Target) {
 		return nil, errors.New("the target must be a loopback address with a port, such as 127.0.0.1:8090")
 	}
-	for _, s := range cfg.STUN {
-		if !strings.HasPrefix(s, "stun:") {
-			return nil, fmt.Errorf("STUN server %q must start with stun:", s)
-		}
-	}
-	if err := cfg.Port.check(); err != nil {
-		return nil, err
-	}
 	if cfg.MaxSessions <= 0 {
 		cfg.MaxSessions = DefaultMaxSessions
 	}
@@ -97,35 +88,17 @@ func New(cfg Config) (*Service, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.DiscardHandler)
 	}
-	api, port, err := newWebRTC(cfg.Port)
-	if err != nil {
-		return nil, err
+	n := cfg.Net
+	if n == nil {
+		var err error
+		if n, err = NewNet(cfg.STUN, cfg.Port, cfg.Logger); err != nil {
+			return nil, err
+		}
 	}
 	return &Service{
-		cfg: cfg, log: cfg.Logger, api: api, port: port,
+		cfg: cfg, log: cfg.Logger, net: n, own: cfg.Net == nil,
 		sessions: map[string]*session{},
 	}, nil
-}
-
-func newWebRTC(p Port) (*webrtc.API, ice.UDPMux, error) {
-	var se webrtc.SettingEngine
-	// Browsers hide their LAN addresses behind .local names, which only multicast DNS resolves.
-	se.SetICEMulticastDNSMode(ice.MulticastDNSModeQueryOnly)
-	// disconnected after 5 s of silence, failed 10 s later, a keepalive every 2 s
-	se.SetICETimeouts(5*time.Second, 10*time.Second, 2*time.Second)
-	// The library's log has IP addresses in it.
-	lf := logging.NewDefaultLoggerFactory()
-	lf.DefaultLogLevel = logging.LogLevelDisabled
-	lf.ScopeLevels = map[string]logging.LogLevel{}
-	se.LoggerFactory = lf
-	if err := tune(&se); err != nil {
-		return nil, nil, err
-	}
-	port, err := p.listen(&se, lf)
-	if err != nil {
-		return nil, nil, err
-	}
-	return webrtc.NewAPI(webrtc.WithSettingEngine(se)), port, nil
 }
 
 // Fingerprint is that of the device's key, which the browser must be told by whoever sent it here.
@@ -150,8 +123,29 @@ func (s *Service) Answer(ctx context.Context, token string, offers []string) (an
 		return nil, "", err
 	}
 	defer s.unreserve()
+	return s.connect(ctx, fp, offers, false)
+}
 
+// AnswerTest answers the offers of a browser that only finds out whether a connection can be made: it carries nothing to
+// the program, and ends after a short while. It needs no token; whoever calls it says who may test.
+func (s *Service) AnswerTest(ctx context.Context, offers []string) (answers []string, id string, err error) {
+	if len(offers) != 1 {
+		return nil, "", &Error{CodeBadRequest, "a test is one offer"}
+	}
+	fp, err := introduce.OfferFingerprint(offers)
+	if err != nil {
+		return nil, "", &Error{CodeBadRequest, err.Error()}
+	}
+	if err = s.reserve(); err != nil {
+		return nil, "", err
+	}
+	defer s.unreserve()
+	return s.connect(ctx, fp, offers, true)
+}
+
+func (s *Service) connect(ctx context.Context, fp string, offers []string, test bool) (answers []string, id string, err error) {
 	sess := s.newSession(fp)
+	sess.test = test
 	answers, err = sess.answer(ctx, offers)
 	if err != nil {
 		sess.end(CodeBadRequest)
@@ -234,6 +228,15 @@ func end(all []*session) int {
 	return len(all)
 }
 
+// Browsers is how many are connected, without tests.
+func (s *Service) Browsers() int {
+	return len(s.all(func(x *session) bool {
+		x.mu.Lock()
+		defer x.mu.Unlock()
+		return !x.test && x.open > 0
+	}))
+}
+
 // End ends a session, and says whether there was one.
 func (s *Service) End(id string) bool {
 	return end(s.all(func(x *session) bool { return x.id == id })) > 0
@@ -282,8 +285,8 @@ func (s *Service) Close() {
 	s.closed = true
 	s.mu.Unlock()
 	s.EndAll()
-	if s.port != nil {
-		_ = s.port.Close()
+	if s.own {
+		s.net.Close()
 	}
 }
 

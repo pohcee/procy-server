@@ -99,7 +99,7 @@ func createIdentity(path string) (*Identity, error) {
 	out := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
 	out = append(out, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: id.cert.Raw})...)
 	// whole or not at all: a half-written key would never be replaced
-	if err = writePrivate(path, "", out); err != nil {
+	if err = writePrivate(path, noGroup, out); err != nil {
 		return nil, err
 	}
 	return id, nil

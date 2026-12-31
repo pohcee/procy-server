@@ -349,22 +349,30 @@ func AcceptAttach(ctx context.Context, raw io.ReadWriteCloser, o AcceptOptions, 
 		s.startHoldLocked()
 		s.mu.Unlock()
 	}
-	if err := writeMessage(tc, Answer{OK: true, Resume: &ResumeAnswer{Received: recv}}); err != nil {
+	da, direct := o.answerDirect(fp, h.Direct)
+	if err := writeMessage(tc, Answer{OK: true, Resume: &ResumeAnswer{Received: recv}, Direct: da}); err != nil {
+		direct.done()
+		holdAgain()
+		return setupFailed(ctx, raw, err)
+	}
+	conn, err := direct.acceptPath(ctx, &tlsConn{Conn: tc, raw: raw})
+	if err != nil {
 		holdAgain()
 		return setupFailed(ctx, raw, err)
 	}
 	if !stop() {
+		_ = conn.Close()
 		holdAgain()
 		return setupFailed(ctx, raw, ctx.Err())
 	}
 	s.mu.Lock()
-	err = s.attachLocked(&tlsConn{Conn: tc, raw: raw}, rh.Received)
+	err = s.attachLocked(conn, rh.Received)
 	if err != nil {
 		s.startHoldLocked()
 	}
 	s.mu.Unlock()
 	if err != nil {
-		_ = raw.Close()
+		_ = conn.Close()
 		return err
 	}
 	return nil
@@ -463,7 +471,8 @@ func (s *Stream) Reattach(ctx context.Context, raw io.ReadWriteCloser, o DialOpt
 	epoch, recv := s.epoch, s.recv
 	s.mu.Unlock()
 
-	if err := writeMessage(tc, Hello{Target: s.target, Resume: &ResumeHello{ID: s.id, Epoch: epoch, Received: recv}}); err != nil {
+	hd := o.helloDirect()
+	if err := writeMessage(tc, Hello{Target: s.target, Resume: &ResumeHello{ID: s.id, Epoch: epoch, Received: recv}, Direct: hd}); err != nil {
 		return setupFailed(ctx, raw, err)
 	}
 	var a Answer
@@ -482,22 +491,27 @@ func (s *Stream) Reattach(ctx context.Context, raw io.ReadWriteCloser, o DialOpt
 		s.endRefused(r)
 		return r
 	}
+	conn, err := o.dialPath(ctx, tc, raw, hd, a.Direct)
+	if err != nil {
+		return setupFailed(ctx, raw, err)
+	}
 	if !stop() {
+		_ = conn.Close()
 		return setupFailed(ctx, raw, ctx.Err())
 	}
 	s.mu.Lock()
 	if s.ended { // ended while the device answered: it has taken this attachment, so tell it there
 		s.mu.Unlock()
-		abortOn(tc, raw)
+		abortOn(conn)
 		return s.endedErr()
 	}
-	err = s.attachLocked(&tlsConn{Conn: tc, raw: raw}, a.Resume.Received)
+	err = s.attachLocked(conn, a.Resume.Received)
 	if err != nil {
 		s.failLocked(err, false)
 	}
 	s.mu.Unlock()
 	if err != nil {
-		abortOn(tc, raw)
+		abortOn(conn)
 		s.runOnEnd()
 		return &Refused{Code: CodeResumeBad, Message: err.Error()}
 	}
@@ -519,14 +533,14 @@ func (s *Stream) endedErr() error {
 
 // abortOn sends ABORT on an attachment that the stream didn't take, then reads until the peer closes (at most
 // abortWait), so that closing doesn't reset the transport and lose the ABORT.
-func abortOn(c io.ReadWriter, raw io.Closer) {
+func abortOn(c Conn) {
 	go func() {
-		t := time.AfterFunc(abortWait, func() { _ = raw.Close() })
+		t := time.AfterFunc(abortWait, func() { _ = c.Close() })
 		defer t.Stop()
 		if _, err := c.Write([]byte{frameAbort}); err == nil {
 			_, _ = io.Copy(io.Discard, c)
 		}
-		_ = raw.Close()
+		_ = c.Close()
 	}()
 }
 

@@ -1,142 +1,153 @@
-// Package direct runs the device side of direct connections ([direct], share/direct) in a process of its own: rport starts
-// itself again as "rport direct". A crash there, or one that is caused from outside, doesn't touch the connection to the
-// server.
 package direct
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
-	"os/signal"
-	"path/filepath"
 	"sync"
-	"syscall"
 	"time"
 
-	"github.com/pohcee/procy-server/share/clientconfig"
 	sharedirect "github.com/pohcee/procy-server/share/direct"
 	"github.com/pohcee/procy-server/share/direct/daemon"
 	"github.com/pohcee/procy-server/share/direct/introduce"
 	"github.com/pohcee/procy-server/share/logger"
 )
 
-// Command is the first argument with which rport is the process for direct connections.
-const Command = "direct"
-
 const (
-	offerTimeout = 10 * time.Second
-	minRestart   = time.Second
-	maxRestart   = time.Minute
+	requestTimeout = 10 * time.Second
+	minRestart     = time.Second
+	maxRestart     = time.Minute
 	// steady is how long the process must have run for the next restart to come soon again.
 	steady = 10 * time.Minute
 )
 
-// Child is "rport direct". It reads its daemon.Config from the first line of its input, writes a sharedirect.Program as
-// a line when it is ready, and ends when its input does: rport is gone then, however it ended.
-func Child() int {
-	in := bufio.NewReader(os.Stdin)
-	line, err := in.ReadBytes('\n')
-	var cfg daemon.Config
-	if err == nil {
-		err = json.Unmarshal(line, &cfg)
-	}
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "this is started by rport for direct connections, and isn't for the command line")
-		return 2
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	go func() {
-		_, _ = io.Copy(io.Discard, in)
-		cancel()
-	}()
-	// rport's log has the time
-	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
-		if a.Key == slog.TimeKey {
-			return slog.Attr{}
-		}
-		return a
-	}}))
-	err = daemon.Run(ctx, cfg, log, func(p sharedirect.Program) {
-		_ = json.NewEncoder(os.Stdout).Encode(p) // #nosec G117 -- a pipe to rport, which needs the secret
-	})
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	return 0
-}
-
-// Manager keeps the process running and brings it the offers.
+// Manager keeps the process running and brings it the settings and the offers. The process starts when something first
+// needs it.
 type Manager struct {
-	cfg    daemon.Config
-	log    *logger.Logger
-	path   string // the program and its arguments; tests replace them
-	args   []string
-	env    []string
-	http   http.Client
-	cancel context.CancelFunc
-	done   chan struct{}
+	device, dataDir string
+	log             *logger.Logger
+	path            string // the program and its arguments; tests replace them
+	args            []string
+	env             []string
+	ctx             context.Context
+	cancel          context.CancelFunc
+	done            chan struct{}
 
 	mu      sync.Mutex
-	program *sharedirect.Program // nil while it isn't ready
+	started bool
+	set     introduce.Settings
+	version int             // of set
+	applied int             // the version that state is about
+	state   introduce.State // of the running process
+	control *daemon.Control // nil while there is none
+	changed chan struct{}   // closed and made anew with every change of the above
 	pid     int
+	fails   int // starts in a row that came to nothing
 }
 
-// Start starts the process and keeps it running until Close.
-func Start(cfg clientconfig.DirectConfig, deviceID, dataDir string, log *logger.Logger) (*Manager, error) {
+// New makes one; nothing runs yet.
+func New(deviceID, dataDir string, log *logger.Logger) (*Manager, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
-	return start(cfg, deviceID, dataDir, log, exe, []string{Command}, nil)
+	return newManager(deviceID, dataDir, log, exe, []string{Command}, nil)
 }
 
-func start(cfg clientconfig.DirectConfig, deviceID, dataDir string, log *logger.Logger, path string, args, env []string) (*Manager, error) {
-	keys, err := cfg.KeyMap()
-	if err != nil {
-		return nil, err
-	}
+func newManager(deviceID, dataDir string, log *logger.Logger, path string, args, env []string) (*Manager, error) {
 	if deviceID == "" {
 		return nil, errors.New("this device has no ID")
 	}
-	d := daemon.Config{
-		Listen: cfg.Listen, Target: cfg.Target, Dir: cfg.Dir, ProgramGroup: cfg.ProgramGroup, Device: deviceID, Keys: keys,
-		UDPPort: cfg.UDPPort, OutsidePort: cfg.OutsidePort, OutsideAddresses: cfg.OutsideAddresses,
-		MaxBrowsers: cfg.MaxBrowsers, IdleSeconds: int(cfg.Idle.Seconds()),
-	}
-	if d.Dir == "" {
-		d.Dir = filepath.Join(dataDir, "direct")
-	}
-	for _, s := range cfg.STUN {
-		d.STUN = append(d.STUN, "stun:"+s)
-	}
 	ctx, cancel := context.WithCancel(context.Background())
-	m := &Manager{cfg: d, log: log, path: path, args: args, env: env, cancel: cancel, done: make(chan struct{})}
-	// never through a proxy: it is on this device
-	m.http.Transport = &http.Transport{DialContext: (&net.Dialer{Timeout: offerTimeout}).DialContext}
-	go m.keep(ctx)
-	return m, nil
+	return &Manager{device: deviceID, dataDir: dataDir, log: log, path: path, args: args, env: env, ctx: ctx, cancel: cancel,
+		done: make(chan struct{}), changed: make(chan struct{})}, nil
 }
 
-func (m *Manager) keep(ctx context.Context) {
+// update changes the guarded fields and tells whoever waits.
+func (m *Manager) update(f func()) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	f()
+	close(m.changed)
+	m.changed = make(chan struct{})
+}
+
+// wait returns when ok says so. It is called with the lock held.
+func (m *Manager) wait(ctx context.Context, ok func() bool) error {
+	for {
+		m.mu.Lock()
+		yes, changed, fails := ok(), m.changed, m.fails
+		m.mu.Unlock()
+		switch {
+		case yes:
+			return nil
+		case fails > 1:
+			return errors.New("direct connections don't start on this device: its log says why")
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-m.ctx.Done():
+			return m.ctx.Err()
+		}
+	}
+}
+
+func (m *Manager) start() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.started && m.ctx.Err() == nil {
+		m.started = true
+		go m.keep()
+	}
+}
+
+// Apply takes the settings and says what came of them. The process isn't started for settings without anything to do.
+func (m *Manager) Apply(ctx context.Context, s introduce.Settings) introduce.State {
+	return m.Set(s)(ctx)
+}
+
+// Set takes the settings. The returned function waits for what comes of them.
+func (m *Manager) Set(s introduce.Settings) func(ctx context.Context) introduce.State {
+	var version int
+	m.update(func() {
+		m.version++
+		version = m.version
+		m.set = s
+	})
+	m.mu.Lock()
+	idle := !m.started && s.Target == "" && s.UDPPort == 0
+	m.mu.Unlock()
+	if idle {
+		return func(context.Context) introduce.State { return introduce.State{State: introduce.StateOff, Peers: true} }
+	}
+	m.start()
+	return func(ctx context.Context) introduce.State {
+		ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+		defer cancel()
+		if err := m.wait(ctx, func() bool { return m.applied >= version }); err != nil {
+			return introduce.State{State: introduce.StateError, Detail: err.Error()}
+		}
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.state
+	}
+}
+
+func (m *Manager) keep() {
 	defer close(m.done)
 	wait := minRestart
 	for {
 		started := time.Now()
-		err := m.run(ctx)
-		if ctx.Err() != nil {
+		err := m.run()
+		if m.ctx.Err() != nil {
 			return
 		}
 		if time.Since(started) > steady {
@@ -145,18 +156,14 @@ func (m *Manager) keep(ctx context.Context) {
 		m.log.Errorf("direct connections stopped (%v), starting again in %s", err, wait)
 		select {
 		case <-time.After(wait):
-		case <-ctx.Done():
+		case <-m.ctx.Done():
 			return
 		}
 		wait = min(2*wait, maxRestart)
 	}
 }
 
-func (m *Manager) run(ctx context.Context) error {
-	cfg, err := json.Marshal(m.cfg)
-	if err != nil {
-		return err
-	}
+func (m *Manager) run() error {
 	cmd := exec.Command(m.path, m.args...) // #nosec G204 -- this program itself
 	if m.env != nil {
 		cmd.Env = append(os.Environ(), m.env...)
@@ -176,28 +183,17 @@ func (m *Manager) run(ctx context.Context) error {
 		return err
 	}
 	if err = cmd.Start(); err != nil {
+		m.update(func() { m.fails++ })
 		return err
 	}
-	m.mu.Lock()
-	m.pid = cmd.Process.Pid
-	m.mu.Unlock()
+	m.update(func() { m.pid = cmd.Process.Pid })
 	// the end of its input stops it; if it doesn't, it is killed
-	stop := context.AfterFunc(ctx, func() {
+	stop := context.AfterFunc(m.ctx, func() {
 		_ = stdin.Close()
 		time.AfterFunc(5*time.Second, func() { _ = cmd.Process.Kill() })
 	})
 	defer stop()
-	_, werr := stdin.Write(append(cfg, '\n'))
 	var wg sync.WaitGroup
-	wg.Go(func() {
-		s := bufio.NewScanner(stdout)
-		for s.Scan() {
-			var p sharedirect.Program
-			if json.Unmarshal(s.Bytes(), &p) == nil && p.API != "" {
-				m.set(&p)
-			}
-		}
-	})
 	last := ""
 	wg.Go(func() {
 		s := bufio.NewScanner(stderr)
@@ -206,12 +202,19 @@ func (m *Manager) run(ctx context.Context) error {
 			m.log.Infof("%s", last)
 		}
 	})
+	terr := m.talk(stdin, stdout)
+	_ = stdin.Close()
+	_, _ = io.Copy(io.Discard, stdout)
 	wg.Wait()
 	err = cmd.Wait()
-	m.set(nil)
-	_ = stdin.Close()
-	if werr != nil {
-		return werr
+	m.update(func() {
+		if m.control == nil {
+			m.fails++
+		}
+		m.control, m.applied, m.pid = nil, 0, 0
+	})
+	if err == nil {
+		err = terr
 	}
 	if last != "" {
 		return fmt.Errorf("%w: %s", err, last)
@@ -219,47 +222,144 @@ func (m *Manager) run(ctx context.Context) error {
 	return err
 }
 
-func (m *Manager) set(p *sharedirect.Program) {
+// talk brings the process its settings, now and with every change, until it is gone.
+func (m *Manager) talk(in io.Writer, out io.Reader) error {
+	enc := json.NewEncoder(in)
+	if err := enc.Encode(daemon.Start{Device: m.device, DataDir: m.dataDir}); err != nil {
+		return err
+	}
+	answers := make(chan json.RawMessage)
+	ended := make(chan error, 1)
+	quit := make(chan struct{})
+	defer close(quit)
+	go func() {
+		dec := json.NewDecoder(out)
+		for {
+			var v json.RawMessage
+			if err := dec.Decode(&v); err != nil {
+				ended <- err
+				return
+			}
+			select {
+			case answers <- v:
+			case <-quit:
+				return
+			}
+		}
+	}()
+	ask := func(to any) error {
+		select {
+		case v := <-answers:
+			return json.Unmarshal(v, to)
+		case err := <-ended:
+			return err
+		}
+	}
+	var c daemon.Control
+	if err := ask(&c); err != nil {
+		return err
+	}
+	sent := -1
+	for {
+		m.mu.Lock()
+		set, version, changed := m.set, m.version, m.changed
+		m.mu.Unlock()
+		if version == sent {
+			select {
+			case <-changed:
+				continue
+			case err := <-ended:
+				return err
+			}
+		}
+		if err := enc.Encode(set); err != nil {
+			return err
+		}
+		var st introduce.State
+		if err := ask(&st); err != nil {
+			return err
+		}
+		sent = version
+		m.update(func() { m.control, m.state, m.applied, m.fails = &c, st, version, 0 })
+	}
+}
+
+// running returns the process's address, and starts it if it doesn't run.
+func (m *Manager) running(ctx context.Context) (daemon.Control, error) {
+	m.start()
+	err := m.wait(ctx, func() bool { return m.control != nil })
 	m.mu.Lock()
-	m.program = p
-	m.mu.Unlock()
+	defer m.mu.Unlock()
+	if m.control == nil {
+		if err == nil {
+			err = errors.New("direct connections are starting again on this device")
+		}
+		return daemon.Control{}, err
+	}
+	return *m.control, nil
+}
+
+// State is how it is now; with check the process looks at the program and the STUN servers too.
+func (m *Manager) State(ctx context.Context, check bool) introduce.State {
+	path := "/state"
+	if check {
+		path = "/check" // also without anything set: whether UDP gets out matters to links with other devices
+	} else {
+		m.mu.Lock()
+		off := !m.started
+		m.mu.Unlock()
+		if off {
+			return introduce.State{State: introduce.StateOff, Peers: true}
+		}
+	}
+	var s introduce.State
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	if err := m.ask(ctx, path, struct{}{}, &s); err != nil {
+		return introduce.State{State: introduce.StateError, Detail: err.Error()}
+	}
+	return s
 }
 
 // Offer brings a browser's offers to the process and returns its answer. A failure to do so is an answer too.
 func (m *Manager) Offer(ctx context.Context, payload []byte) introduce.Answer {
 	m.mu.Lock()
-	p := m.program
+	off := !m.started
 	m.mu.Unlock()
-	if p == nil {
-		return failed("direct connections aren't ready on the device")
+	if off {
+		return Failed(sharedirect.CodeNotSetUp, "the device has no direct tunnel for web pages")
 	}
-	ctx, cancel := context.WithTimeout(ctx, offerTimeout)
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.API+"/v1/offer", bytes.NewReader(payload)) // #nosec G704 -- the loopback address of [direct] listen
+	c, err := m.running(ctx)
 	if err != nil {
-		return failed("the request can't be made")
+		return Failed(sharedirect.CodeUnavailable, "direct connections aren't ready on the device")
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+p.Secret)
-	res, err := m.http.Do(req) // #nosec G704 -- as above
+	res, err := post(ctx, c, "/offer", payload)
 	if err != nil {
-		return failed("direct connections don't answer on the device")
+		return Failed(sharedirect.CodeUnavailable, "direct connections don't answer on the device")
 	}
 	defer res.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(res.Body, introduce.MaxRequest+1))
 	if err != nil || len(body) > introduce.MaxRequest || !json.Valid(body) {
-		return failed("the device's answer can't be used")
+		return Failed(sharedirect.CodeUnavailable, "the device's answer can't be used")
 	}
 	return introduce.Answer{Status: res.StatusCode, Body: body}
 }
 
-func failed(message string) introduce.Answer {
-	b, _ := json.Marshal(sharedirect.Error{Code: sharedirect.CodeUnavailable, Message: message})
+// Failed is an answer without a connection.
+func Failed(code, message string) introduce.Answer {
+	b, _ := json.Marshal(sharedirect.Error{Code: code, Message: message})
 	return introduce.Answer{Status: http.StatusBadGateway, Body: b}
 }
 
 // Close stops the process, and with it every direct connection.
 func (m *Manager) Close() {
 	m.cancel()
-	<-m.done
+	m.mu.Lock()
+	started := m.started
+	m.mu.Unlock()
+	if started {
+		<-m.done
+	}
 }

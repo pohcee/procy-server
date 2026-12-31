@@ -10,7 +10,6 @@ import (
 
 	"github.com/pion/ice/v4"
 	"github.com/pion/logging"
-	"github.com/pion/webrtc/v4"
 )
 
 // Port is the one UDP port that a site can forward to the device, for networks whose router picks another outside port
@@ -51,7 +50,7 @@ func (p Port) check() error {
 }
 
 // listen opens the port on all addresses, IPv4 and IPv6, for all connections of the service.
-func (p Port) listen(se *webrtc.SettingEngine, log logging.LoggerFactory) (ice.UDPMux, error) {
+func (p Port) listen(log logging.LoggerFactory) (ice.UDPMux, error) {
 	if p.Number == 0 {
 		return nil, nil
 	}
@@ -62,9 +61,7 @@ func (p Port) listen(se *webrtc.SettingEngine, log logging.LoggerFactory) (ice.U
 	// as much as the system allows: many browsers share it
 	_ = c.SetReadBuffer(4 << 20)
 	_ = c.SetWriteBuffer(4 << 20)
-	mux := ice.NewUDPMuxDefault(ice.UDPMuxParams{Logger: log.NewLogger("ice"), UDPConn: newSharedPort(c)})
-	se.SetICEUDPMux(mux)
-	return mux, nil
+	return ice.NewUDPMuxDefault(ice.UDPMuxParams{Logger: log.NewLogger("ice"), UDPConn: newSharedPort(c)}), nil
 }
 
 // offer adds the forwarded port to an answer. It says whether there was an address for it.

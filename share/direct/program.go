@@ -17,6 +17,8 @@ type Program struct {
 	V int `json:"v"`
 	// Device is this device's ID, as in tokens.
 	Device string `json:"device"`
+	// Target is where the browsers' streams go. A program that finds another address than its own there gets none.
+	Target string `json:"target"`
 	// Fingerprint is that of the device's key. The program tells it to the application's server.
 	Fingerprint string `json:"fingerprint"`
 	// Secret is Config.Secret.
@@ -25,7 +27,11 @@ type Program struct {
 	API string `json:"api"`
 }
 
-// WriteProgram writes the file for the group (none with ""). It keeps the secret that is in the file already, and makes
+// noGroup, in place of a group's name, keeps a file to this user and administrators.
+const noGroup = "-"
+
+// WriteProgram writes the file for the group. With "" it is the folder's, if that is another than this program's own and
+// not one that everybody is in. It keeps the secret that is in the file already, and makes
 // one for a new file. An unreadable file is an error: a new secret would lock out a program that knows the old one.
 func WriteProgram(path, group string, p Program) (Program, error) {
 	old, err := os.ReadFile(path)
@@ -56,7 +62,7 @@ func WriteProgram(path, group string, p Program) (Program, error) {
 	return p, err
 }
 
-// writePrivate makes or replaces a file that only this user, administrators and the group can read.
+// writePrivate makes or replaces a file that only this user, administrators and the group can read (createPrivate).
 func writePrivate(path, group string, b []byte) error {
 	name := filepath.Join(filepath.Dir(path), ".new-"+newID())
 	f, err := createPrivate(name, group)

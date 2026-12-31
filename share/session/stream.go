@@ -113,6 +113,8 @@ type Stream struct {
 	endOnce  sync.Once
 	released bool
 
+	direct []*directConn // the attachments that were direct, for TrafficOf
+
 	st StreamStats
 }
 
@@ -317,6 +319,23 @@ func (s *Stream) Stats() StreamStats {
 // Hold is how long the device holds the stream after a drop: the answer's hold on the person's side.
 func (s *Stream) Hold() time.Duration { return s.hold }
 
+// traffic is TrafficOf the stream.
+func (s *Stream) traffic() Traffic {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := Traffic{Path: PathRelay}
+	if s.att != nil {
+		if _, ok := s.att.rw.(*directConn); ok {
+			t.Path = PathDirect
+		}
+	}
+	for _, d := range s.direct {
+		t.Sent += d.sent.Load()
+		t.Received += d.received.Load()
+	}
+	return t
+}
+
 // --- attachments ---
 
 // attachLocked carries the stream over rw from now on; peerRecv is what the peer received (FIN counted). Kept bytes
@@ -337,6 +356,9 @@ func (s *Stream) attachLocked(rw io.ReadWriteCloser, peerRecv uint64) error {
 	s.stopHoldLocked()
 	a := &attachment{rw: rw}
 	s.att = a
+	if d, ok := rw.(*directConn); ok {
+		s.direct = append(s.direct, d)
+	}
 	s.detached = make(chan struct{})
 	s.ackDue = true // the last ACK may have been lost with the cut; it also carries the limit
 	s.st.Attachments++

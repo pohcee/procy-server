@@ -23,6 +23,9 @@ const (
 type OfferRequest struct {
 	Token  string   `json:"token"`
 	Offers []string `json:"offers"`
+	// Test is for a connection that only shows whether one can be made. Only the Procy server says so to a device, for
+	// somebody who may set up its tunnels; Token is empty then.
+	Test bool `json:"test,omitempty"`
 }
 
 // OfferResponse is its answer.

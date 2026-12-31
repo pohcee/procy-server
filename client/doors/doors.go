@@ -7,7 +7,16 @@ package doors
 import (
 	"github.com/pohcee/procy-server/share/clientconfig"
 	"github.com/pohcee/procy-server/share/doors"
+	"github.com/pohcee/procy-server/share/session"
 )
+
+// wayName is how c's bytes go, for the log.
+func wayName(c session.Conn) string {
+	if session.TrafficOf(c).Path == session.PathDirect {
+		return "directly"
+	}
+	return "through the Procy server"
+}
 
 // Reported is ConnectionRequest.DoorsVersion: doors.VersionManaged when the client has doors, from its config or from
 // the server, and a device key (connectVersion >= 1), else 0. The config was validated at start.
