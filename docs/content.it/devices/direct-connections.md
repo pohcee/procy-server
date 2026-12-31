@@ -2,7 +2,7 @@
 title: "Connessioni dirette"
 weight: 28
 slug: direct-connections
-source_hash: 1f4bb6fd2b058af759f68b58d132829c95d19027793a2729e115b7bc59ed21bf
+source_hash: 906ce2b348618046e483f0974906434b5d66777d7b9ea71120a0c69de5c09816
 ---
 {{< toc >}}
 
@@ -303,6 +303,31 @@ Il pacchetto deve comparire sul dispositivo. Non c’è risposta, ed è giusto c
 - L’[attività dei tunnel](/docs/remote-access/tunnel-activity/) indica **Diretto** per ogni connessione di un tunnel tra
   dispositivi e di `procy` che è andata direttamente. I suoi byte li riferiscono i due capi, e non contano come traffico della tua
   organizzazione. Le connessioni da pagine web non sono elencate lì; la pagina del tunnel mostra quanti browser sono connessi.
+
+## Quanto è veloce {#how-fast-it-is}
+
+Una connessione diretta non è sempre la più veloce. A parità di distanza trasferisce spesso i file grandi più lentamente del
+percorso tramite il server, perché le connessioni che i browser possono creare rallentano di più quando si perdono pacchetti.
+
+Ecco di quanto la connessione diretta è stata **più lenta** di quella tramite il server, con un file di 100 MB tra due dispositivi
+con 100 Mbit/s ciascuno:
+
+| Andata e ritorno tra i capi | Nessun pacchetto perso | 1 su 10.000 perso | 1 su 1.000 perso |
+| --- | --- | --- | --- |
+| < 1 ms (una stessa rete) | 4% | 4% | 4% |
+| 10 ms | 4% | 4% | 19% |
+| 30 ms | 4% | 8% | 57% |
+| 80 ms | 2% | 56% | 73% |
+
+- **Con 1 Gbit/s** la connessione diretta è stata dal 28% all’88% più lenta. Una connessione ha raggiunto al massimo circa 30 MB/s, e
+  di più su un computer più veloce.
+- **Sono valori di laboratorio** della versione 0.52, con un server a metà strada tra i capi e senza altro carico. Se il server è
+  lontano o occupato, la connessione diretta può essere più veloce. Per confrontare sulle tue linee, copia un file grande con
+  `procy --path direct` e con `procy --path relay`.
+- **Stabilire la connessione** richiede fino a circa un secondo in più che tramite il server.
+
+Scegli la connessione diretta perché i dati non passino dal server, o perché i capi sono vicini. Per file grandi su lunghe distanze
+il percorso tramite il server è di solito più veloce. I tunnel da pagine web sono sempre diretti.
 
 ## Sul tuo server {#on-your-own-server}
 

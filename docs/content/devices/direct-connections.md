@@ -295,6 +295,29 @@ The packet must show up at the device. There is no answer, and that is right.
   `procy` that went directly. The two ends report its bytes, and they don't count as traffic of your organization. Connections
   from web pages aren't listed there; the tunnel's page shows how many browsers are connected.
 
+## How fast it is
+
+A direct connection isn't always the faster one. Over the same distance, it often moves large files more slowly than the way
+through the server, because the connections that browsers can make slow down more when packets get lost.
+
+This is how much **slower** direct was than through the server, for a file of 100 MB between two devices with 100 Mbit/s each:
+
+| Round trip between the ends | No packets lost | 1 in 10,000 lost | 1 in 1,000 lost |
+| --- | --- | --- | --- |
+| < 1 ms (one network) | 4% | 4% | 4% |
+| 10 ms | 4% | 4% | 19% |
+| 30 ms | 4% | 8% | 57% |
+| 80 ms | 2% | 56% | 73% |
+
+- **With 1 Gbit/s** direct was 28% to 88% slower. One connection reached at most about 30 MB/s, and more on a faster computer.
+- **These are laboratory values** of version 0.52, with a server halfway between the ends that did nothing else. If the server is
+  far away or busy, direct can be the faster way. To compare on your own lines, copy a large file with `procy --path direct` and
+  with `procy --path relay`.
+- **Making the connection** takes up to about a second longer than through the server.
+
+Choose direct so that the data stays off the server, or because the ends are close to each other. For large files over long
+distances, the way through the server is usually faster. Tunnels from web pages are always direct.
+
 ## On your own server
 
 Server 0.52.0 has direct connections. Unless all devices and people are in one network, it needs STUN servers in `rportd.conf`:
