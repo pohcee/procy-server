@@ -5081,9 +5081,10 @@ func (a *Association) onRackAfterSACK( // nolint:gocognit,cyclop,gocyclo
 				continue
 			}
 
-			if chunk.retransmit || chunk.nSent > 1 {
-				// Either already scheduled for retransmit or not an original send:
-				// skip but keep in list in case it's still outstanding.
+			if chunk.retransmit {
+				// Already scheduled for retransmit: skip but keep in list in case it's still outstanding.
+				// One that was retransmitted before counts from then: without that, a retransmission
+				// that is lost too waits for the T3-rtx timer.
 				chunk = next
 
 				continue
@@ -5202,7 +5203,7 @@ func (a *Association) onRackTimeoutLocked() { //nolint:cyclop
 
 			continue
 		}
-		if chunk.retransmit || chunk.nSent > 1 {
+		if chunk.retransmit {
 			chunk = next
 
 			continue

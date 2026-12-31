@@ -240,6 +240,7 @@ Megabytes a second with 40 ms from end to end and back, on a busy machine:
 |---|---|---|
 | Fast line | 5 to 10 | 13 to 25 |
 | 50 Mbit/s | 4.4 to 5 | 5.6 |
+| 300 Mbit/s, 30 ms, a router that holds 2000 packets | | 33 |
 | Fast line, 0.1% of packets lost | | 10 |
 | Fast line, 1% lost | | 2.7 to 2.9 |
 

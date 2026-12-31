@@ -65,7 +65,8 @@ export const scenarios = {
 		const out = await page.evaluate(async ({ n, each, window }) => {
 			const c = await client({ connections: n });
 			while ((await c.stats()).some((s) => !s.open)) await sleep(20);
-			let bytes = 0;
+			let bytes = 0, before = 0;
+			const each1s = [], clock = setInterval(() => { each1s.push(Math.round((bytes - before) / 1e5) / 10); before = bytes; }, 1000);
 			const t = performance.now();
 			const stop = t + 15000;
 			await Promise.all(Array.from({ length: n * each }, async (_, i) => {
@@ -74,9 +75,10 @@ export const scenarios = {
 				while (performance.now() < stop) { const { value, done } = await r.read(); if (done) break; bytes += value.length; }
 				await r.cancel().catch(() => {}); w.abort().catch(() => {});
 			}));
-			return { bytes, ms: performance.now() - t, stats: await c.stats() };
+			clearInterval(clock);
+			return { bytes, each1s, ms: performance.now() - t, stats: await c.stats() };
 		}, { n, each, window });
-		return { links: n, streams: n * each, window, MBps: speed(out.bytes, out.ms), rtt: out.stats[0].rtt };
+		return { links: n, streams: n * each, window, MBps: speed(out.bytes, out.ms), each1s: out.each1s.join(' '), rtt: out.stats[0].rtt };
 	},
 	async many({ page, sums }) {
 		const all = Object.keys(sums).filter((n) => n.startsWith('many'));

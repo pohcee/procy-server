@@ -3,7 +3,7 @@
 #   devices 10.1.0.2, 10.1.0.3 - natA 203.0.113.10 = internet, STUN 203.0.113.1 = natB 203.0.113.20 - browser 10.2.0.2
 # Run through run.sh. NAT_A, NAT_B: easy (a port stays the same for every destination) or hard (another random one for
 # each). BLOCK_UDP=1: the browser's router lets no UDP out. DELAY: round trip in ms. RATE: the device's upload, such as
-# 50mbit. LOSS: percent. FORWARD=1: natA forwards UDP port 4001 to port 4000 of the first device and 4002 to that of the
+# 50mbit. LOSS: percent. QUEUE: how many packets wait at the RATE; else what takes 100 ms. FORWARD=1: natA forwards UDP port 4001 to port 4000 of the first device and 4002 to that of the
 # second; FORWARD=full also lets what the devices send from there leave from the same outside port. IPV6=1: every network
 # has IPv6 too, behind firewalls that let only answers in.
 set -e
@@ -65,7 +65,8 @@ if [ -n "$DELAY$RATE$LOSS" ]; then
 	ip netns exec natB tc qdisc add dev wan root netem delay ${half}ms limit 20000
 	[ -n "$RATE" ] && ip netns exec natA tc qdisc add dev lan ingress 2>/dev/null
 	if [ -n "$RATE" ]; then
-		ip netns exec dev tc qdisc add dev eth0 root tbf rate "$RATE" burst 64kb latency 100ms
+		if [ -n "$QUEUE" ]; then ip netns exec dev tc qdisc add dev eth0 root netem rate "$RATE" limit "$QUEUE"
+		else ip netns exec dev tc qdisc add dev eth0 root tbf rate "$RATE" burst 64kb latency 100ms; fi
 	fi
 fi
 exec "$@"
