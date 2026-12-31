@@ -140,7 +140,7 @@ export const scenarios = {
 	},
 	async refuses({ page }) {
 		const out = await page.evaluate(async () => ({
-			device: await code(client({ authorize: async () => ({ url: '/v1/offer', token: 'x', device: 'sha-256 AA:BB' }) })),
+			device: await code(client({ authorize: async ({ fingerprint }) => ({ ...await window.auth('dev', fingerprint), device: 'sha-256 AA:BB' }) })),
 			gone: await code(client({ authorize: async () => ({ url: '/v1/nothing', token: 'x', device: window.fp }) })),
 			api: await code(client({ authorize: async () => { throw new Error('no'); } })),
 		}));
@@ -149,8 +149,9 @@ export const scenarios = {
 	// The offers' key is swapped on the way for another one: the handshake must fail.
 	async swapped({ page, device }) {
 		const out = await page.evaluate(async () => code(client({ timeout: 6000, signal: async (a, offers) => {
-			const r = await fetch('/v1/offer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-				token: 'x', offers: offers.map((s) => s.replace(/(a=fingerprint:sha-256 )(..)/g, (_, p, x) => p + (x === '00' ? '01' : '00'))) }) });
+			offers = offers.map((s) => s.replace(/(a=fingerprint:sha-256 )(..)/g, (_, p, x) => p + (x === '00' ? '01' : '00')));
+			const { token } = await window.auth('dev', offers[0].match(/a=fingerprint:sha-256 (\S+)/)[1]); // so that the device answers
+			const r = await fetch('/v1/offer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, offers }) });
 			window.answered = r.status;
 			return (await r.json()).answers;
 		} })));
@@ -168,7 +169,7 @@ export const scenarios = {
 	// One page, two devices behind one router. WAY: how it must have got there.
 	async devices({ page, sums }) {
 		const out = await page.evaluate(async () => {
-			const second = async ({ fingerprint }) => { window.fpOf2 = fingerprint; return { url: '/dev2/v1/offer', token: 'x', device: window.fp2 }; };
+			const second = async ({ fingerprint }) => { window.fpOf2 = fingerprint; return { ...await window.auth('dev2', fingerprint), device: window.fp2 }; };
 			const t = performance.now();
 			const [a, b] = await Promise.all([client(), client({ authorize: second })]);
 			const ms = Math.round(performance.now() - t);
@@ -176,7 +177,7 @@ export const scenarios = {
 			const got = await Promise.all([file(a, 'mid'), file(b, 'mid'), file(a, 'f2'), file(b, 'f2')]);
 			const stats = [...await a.stats(), ...await b.stats()];
 			// the second device's address with the first one's key
-			const mixed = await code(client({ authorize: async () => ({ url: '/dev2/v1/offer', token: 'x', device: window.fp }) }));
+			const mixed = await code(client({ authorize: async ({ fingerprint }) => ({ ...await window.auth('dev2', fingerprint), device: window.fp }) }));
 			return { ms, differ: fp !== fp2, md5: got.map((g) => g.md5), ways: stats.map((s) => s.way), mixed };
 		});
 		assert.ok(out.differ);

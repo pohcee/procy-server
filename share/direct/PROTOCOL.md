@@ -15,8 +15,8 @@ networks don't allow a direct connection, the page is told `no_direct_connection
                               └────────────────┘                        └────────────────┘
 ```
 
-The introducer carries one request and its answer, and none of the data. It can be the application's own server. (That
-Procy's server does it is planned: `POST /api/v1/direct/connect`, with the same body.)
+The introducer carries one request and its answer, and none of the data. It is Procy's server, for devices with
+the Procy client, or the application's own server.
 
 ## What it promises
 
@@ -34,7 +34,31 @@ Procy's server does it is planned: `POST /api/v1/direct/connect`, with the same 
 
 Your program still has to check that the browser may have what it asks for: the tunnel says who, not what.
 
-## The device
+## With Procy
+
+The Procy client runs the device's part as a process of its own, with the settings in its `rport.conf`:
+
+```toml
+[direct]
+  enabled = true
+  target = '127.0.0.1:8090'
+  keys = ['2026-12:public key, 32 bytes in base64url']
+  stun = ['stun.example.com:3478']
+```
+
+`rport.example.conf` has the others; they are those of the next section, but `max_browsers`, `idle` (such as `'15m'`) and
+`dir` (the folder `direct` in the client's `data_dir` by default). The device's ID is the client's. A mistake turns
+direct connections off and is in the client's log; everything else works.
+
+An administrator of the organization gives Procy's server the same public keys and the pages that may ask:
+`PUT /api/v1/organization/direct` with `{"keys": [{"id": "2026-12", "key": "…"}], "origins": ["https://app.example.com"]}`.
+Pages then send their offers to `/api/v1/direct/ORGANIZATION/connect` there: that is the `url` to answer in `authorize`.
+Both check every token, the server and the device. Per minute and server node, 300 attempts of one address, 10 of one
+browser key and 120 to one device are let through.
+
+With `stun_listen = "0.0.0.0:3478"` in its `[direct]`, Procy's server is a STUN server too.
+
+## The device without Procy
 
 `go build ./cmd/procy-direct`, then `procy-direct -config direct.json`:
 
@@ -84,6 +108,9 @@ Some routers use another outside port for every destination (symmetric NAT). Unl
 the two then can't find each other. The site can forward one UDP port to the device instead. All connections share it, and
 the other ways are still tried. The port answers nobody who wasn't announced by an offer: garbage, unknown names and wrong
 passwords get no answer.
+
+The answers that the device sends from its `udp_port` must leave from the forwarded outside address and port too. Most
+routers do that by themselves; one with several outside addresses may need a rule for it.
 
 With several devices behind one router, each gets an outside port of its own: 7651 to the first device's `udp_port`, 7652
 to the second's. The `udp_port` can be the same on both. The token says which device a browser reaches, and one page can
@@ -199,6 +226,7 @@ Unknown text messages are ignored.
 ## Speed and tests
 
 `web/test/run.sh` runs Chrome and a device behind two simulated routers; `web/test/net.sh` has the settings.
+With `PROCY=1` a Procy server introduces them, and the Procy client runs on the device.
 
 Megabytes a second with 40 ms from end to end and back, on a busy machine:
 

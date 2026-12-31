@@ -1,0 +1,59 @@
+get:
+  tags:
+    - Direct connections
+  summary: The organization's keys and pages for direct connections (administrators)
+  operationId: OrganizationDirectGet
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/DirectSetting.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+put:
+  tags:
+    - Direct connections
+  summary: Replace the organization's keys and pages for direct connections (administrators)
+  description: >-
+    Applications sign tokens with the private keys; the server and the devices check them with the public ones. With two
+    keys, one can be changed without a break. Each device has the keys in its own settings too (`[direct]` in rport.conf):
+    the server can't let anybody in alone. Takes effect at once; open connections stay. In the audit log as
+    `organization.direct`.
+  operationId: OrganizationDirectPut
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          $ref: ../components/schemas/DirectSetting.yaml
+  responses:
+    '200':
+      description: Changed
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/DirectSetting.yaml
+    '400':
+      description: A key or an origin that can't be used
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

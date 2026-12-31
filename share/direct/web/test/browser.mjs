@@ -1,6 +1,8 @@
 // Runs in the browser's network: serves the page on localhost, starts Chrome and runs the scenarios.
+// With PROCY (a folder) the offers go to a Procy server with tokens, as in an application; else straight to the device.
 // node test/browser.mjs FOLDER-OF-SOCKETS SUMS.json SCENARIO...   STUN: servers, unless they are those of net.sh
 import http from 'node:http';
+import { createPrivateKey, sign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 
@@ -20,6 +22,15 @@ export function device(method, path, body, name = 'dev') {
 	});
 }
 
+const procy = process.env.PROCY && createPrivateKey(readFileSync(`${process.env.PROCY}/token.pem`));
+// what the page's application answers
+function authorize(name, fp) {
+	if (!procy) return { url: name === 'dev' ? '/v1/offer' : `/${name}/v1/offer`, token: 'x' };
+	const part = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+	const s = `${part({ alg: 'EdDSA', kid: 'k1' })}.${part({ aud: 'procy-direct', device: name, fp, exp: Math.floor(Date.now() / 1000) + 60 })}`;
+	return { url: 'http://203.0.113.1:3000/api/v1/direct/default/connect', token: `${s}.${sign(null, Buffer.from(s), procy).toString('base64url')}` };
+}
+
 const server = http.createServer(async (req, res) => {
 	const file = { '/': ['text/html', '<!doctype html><title>test</title>'], '/index.js': ['text/javascript', readFileSync(dist)],
 		'/md5.js': ['text/javascript', readFileSync(new URL('./md5.js', import.meta.url))],
@@ -27,10 +38,14 @@ const server = http.createServer(async (req, res) => {
 	if (file) return res.writeHead(200, { 'Content-Type': file[0] }).end(file[1]);
 	let s = '';
 	for await (const d of req) s += d;
+	if (req.url === '/authorize') {
+		const { name, fp } = JSON.parse(s);
+		return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(authorize(name, fp)));
+	}
 	const [, name, path] = req.url.match(/^\/(dev2)(\/.*)$/) ?? [, 'dev', req.url];
 	const r = await device(req.method, path, s && JSON.parse(s), name);
 	res.writeHead(r.status, { 'Content-Type': 'application/json' }).end(r.body);
-}).listen(0, '127.0.0.1');
+}).listen(procy ? 8000 : 0, '127.0.0.1');
 await new Promise((r) => server.on('listening', r));
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME ?? '/usr/bin/google-chrome', args: ['--no-sandbox'] });
@@ -46,10 +61,11 @@ for (const name of names) {
 		Object.assign(window, d, { MD5 });
 		const key = async (at) => (await (await fetch(at + '/v1/identity')).json()).fingerprint;
 		window.fp = await key(''); window.fp2 = await key('/dev2');
+		window.auth = async (name, fp) => (await fetch('/authorize', { method: 'POST', body: JSON.stringify({ name, fp }) })).json();
 		window.client = async (o = {}) => {
 			const c = new d.DirectClient({
 				stun: ${JSON.stringify(process.env.STUN?.split(' ') ?? ['stun:203.0.113.1:3478', ...(process.env.IPV6 ? ['stun:[2600:c::1]:3478'] : [])])}, connections: 4,
-				authorize: async ({ fingerprint }) => { c.fp = fingerprint; return { url: '/v1/offer', token: 'x', device: window.fp }; },
+				authorize: async ({ fingerprint }) => { c.fp = fingerprint; return { ...await auth('dev', fingerprint), device: window.fp }; },
 				...o,
 			});
 			await c.connect();

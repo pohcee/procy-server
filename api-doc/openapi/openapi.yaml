@@ -25,6 +25,8 @@ tags:
     description: Profile and System Information
   - name: Clients and Tunnels
     description: For more details https://procy.sh/docs/remote-access/managing-tunnels/
+  - name: Direct connections
+    description: Web pages that exchange data with a program on a device, without a server in between
   - name: Client Groups
     description: For more details https://procy.sh/docs/devices/client-groups/
   - name: Device Profiles
@@ -164,6 +166,10 @@ paths:
     $ref: paths/organization_sign-in.yaml
   /organization/language:
     $ref: paths/organization_language.yaml
+  /organization/direct:
+    $ref: paths/organization_direct.yaml
+  /direct/{organization}/connect:
+    $ref: paths/direct_{organization}_connect.yaml
   /organization/public-ports:
     $ref: paths/organization_public-ports.yaml
   /organization/public-ports/impact:
