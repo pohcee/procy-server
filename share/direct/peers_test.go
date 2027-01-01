@@ -64,7 +64,7 @@ func TestPeers(t *testing.T) {
 		t.Fatal("a link before there is one")
 	}
 	id := peerUp(t, a, b)
-	if a.Link("b") != id || a.Link("c") != "" || a.Busy("b") {
+	if a.Link("b") != id || a.Link("c") != "" || a.Busy("b") || a.Failed("b") {
 		t.Fatal("the link isn't there")
 	}
 	for !b.Has("a", id) {

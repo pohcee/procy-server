@@ -13,6 +13,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -36,6 +38,9 @@ type Control struct {
 
 // Child is the process for direct connections of a device with a Procy client. It ends when in does.
 func Child(in io.Reader, out io.Writer, log *slog.Logger) error {
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(400) // many small packets and little that lives: a fast connection gains a quarter
+	}
 	r := bufio.NewReader(in)
 	enc, dec := json.NewEncoder(out), json.NewDecoder(r)
 	var start Start
@@ -94,8 +99,9 @@ const Upgrade = "procy-peer"
 // control is what the client asks for.
 //
 //	POST /offer           introduce.OfferRequest → introduce.OfferResponse
+//	POST /relay           → a stream, for a browser that comes through the server
 //	POST /state, /check   → introduce.State
-//	POST /peers/link, busy, offer, connect, has, answer    PeerRequest → PeerResponse
+//	POST /peers/link, busy, failed, offer, connect, has, answer    PeerRequest → PeerResponse
 //	POST /peers/open, expect    PeerRequest → a stream
 func (h *Host) control(secret string) http.Handler {
 	mux := http.NewServeMux()
@@ -106,6 +112,14 @@ func (h *Host) control(secret string) http.Handler {
 		}
 		res, err := h.Offer(r.Context(), req)
 		reply(w, res, err)
+	})
+	mux.HandleFunc("POST /relay", func(w http.ResponseWriter, r *http.Request) {
+		if !readBody(w, r, &struct{}{}) { // upgrade wants nothing unread
+			return
+		}
+		if c := upgrade(w); c != nil {
+			h.Relay(c)
+		}
 	})
 	mux.HandleFunc("POST /state", func(w http.ResponseWriter, _ *http.Request) { reply(w, h.State(), nil) })
 	mux.HandleFunc("POST /check", func(w http.ResponseWriter, r *http.Request) { reply(w, h.Check(r.Context()), nil) })
@@ -129,6 +143,9 @@ func (h *Host) control(secret string) http.Handler {
 	})
 	peers("busy", func(_ context.Context, p *direct.Peers, r PeerRequest) (PeerResponse, error) {
 		return PeerResponse{Yes: p.Busy(r.Peer)}, nil
+	})
+	peers("failed", func(_ context.Context, p *direct.Peers, r PeerRequest) (PeerResponse, error) {
+		return PeerResponse{Yes: p.Failed(r.Peer)}, nil
 	})
 	peers("has", func(_ context.Context, p *direct.Peers, r PeerRequest) (PeerResponse, error) {
 		return PeerResponse{Yes: p.Has(r.Peer, r.Link)}, nil

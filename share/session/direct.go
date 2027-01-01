@@ -42,6 +42,9 @@ const (
 const (
 	DefaultDirectWait     = 4 * time.Second
 	DefaultDirectOnlyWait = 15 * time.Second
+	// ShortDirectWait is for PathDirectFirst when a link isn't expected to come up. The attempt goes on after it, so one
+	// that does come up is there for the next connection.
+	ShortDirectWait = time.Second
 	// acceptPathTimeout is how long the accepting side waits for the other's choice.
 	acceptPathTimeout = 25 * time.Second
 	maxSignal         = 256 << 10
@@ -75,6 +78,8 @@ type Links interface {
 	// Busy says that waiting for a link to peer makes no sense now: another connection makes one already, or it failed a
 	// short while ago.
 	Busy(peer string) bool
+	// Failed says that the last link to peer that was tried didn't come up, a while ago.
+	Failed(peer string) bool
 	// Offer starts a new link: its ID, for both ends, and what the other end needs to answer.
 	Offer(ctx context.Context, peer string) (link string, offers []string, err error)
 	// Connect finishes it with the answers. It returns when the link is up, or can't be. With an error from ctx alone it
@@ -179,6 +184,9 @@ func (o DialOptions) dialPath(ctx context.Context, tc *tls.Conn, raw io.Closer, 
 		if o.Path == PathDirect {
 			wait = DefaultDirectOnlyWait
 		}
+	}
+	if o.Path == PathDirectFirst && o.Links.Failed(o.PeerKey) {
+		wait = min(wait, ShortDirectWait)
 	}
 	dctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()

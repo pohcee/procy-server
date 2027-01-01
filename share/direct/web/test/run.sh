@@ -4,6 +4,7 @@
 # PROCY=1: with a Procy server on the internet and the Procy client on the devices, instead of procy-direct alone.
 # BROWSER=dev2: the browser is in the network of the devices.
 # CLI=FILE: with PROCY, runs procy.sh with this procy program in place of the browser and the scenarios.
+# TUNNEL_PATH, TOKEN_PATH: with PROCY, how the tunnels and the page's tokens let connections go: direct, direct_first, relay.
 # PORT=1: the devices have a UDP port that natA may forward (FORWARD in net.sh).
 set -e
 cd "$(dirname "$0")/.."
@@ -40,7 +41,7 @@ jwt_secret = "test-secret-0123456789abcdef-0123456789"\n[direct]\nstun_listen = 
 		mkdir -p "$T/data-$d/direct"; rm -rf "${T:?}/$d"; ln -s "data-$d/direct" "$T/$d" # /var/lib/procy-direct can't be made here
 		printf '[client]\nserver = "203.0.113.1:8080"\nauth = "test:test-password"\nid = "%s"\nname = "%s"\ndata_dir = "%s"
 allow_root = true\n[logging]\nlog_level = "debug"\nlog_file = "%s"\n' $d $d "$T/data-$d" "$T/log-$d" >"$T/rport-$d.conf"
-		echo "{\"tunnel\":{\"name\":\"test\",\"target\":\"127.0.0.1:8090\",\"enabled\":true},\"forwarded\":$forwarded}" >"$T/direct-$d"
+		echo "{\"tunnel\":{\"name\":\"test\",\"target\":\"127.0.0.1:8090\",\"enabled\":true,\"path\":\"${TUNNEL_PATH:-direct}\"},\"forwarded\":$forwarded}" >"$T/direct-$d"
 	done
 	rm -f "$T"/log-*
 	export PROCY="$T"

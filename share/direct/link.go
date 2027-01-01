@@ -12,7 +12,8 @@ import (
 // link is one connection of a session.
 type link struct {
 	sess      *session
-	pc        *webrtc.PeerConnection
+	pc        *webrtc.PeerConnection // nil with relay
+	relay     *relay
 	ctx       context.Context
 	stop      context.CancelFunc
 	opened    chan struct{}
@@ -108,6 +109,11 @@ func (l *link) run() {
 // close closes the connection. With a code, the browser is told first.
 func (l *link) close(code string) {
 	l.closeOnce.Do(func() {
+		if l.relay != nil {
+			l.relay.close(code)
+			l.stop()
+			return
+		}
 		l.stop()
 		if l.pc == nil {
 			return

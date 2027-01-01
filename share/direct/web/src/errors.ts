@@ -9,6 +9,7 @@
  * - update_needed: its Procy client is too old
  * - refused_by_device: its own configuration doesn't allow it
  * - idle, closed: the device ended the connection
+ * - relay_only: connections to this device go through Procy's server, not directly; the client does that by itself when it may
  * - bad_request: something that can't be used
  * From the client:
  * - no_direct_connection: the networks don't allow one; use another way. `detail` says more
@@ -20,7 +21,7 @@
  */
 export type Code =
 	| 'refused' | 'busy' | 'rate_limited' | 'unavailable' | 'offline' | 'idle' | 'closed' | 'bad_request'
-	| 'not_set_up' | 'update_needed' | 'refused_by_device' | 'unsupported'
+	| 'not_set_up' | 'update_needed' | 'refused_by_device' | 'relay_only' | 'unsupported'
 	| 'no_direct_connection' | 'wrong_device' | 'signaling' | 'lost' | 'cancelled';
 
 /**

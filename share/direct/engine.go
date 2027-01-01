@@ -20,6 +20,7 @@ type Net struct {
 	browser *webrtc.API
 	peer    *webrtc.API
 	log     *slog.Logger
+	luck    luck
 }
 
 // NewNet opens the port, if there is one.

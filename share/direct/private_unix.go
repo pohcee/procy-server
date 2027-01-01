@@ -53,6 +53,23 @@ func groupFor(dir, group string) (int, error) {
 	return int(st.Gid), nil
 }
 
+// sharedWith says whether the file's group is the one that createPrivate would give it.
+func sharedWith(name, group string) bool {
+	gid, err := groupFor(filepath.Dir(name), group)
+	if err != nil {
+		return true // writing it would fail too
+	}
+	fi, err := os.Stat(name)
+	if err != nil {
+		return false
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok || gid < 0 {
+		return !ok || fi.Mode().Perm()&0o040 == 0
+	}
+	return int(st.Gid) == gid && fi.Mode().Perm()&0o040 != 0
+}
+
 func createPrivate(name, group string) (*os.File, error) {
 	gid := -1
 	if group != noGroup {

@@ -26,7 +26,7 @@ const (
 	// provenTimeout is how long a session may stay without a byte from the program: it hasn't accepted the browser.
 	provenTimeout = 2 * time.Minute
 	// testLife is how long a connection of AnswerTest stays.
-	testLife = 30 * time.Second
+	testLife = time.Minute
 	// keepEnded is how long an ended session stays in Sessions.
 	keepEnded    = time.Hour
 	maxKeptEnded = 1000
@@ -41,6 +41,10 @@ type Config struct {
 	Secret string
 	// CheckToken, when set, checks the token that comes with offers, whatever the introducing server checked.
 	CheckToken func(token, fingerprint string) error
+	// CheckRelay is CheckToken for a browser that comes through the server.
+	CheckRelay func(token, fingerprint string) error
+	// Test: its sessions are tests only (AnswerTest, Relay with Test). They reach no program, but measure the speed.
+	Test bool
 	// STUN are the servers that tell the device its public address ("stun:host:port").
 	STUN []string
 	// Port is a UDP port that the site forwards to the device.
@@ -73,10 +77,10 @@ func New(cfg Config) (*Service, error) {
 	if cfg.Identity == nil {
 		return nil, errors.New("an identity is required")
 	}
-	if len(cfg.Secret) < MinSecret {
+	if !cfg.Test && len(cfg.Secret) < MinSecret {
 		return nil, fmt.Errorf("the secret needs at least %d characters", MinSecret)
 	}
-	if !loopbackAddr(cfg.Target) {
+	if !cfg.Test && !loopbackAddr(cfg.Target) {
 		return nil, errors.New("the target must be a loopback address with a port, such as 127.0.0.1:8090")
 	}
 	if cfg.MaxSessions <= 0 {
@@ -107,6 +111,9 @@ func (s *Service) Fingerprint() string { return s.cfg.Identity.Fingerprint() }
 // Answer answers the offers (SDP) of one browser, one connection each, all made with the same key. The session it returns
 // the ID of goes on by itself.
 func (s *Service) Answer(ctx context.Context, token string, offers []string) (answers []string, id string, err error) {
+	if s.cfg.Test {
+		return nil, "", &Error{CodeBadRequest, "for tests only"}
+	}
 	if len(offers) == 0 || len(offers) > introduce.MaxOffers {
 		return nil, "", &Error{CodeBadRequest, fmt.Sprintf("from 1 to %d offers", introduce.MaxOffers)}
 	}
@@ -123,14 +130,14 @@ func (s *Service) Answer(ctx context.Context, token string, offers []string) (an
 		return nil, "", err
 	}
 	defer s.unreserve()
-	return s.connect(ctx, fp, offers, false)
+	return s.connect(ctx, fp, offers)
 }
 
 // AnswerTest answers the offers of a browser that only finds out whether a connection can be made: it carries nothing to
-// the program, and ends after a short while. It needs no token; whoever calls it says who may test.
+// a program, and ends after a short while. It needs no token; whoever calls it says who may test.
 func (s *Service) AnswerTest(ctx context.Context, offers []string) (answers []string, id string, err error) {
-	if len(offers) != 1 {
-		return nil, "", &Error{CodeBadRequest, "a test is one offer"}
+	if !s.cfg.Test || len(offers) == 0 || len(offers) > introduce.MaxOffers {
+		return nil, "", &Error{CodeBadRequest, fmt.Sprintf("a test has from 1 to %d offers", introduce.MaxOffers)}
 	}
 	fp, err := introduce.OfferFingerprint(offers)
 	if err != nil {
@@ -140,12 +147,11 @@ func (s *Service) AnswerTest(ctx context.Context, offers []string) (answers []st
 		return nil, "", err
 	}
 	defer s.unreserve()
-	return s.connect(ctx, fp, offers, true)
+	return s.connect(ctx, fp, offers)
 }
 
-func (s *Service) connect(ctx context.Context, fp string, offers []string, test bool) (answers []string, id string, err error) {
+func (s *Service) connect(ctx context.Context, fp string, offers []string) (answers []string, id string, err error) {
 	sess := s.newSession(fp)
-	sess.test = test
 	answers, err = sess.answer(ctx, offers)
 	if err != nil {
 		sess.end(CodeBadRequest)

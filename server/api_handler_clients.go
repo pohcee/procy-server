@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/gorilla/mux"
@@ -175,10 +176,23 @@ func (al *APIListener) handleGetClients(w http.ResponseWriter, req *http.Request
 		return
 	}
 
+	// not a field of a device
+	var byDirect *query.FilterOption
+	if i := slices.IndexFunc(options.Filters, func(f query.FilterOption) bool { return slices.Equal(f.Column, []string{"direct"}) }); i >= 0 {
+		f := options.Filters[i]
+		byDirect, options.Filters = &f, slices.Delete(slices.Clone(options.Filters), i, i+1)
+	}
 	filteredClients, err := al.clientService.GetFilteredUserClients(req.Context(), curUser, options.Filters, groups)
 	if err != nil {
 		al.jsonError(w, err)
 		return
+	}
+
+	if byDirect != nil {
+		if filteredClients, err = al.filterDirect(req.Context(), filteredClients, *byDirect); err != nil {
+			al.jsonError(w, err)
+			return
+		}
 	}
 
 	sortFunc(filteredClients, desc)

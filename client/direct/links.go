@@ -125,6 +125,13 @@ func (m links) Busy(peer string) bool {
 	return err != nil || res.Yes
 }
 
+func (m links) Failed(peer string) bool {
+	ctx, cancel := context.WithTimeout(m.ctx, quick)
+	defer cancel()
+	res, _ := m.peers(ctx, "failed", daemon.PeerRequest{Peer: peer})
+	return res.Yes
+}
+
 func (m links) Offer(ctx context.Context, peer string) (string, []string, error) {
 	res, err := m.peers(ctx, "offer", daemon.PeerRequest{Peer: peer})
 	return res.Link, res.SDP, err
@@ -147,8 +154,27 @@ func (m links) Answer(ctx context.Context, peer, link string, offers []string) (
 	return res.SDP, err
 }
 
+// Relay joins a browser that comes through the server to the process, until one of them ends.
+func (m *Manager) Relay(c io.ReadWriteCloser) {
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(m.ctx, requestTimeout)
+	defer cancel()
+	p, err := links{m}.stream(ctx, "/relay", struct{}{})
+	if err != nil {
+		m.log.Errorf("a browser through the server: %v", err)
+		b, _ := json.Marshal(sharedirect.Error{Code: sharedirect.CodeUnavailable, Message: "direct connections aren't ready on the device"})
+		_ = introduce.WriteFrame(c, b)
+		return
+	}
+	defer p.Close()
+	done := make(chan struct{}, 2)
+	go func() { _, _ = io.Copy(p.TCPConn, c); done <- struct{}{} }()
+	go func() { _, _ = p.WriteTo(c); done <- struct{}{} }()
+	<-done
+}
+
 // stream makes a request that becomes a stream.
-func (m links) stream(ctx context.Context, what string, req daemon.PeerRequest) (*conn, error) {
+func (m links) stream(ctx context.Context, path string, req any) (*conn, error) {
 	c, err := m.running(ctx)
 	if err != nil {
 		return nil, err
@@ -157,7 +183,7 @@ func (m links) stream(ctx context.Context, what string, req daemon.PeerRequest) 
 	if err != nil {
 		return nil, err
 	}
-	tc, r, res, err := request(ctx, c, "/peers/"+what, b)
+	tc, r, res, err := request(ctx, c, path, b)
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +196,7 @@ func (m links) stream(ctx context.Context, what string, req daemon.PeerRequest) 
 }
 
 func (m links) Open(ctx context.Context, link, ticket string) (session.Conn, error) {
-	c, err := m.stream(ctx, "open", daemon.PeerRequest{Link: link, Ticket: ticket})
+	c, err := m.stream(ctx, "/peers/open", daemon.PeerRequest{Link: link, Ticket: ticket})
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +206,7 @@ func (m links) Open(ctx context.Context, link, ticket string) (session.Conn, err
 func (m links) Expect(ticket string) (take func(ctx context.Context) (session.Conn, error), forget func()) {
 	ctx, cancel := context.WithTimeout(m.ctx, requestTimeout)
 	defer cancel()
-	c, err := m.stream(ctx, "expect", daemon.PeerRequest{Ticket: ticket})
+	c, err := m.stream(ctx, "/peers/expect", daemon.PeerRequest{Ticket: ticket})
 	if err != nil {
 		return func(context.Context) (session.Conn, error) { return nil, err }, func() {}
 	}

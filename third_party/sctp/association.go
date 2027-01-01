@@ -325,9 +325,10 @@ type Association struct {
 	partialBytesAcked         uint32
 	inFastRecovery            bool
 	fastRecoverExitPoint      uint32
-	minCwnd                   uint32 // Minimum congestion window
-	fastRtxWnd                uint32 // Send window for fast retransmit
-	cwndCAStep                uint32 // Step of congestion window increase at Congestion Avoidance
+	minCwnd                   uint32    // Minimum congestion window
+	fastRtxWnd                uint32    // Send window for fast retransmit
+	path                      pathModel // how far cwnd goes down (Procy)
+	cwndCAStep                uint32    // Step of congestion window increase at Congestion Avoidance
 
 	// RTX & Ack timer
 	rtoMgr     *rtoManager
@@ -3148,6 +3149,32 @@ func (a *Association) streamForAcknowledgedChunk(chunk *chunkPayloadData) *Strea
 	return a.streams[chunk.streamIdentifier]
 }
 
+// minRTT is the shortest round trip lately, 0 when none was measured. The caller holds the lock.
+func (a *Association) minRTT() time.Duration {
+	if d := a.rackMinRTT; d > 0 {
+		return d
+	}
+
+	return time.Duration(a.SRTT() * 1e6)
+}
+
+// cwndAfterLoss is the congestion window for a new fast recovery. The caller holds the lock.
+func (a *Association) cwndAfterLoss() uint32 {
+	if a.cwndCAStep == 0 {
+		return a.CWND() / 2
+	}
+
+	return a.path.afterLoss(a.CWND(), a.minRTT())
+}
+
+// countLoss counts a lost packet, and takes the window down further when many are. The caller holds the lock.
+func (a *Association) countLoss() {
+	if full := a.path.lostOne(a.MTU()); full && a.cwndCAStep != 0 && a.inFastRecovery {
+		a.ssthresh = max32(uint32(float64(a.CWND())*fullKeep), 4*a.MTU())
+		a.setCWND(a.ssthresh)
+	}
+}
+
 // The caller should hold the lock.
 func (a *Association) onCumulativeTSNAckPointAdvanced(totalBytesAcked int) {
 	// RFC 4960, sec 6.3.2.  Retransmission Timer Rules
@@ -3251,6 +3278,7 @@ func (a *Association) processFastRetransmission( //nolint:gocognit
 			if !c.acked && !c.abandoned() && c.missIndicator < 3 {
 				c.missIndicator++
 				if c.missIndicator == 3 {
+					a.countLoss()
 					if a.tlrActive {
 						a.tlrApplyAdditionalLossLocked(time.Now())
 					}
@@ -3261,7 +3289,7 @@ func (a *Association) processFastRetransmission( //nolint:gocognit
 						//     last sent, according to the formula described in Section 7.2.3.
 						a.inFastRecovery = true
 						a.fastRecoverExitPoint = htna
-						a.ssthresh = max32(a.CWND()/2, 4*a.MTU())
+						a.ssthresh = max32(a.cwndAfterLoss(), 4*a.MTU())
 						a.setCWND(a.ssthresh)
 						a.partialBytesAcked = 0
 						a.willRetransmitFast = true
@@ -3324,6 +3352,7 @@ func (a *Association) processAcknowledgement(
 	for _, nBytesAcked := range bytesAckedPerStream {
 		totalBytesAcked += nBytesAcked
 	}
+	a.path.acked(totalBytesAcked, a.MTU(), a.minRTT(), time.Now())
 
 	cumTSNAckPointAdvanced := false
 	if sna32LT(a.cumulativeTSNAckPoint, selectiveAckChunk.cumulativeTSNAck) {

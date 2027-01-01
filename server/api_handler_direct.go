@@ -19,6 +19,7 @@ import (
 	"github.com/pohcee/procy-server/server/routes"
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/direct/introduce"
+	"github.com/pohcee/procy-server/share/session"
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
@@ -55,6 +56,7 @@ type directAPI struct {
 	store                      directconn.Store
 	service                    *directconn.Service // sends devices their settings; nil: this process doesn't
 	networks, browsers, device *windowCounter
+	applications               *windowCounter
 	now                        func() time.Time
 }
 
@@ -63,7 +65,8 @@ func newDirectAPI(repos *Repositories) *directAPI {
 		return nil
 	}
 	return &directAPI{store: repos.DirectConnections, now: time.Now, networks: newWindowCounter(directPerNetwork, time.Minute),
-		browsers: newWindowCounter(directPerBrowser, time.Minute), device: newWindowCounter(directPerDevice, time.Minute)}
+		browsers: newWindowCounter(directPerBrowser, time.Minute), device: newWindowCounter(directPerDevice, time.Minute),
+		applications: newWindowCounter(directPerApplication, time.Minute)}
 }
 
 func (al *APIListener) addDirectRoutes(public, secureAPI, adminOnly, clientDetails *mux.Router) {
@@ -72,6 +75,8 @@ func (al *APIListener) addDirectRoutes(public, secureAPI, adminOnly, clientDetai
 	}
 	public.HandleFunc(directRoute, al.handleDirectConnect).Methods(http.MethodPost).Name(routes.DirectConnectRouteName)
 	public.HandleFunc(directRoute, al.handleDirectPreflight).Methods(http.MethodOptions)
+	public.HandleFunc(directRelayRoute, al.handleDirectRelay).Methods(http.MethodGet)
+	al.addDirectApplicationRoutes(public, adminOnly)
 	adminOnly.HandleFunc("/organization/direct", al.handleGetDirect).Methods(http.MethodGet)
 	adminOnly.HandleFunc("/organization/direct", al.handlePutDirect).Methods(http.MethodPut)
 	al.addDirectDeviceRoutes(secureAPI, clientDetails)
@@ -168,23 +173,30 @@ func (al *APIListener) handleDirectConnect(w http.ResponseWriter, req *http.Requ
 		directError(w, http.StatusBadRequest, directBadRequest, err.Error())
 		return
 	}
-	d := al.direct
-	now := d.now()
-	keys, err := st.Verifier()
-	if err != nil {
-		// as for a wrong key: nothing is said about which organizations there are
-		directError(w, http.StatusForbidden, directRefused, "the token isn't signed with a known key")
+	claims, set, why := al.directClaims(ctx, st, in.Token, fp)
+	if why != nil {
+		status := http.StatusForbidden
+		if why.Code == directUnavailable {
+			status = http.StatusServiceUnavailable
+		}
+		directError(w, status, why.Code, why.Message)
 		return
 	}
-	claims, err := keys.Verify(in.Token, fp, now)
-	if err != nil {
-		directError(w, http.StatusForbidden, directRefused, err.Error())
-		return
-	}
-	org := mux.Vars(req)["organization"]
+	d, now, org := al.direct, al.direct.now(), mux.Vars(req)["organization"]
 	if !d.browsers.allow(org+"\x00"+fp, now) || !d.device.allow(org+"\x00"+claims.Device, now) {
 		directTooMany(w)
 		return
+	}
+	if claims.Path == introduce.PathRelay || set.Web != nil && set.Web.Path == session.PathRelay {
+		directError(w, http.StatusConflict, directRelayOnly, "this connection goes through the server")
+		return
+	}
+	if claims.Relayable() {
+		// a client from before this choice would refuse such a token
+		if c, err := (directClients{al.clientService}).Client(ctx, claims.Device); err == nil && c != nil && c.Connected && c.Version < introduce.RelayVersion {
+			directError(w, http.StatusBadGateway, directUpdate, "the device's Procy client is from before connections through the server")
+			return
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, directTimeout)
 	defer cancel()
@@ -202,6 +214,16 @@ func (al *APIListener) handleDirectConnect(w http.ResponseWriter, req *http.Requ
 		al.Infof("direct connections: device %q of %q: %v", claims.Device, org, err)
 		directError(w, http.StatusBadGateway, directUnavailable, "the device can't be reached")
 		return
+	}
+	if answer.Status == http.StatusOK {
+		al.directTried(ctx, claims.Device)
+		var res introduce.OfferResponse
+		if claims.Relayable() && d.service != nil && json.Unmarshal(answer.Body, &res) == nil {
+			res.Unlikely = d.service.Outlook(ctx, claims.Device).State == directconn.DirectUnlikely
+			if b, err := json.Marshal(res); err == nil {
+				answer.Body = b
+			}
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(answer.Status)
@@ -268,7 +290,7 @@ func (al *APIListener) handlePutDirect(w http.ResponseWriter, req *http.Request)
 		al.jsonError(w, err)
 		return
 	}
-	in.Setting.ProcyPath = old.ProcyPath
+	in.Setting.ProcyPath, in.Applications = old.ProcyPath, old.Applications // those have routes of their own
 	if in.ProcyPath != nil {
 		in.Setting.ProcyPath = *in.ProcyPath
 	}

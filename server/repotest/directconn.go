@@ -67,7 +67,7 @@ func DirectDevices(t *testing.T, newRepos func(t *testing.T) (clients.ClientStor
 	assert.True(t, d.Empty())
 	assert.Equal(t, "c1", d.ClientID)
 
-	d.Web = &directconn.Web{Name: "Uploads", Target: "127.0.0.1:8090", Enabled: true, ProgramGroup: "staff"}
+	d.Web = &directconn.Web{Name: "Uploads", Target: "127.0.0.1:8090", Enabled: true, ProgramGroup: "staff", Path: "direct"}
 	d.Forwarded = introduce.Forwarded{UDPPort: 7650, OutsidePort: 7651, OutsideAddresses: []string{"203.0.113.7"}}
 	want := d
 	got, err := s.SetDevice(a, d, "jason")

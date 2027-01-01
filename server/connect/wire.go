@@ -74,6 +74,8 @@ type Direct struct {
 	Path string `json:"path"`
 	// STUN tell procy its outside address, "host:port".
 	STUN []string `json:"stun"`
+	// Unlikely says that the device wasn't reached directly lately: with PathDirectFirst procy waits less for it.
+	Unlikely bool `json:"unlikely,omitempty"`
 }
 
 // answer is the first frame, server → procy.

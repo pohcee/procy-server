@@ -403,7 +403,7 @@ func (al *APIListener) handleConnectPreflight(w http.ResponseWriter, r *http.Req
 	version, key := client.GetConnectCapability()
 	p := connectPreflight{
 		Version: connect.Version, ClientID: client.GetID(), ClientName: client.GetName(), User: user.Username,
-		Online: client.IsConnected(), Direct: al.connectDirect(r.Context()),
+		Online: client.IsConnected(), Direct: al.connectDirect(r.Context(), t.clientID),
 	}
 	if version >= procysession.Version && key != "" {
 		p.Encrypted, p.DeviceKey = true, key
@@ -476,12 +476,12 @@ func (al *APIListener) serveConnection(w http.ResponseWriter, r *http.Request, t
 	o := al.connectOptions
 	connect.Serve(context.WithoutCancel(r.Context()), ws, cb, connect.Request{
 		Tenant: b.owner.Tenant, Username: b.owner.Username, ClientID: t.clientID, ClientName: name, Session: t.req,
-		RefusesServer: refusesServer, Direct: al.connectDirect(r.Context()),
+		RefusesServer: refusesServer, Direct: al.connectDirect(r.Context(), t.clientID),
 	}, o)
 }
 
-// connectDirect is what procy needs for direct connections in the organization of ctx; nil: they aren't offered.
-func (al *APIListener) connectDirect(ctx context.Context) *connect.Direct {
+// connectDirect is what procy needs for direct connections with the device in the organization of ctx; nil: they aren't offered.
+func (al *APIListener) connectDirect(ctx context.Context, clientID string) *connect.Direct {
 	if al.direct == nil || al.direct.service == nil {
 		return nil
 	}
@@ -494,7 +494,8 @@ func (al *APIListener) connectDirect(ctx context.Context) *connect.Direct {
 	if err != nil {
 		return nil
 	}
-	return &connect.Direct{Path: path, STUN: al.stunServers()}
+	return &connect.Direct{Path: path, STUN: al.stunServers(),
+		Unlikely: al.direct.service.Outlook(ctx, clientID).State == directconn.DirectUnlikely}
 }
 
 // connectBackend checks a connection's person as a browser terminal's (connect.Backend).

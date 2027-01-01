@@ -34,7 +34,7 @@ func (c *Client) directVersion() int {
 	if c.direct == nil {
 		return 0
 	}
-	return introduce.DeviceVersion
+	return introduce.RelayVersion
 }
 
 // directLinks are the direct links to other Procy programs; nil without.
@@ -108,4 +108,19 @@ func (c *Client) closeDirect() {
 	if c.direct != nil {
 		c.directClose.Do(c.direct.Close)
 	}
+}
+
+// handleDirectRelay takes a browser that comes through the server. What it may reach was checked with the setting, and the
+// browser's token is checked by the process that serves it.
+func (c *Client) handleDirectRelay(ch ssh.NewChannel) {
+	if c.direct == nil || c.refusal() != "" {
+		_ = ch.Reject(ssh.Prohibited, "this device doesn't take browsers through the server")
+		return
+	}
+	stream, reqs, err := ch.Accept()
+	if err != nil {
+		return
+	}
+	go ssh.DiscardRequests(reqs)
+	c.direct.Relay(stream)
 }

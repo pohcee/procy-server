@@ -205,6 +205,41 @@ export const scenarios = {
 		else assert.ok(out.r.ok && out.r.way, JSON.stringify(out.r));
 		return out.r;
 	},
+	// Through the server, and what refuses it. TOKEN_PATH and TUNNEL_PATH have to allow it.
+	async relay({ page, sums }) {
+		const out = await page.evaluate(async () => {
+			const t = performance.now(), c = await client(), ms = Math.round(performance.now() - t);
+			const o = { ms, way: c.way, why: c.directError?.code, stats: await c.stats(), md5: (await file(c, 'mid')).md5 };
+			o.never = await code(client({ path: 'direct' }));
+			o.wrong = await code(client({ authorize: async ({ fingerprint }) => ({ ...await window.auth('dev', fingerprint), device: window.fp2 }) }));
+			// a token of somebody else's key
+			const other = await window.auth('dev', window.fp);
+			o.stolen = await code(client({ path: 'relay', authorize: async () => ({ ...other, device: window.fp }) }));
+			return o;
+		});
+		assert.equal(out.way, 'relay');
+		assert.equal(out.stats[0].way, 'relay');
+		assert.equal(out.md5, sums.mid);
+		assert.equal(out.wrong, 'wrong_device');
+		assert.equal(out.stolen, 'refused');
+		assert.match(out.never, /no_direct_connection|relay_only/);
+		return out;
+	},
+	// The speed test that Procy's website has, over either way.
+	async measure({ page }) {
+		const out = await page.evaluate(async () => {
+			const o = {}, { token } = (await (await fetch('/procy/login')).json()).data;
+			for (const path of ['direct', 'relay']) {
+				const c = new DirectClient({ path, stun: window.stun, authorize: async () => ({ url: '', token: '', device: '' }),
+					signal: async (a, offers) => (await (await fetch('/procy/clients/dev/direct/test', { method: 'POST', body: JSON.stringify({ offers }) })).json()).data.answers,
+					socket: () => new WebSocket('ws://203.0.113.1:3000/api/v1/ws/clients/dev/direct/test?access_token=' + token) });
+				o[path] = await c.measure({ seconds: 2 });
+			}
+			return o;
+		});
+		for (const r of Object.values(out)) assert.ok(r.ok && r.down > 1e6 && r.up > 1e6, JSON.stringify(out));
+		return out;
+	},
 	async nodirect({ page }) {
 		const out = await page.evaluate(async () => { const t = performance.now(); return { code: await code(client()), ms: Math.round(performance.now() - t) }; });
 		assert.equal(out.code, 'no_direct_connection');

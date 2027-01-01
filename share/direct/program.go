@@ -62,6 +62,15 @@ func WriteProgram(path, group string, p Program) (Program, error) {
 	return p, err
 }
 
+// ShareProgram writes the file anew if another group may read it than should, and leaves it alone otherwise.
+func ShareProgram(path, group string, p Program) error {
+	if sharedWith(path, group) {
+		return nil
+	}
+	_, err := WriteProgram(path, group, p)
+	return err
+}
+
 // writePrivate makes or replaces a file that only this user, administrators and the group can read (createPrivate).
 func writePrivate(path, group string, b []byte) error {
 	name := filepath.Join(filepath.Dir(path), ".new-"+newID())

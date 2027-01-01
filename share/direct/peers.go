@@ -21,6 +21,8 @@ const (
 	peerIdle = 10 * time.Minute
 	// peerAgain is how long after a failure no other connection waits for a link to the same peer.
 	peerAgain = 2 * time.Minute
+	// peerRemembered is how long after a failure the next ones wait less for a link to the same peer.
+	peerRemembered = time.Hour
 	// maxPeers is how many links others may have here.
 	maxPeers      = 256
 	maxPerPeer    = 8
@@ -144,9 +146,11 @@ func (p *Peers) watch(l *peerLink) {
 	case <-l.down:
 		return
 	case <-t.C:
+		p.net.luck.note(false)
 		p.end(l)
 		return
 	}
+	p.net.luck.note(true)
 	p.net.log.Info("direct link made", "way", wayOf(l.pc))
 	tick := time.NewTicker(p.idle/20 + time.Millisecond)
 	defer tick.Stop()
@@ -221,6 +225,13 @@ func (p *Peers) Busy(peer string) bool {
 	return p.making[peer] > 0 || time.Since(p.failed[peer]) < peerAgain
 }
 
+// Failed says that the last link to peer that was tried didn't come up, within the last hour.
+func (p *Peers) Failed(peer string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return time.Since(p.failed[peer]) < peerRemembered
+}
+
 // Offer starts a link to peer.
 func (p *Peers) Offer(ctx context.Context, peer string) (string, []string, error) {
 	p.mu.Lock()
@@ -260,7 +271,7 @@ func (p *Peers) madeLocked(peer string, ok bool) {
 		return
 	}
 	for k, at := range p.failed {
-		if time.Since(at) > peerAgain {
+		if time.Since(at) > peerRemembered {
 			delete(p.failed, k)
 		}
 	}
@@ -325,25 +336,6 @@ func (p *Peers) Answer(ctx context.Context, peer, link string, offers []string) 
 		return nil, err
 	}
 	return []string{sdp}, nil
-}
-
-// testPeer is the peer of links that only show whether one can be made. No fingerprint is like it.
-const testPeer = "test"
-
-// AnswerTest answers an offer whose connection only shows whether one can be made. It carries nothing, and is over after a
-// short while.
-func (p *Peers) AnswerTest(ctx context.Context, offers []string) (string, []string, error) {
-	id := newID()
-	answers, err := p.Answer(ctx, testPeer, id, offers)
-	if err != nil {
-		return "", nil, err
-	}
-	time.AfterFunc(testLife, func() {
-		if l := p.byID(id, false); l != nil {
-			p.end(l)
-		}
-	})
-	return id, answers, nil
 }
 
 // use counts a stream on the link until its channel is gone.
