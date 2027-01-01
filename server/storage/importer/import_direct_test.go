@@ -30,7 +30,7 @@ func TestImportDirectConnections(t *testing.T) {
 		var err error
 		setting, err = s.Set(ctxDefault, setting, "alice")
 		require.NoError(t, err)
-		device = directconn.Device{ClientID: "c1", Web: &directconn.Web{Name: "Files", Target: "127.0.0.1:8090", Enabled: true}}
+		device = directconn.Device{ClientID: "c1", Web: &directconn.Web{Name: "Files", Target: "127.0.0.1:8090", Enabled: true, Path: session.PathDirect}}
 		device.Forwarded.UDPPort = 7651
 		device, err = s.SetDevice(ctxDefault, device, "alice")
 		require.NoError(t, err)

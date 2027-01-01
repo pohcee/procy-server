@@ -82,6 +82,12 @@ func (al *APIListener) addDirectRoutes(public, secureAPI, adminOnly, clientDetai
 	al.addDirectDeviceRoutes(secureAPI, clientDetails)
 }
 
+func (al *APIListener) addDirectTestSocket(api *mux.Router, systemGuard mux.MiddlewareFunc) {
+	if al.direct != nil && al.direct.service != nil {
+		api.HandleFunc("/ws/clients/{"+routes.ParamClientID+"}/direct/test", al.wsAuth(systemGuard(al.billingReadOnly(al.wrapAdminAccessMiddleware(http.HandlerFunc(al.handleDirectTestWS)))))).Methods(http.MethodGet)
+	}
+}
+
 // isDirectRequest: these have origins of their own and aren't in the access log.
 func isDirectRequest(r *http.Request) bool {
 	return strings.HasPrefix(r.URL.Path, routes.AllRoutesPrefix+directRoutePrefix)
