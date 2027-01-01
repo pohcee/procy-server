@@ -211,7 +211,7 @@ func TestDirectCheckAndTestAPI(t *testing.T) {
 	assert.Equal(t, "update_needed", test().Code)
 	s.answers(nil, dispatch.ErrClientNotConnected)
 	assert.Equal(t, "offline", test().Code)
-	code, _ := a.do("root", http.MethodPost, "/clients/c1/direct/test", map[string]any{"offers": []string{"a", "b"}})
+	code, _ := a.do("root", http.MethodPost, "/clients/c1/direct/test", map[string]any{"offers": make([]string, 9)})
 	assert.Equal(t, 400, code)
 	for range directPerDevice {
 		code, _ = a.do("root", http.MethodPost, "/clients/c1/direct/check", nil)

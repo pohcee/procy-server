@@ -27,7 +27,7 @@ const procy = process.env.PROCY && createPrivateKey(readFileSync(`${process.env.
 function authorize(name, fp) {
 	if (!procy) return { url: name === 'dev' ? '/v1/offer' : `/${name}/v1/offer`, token: 'x' };
 	const part = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
-	const s = `${part({ alg: 'EdDSA', kid: 'k1' })}.${part({ aud: 'procy-direct', device: name, fp, exp: Math.floor(Date.now() / 1000) + 60 })}`;
+	const s = `${part({ alg: 'EdDSA', kid: 'k1' })}.${part({ aud: 'procy-direct', device: name, fp, path: process.env.TOKEN_PATH, exp: Math.floor(Date.now() / 1000) + 60 })}`;
 	return { url: 'http://203.0.113.1:3000/api/v1/direct/default/connect', token: `${s}.${sign(null, Buffer.from(s), procy).toString('base64url')}` };
 }
 
@@ -41,6 +41,11 @@ const server = http.createServer(async (req, res) => {
 	if (req.url === '/authorize') {
 		const { name, fp } = JSON.parse(s);
 		return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(authorize(name, fp)));
+	}
+	if (req.url.startsWith('/procy/')) { // what an administrator's browser may ask Procy
+		const r = await fetch(`http://203.0.113.1:3000/api/v1/${req.url.slice(7)}`, { method: req.method, body: s || undefined, headers: {
+			Authorization: `Basic ${btoa('admin:test-password')}`, 'Content-Type': 'application/json' } });
+		return res.writeHead(r.status, { 'Content-Type': 'application/json' }).end(await r.text());
 	}
 	const [, name, path] = req.url.match(/^\/(dev2)(\/.*)$/) ?? [, 'dev', req.url];
 	const r = await device(req.method, path, s && JSON.parse(s), name);

@@ -30,6 +30,12 @@ properties:
     description: >-
       How connections of people with `procy` go unless a command says otherwise: through the server, directly when that
       works, or only directly. Left out of a PUT, it stays as it is.
+  applications:
+    type: array
+    readOnly: true
+    description: The approved applications; they have requests of their own
+    items:
+      $ref: ./DirectApplication.yaml
   path:
     type: string
     readOnly: true

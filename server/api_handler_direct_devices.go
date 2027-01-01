@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -23,6 +24,8 @@ import (
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/routes"
 	"github.com/pohcee/procy-server/share/direct/introduce"
+	"github.com/pohcee/procy-server/share/query"
+	"github.com/pohcee/procy-server/share/session"
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
@@ -33,12 +36,119 @@ func (al *APIListener) initDirectDevices(ctx context.Context, repos *Repositorie
 		return
 	}
 	svc, err := directconn.NewService(ctx, directconn.Options{Store: repos.DirectConnections, Clients: directClients{al.clientService},
-		Sender: al.dispatcher, STUN: al.config.Direct.STUNServers, Cluster: c, Log: al.Logger.Fork("direct")})
+		Sender: al.dispatcher, STUN: al.config.Direct.STUNServers, Cluster: c, Uses: al.directDoors, Log: al.Logger.Fork("direct")})
 	if err != nil {
 		al.Errorf("direct connections are off: %v", err)
 		return
 	}
 	al.direct.service = svc
+}
+
+// directDoors are the devices at the ends of the tunnels between devices that may go directly.
+func (al *APIListener) directDoors(ctx context.Context) (map[string]bool, error) {
+	if al.doors == nil {
+		return nil, nil
+	}
+	list, err := al.doors.store.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, d := range list {
+		if !d.Enabled || d.Path != session.PathDirect && d.Path != session.PathDirectFirst {
+			continue
+		}
+		for _, id := range append(d.Entries(), d.Exits()...) {
+			out[id] = true
+		}
+	}
+	return out, nil
+}
+
+// directStatus is how likely a direct connection with a device is.
+type directStatus struct {
+	ClientID string `json:"client_id"`
+	directconn.Outlook
+}
+
+// directStatuses are those of the devices that use direct connections, by their ID.
+func (al *APIListener) directStatuses(ctx context.Context) (map[string]directconn.Outlook, error) {
+	list, err := directClients{al.clientService}.Clients(ctx)
+	if err != nil {
+		return nil, err
+	}
+	devices, err := al.direct.store.Devices(ctx)
+	if err != nil {
+		return nil, err
+	}
+	reports, err := al.direct.store.Reports(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byID := map[string]directconn.Device{}
+	for _, d := range devices {
+		byID[d.ClientID] = d
+	}
+	used, now, out := al.direct.service.InUse(ctx), time.Now(), map[string]directconn.Outlook{}
+	for i := range list {
+		d := byID[list[i].ID]
+		d.ClientID = list[i].ID
+		if used(d) {
+			out[d.ClientID] = directconn.OutlookOf(&list[i], reports[d.ClientID], now)
+		}
+	}
+	return out, nil
+}
+
+// handleListDirectStatus handles GET /direct-status: of the devices that the user can access and that use direct
+// connections. It asks no device.
+func (al *APIListener) handleListDirectStatus(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+	user, err := al.getUserModelForAuth(ctx)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	check, err := al.accessCheck(ctx, user)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	all, err := al.directStatuses(ctx)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	out := []directStatus{}
+	for id, o := range all {
+		if user.IsAdmin() || check(id) {
+			out = append(out, directStatus{id, o})
+		}
+	}
+	slices.SortFunc(out, func(a, b directStatus) int { return strings.Compare(a.ClientID, b.ClientID) })
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(out))
+}
+
+// filterDirect keeps the devices whose direct connections are in one of the states of the filter.
+func (al *APIListener) filterDirect(ctx context.Context, list []*clientdata.CalculatedClient, f query.FilterOption) ([]*clientdata.CalculatedClient, error) {
+	var all map[string]directconn.Outlook
+	if al.direct != nil && al.direct.service != nil {
+		var err error
+		if all, err = al.directStatuses(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(list), func(c *clientdata.CalculatedClient) bool {
+		o, ok := all[c.GetID()]
+		return !ok || !slices.Contains(f.Values, o.State)
+	}), nil
+}
+
+// directTried has the device's status brought up to date soon.
+func (al *APIListener) directTried(ctx context.Context, clientID string) {
+	if al.direct.service != nil {
+		al.direct.service.Tried(ctx, clientID)
+	}
 }
 
 // directService is the API listener's; nil: none.
@@ -96,6 +206,7 @@ func (al *APIListener) addDirectDeviceRoutes(secureAPI, clientDetails *mux.Route
 	}
 	read := func(h http.HandlerFunc) http.Handler { return al.permissionsMiddleware(users.PermissionTunnels)(h) }
 	admin := func(h http.HandlerFunc) http.Handler { return al.wrapAdminAccessMiddleware(h) }
+	secureAPI.HandleFunc("/direct-status", al.handleListDirectStatus).Methods(http.MethodGet)
 	secureAPI.Handle("/direct-tunnels", read(al.handleListDirectTunnels)).Methods(http.MethodGet)
 	clientDetails.Handle("/direct", read(al.handleGetDirectDevice)).Methods(http.MethodGet)
 	clientDetails.Handle("/direct", admin(al.handlePutDirectDevice)).Methods(http.MethodPut)
@@ -113,8 +224,12 @@ type directDeviceView struct {
 	Forwarded *introduce.Forwarded `json:"forwarded"` // nil: none
 	// Supported: its Procy client takes direct connections.
 	Supported bool `json:"supported"`
+	// Relayable: also through the server, and it can measure the speed.
+	Relayable bool `json:"relayable"`
 	// Check is the last check, or what is known without one.
 	Check directconn.Check `json:"check"`
+	// Outlook is whether connections with the device are likely to be direct.
+	Outlook directconn.Outlook `json:"outlook"`
 	// State is what the device said last; nil: never.
 	State   *introduce.State `json:"state"`
 	StateAt *time.Time       `json:"state_at"`
@@ -125,7 +240,9 @@ type directDeviceView struct {
 
 func directView(c *directconn.Client, org directconn.Setting, d directconn.Device, r directconn.Report) directDeviceView {
 	v := directDeviceView{ClientID: c.ID, ClientName: c.Name, Connected: c.Connected, Device: d, Supported: c.Version >= introduce.DeviceVersion,
-		Check: directconn.Last(c, org, d, r), State: r.State, UpdatedBy: d.UpdatedBy}
+		Relayable: c.Version >= introduce.RelayVersion,
+		Check:     directconn.Last(c, org, d, r), State: r.State, UpdatedBy: d.UpdatedBy,
+		Outlook: directconn.OutlookOf(c, r, time.Now())}
 	if d.Forwarded.UDPPort != 0 {
 		v.Forwarded = &d.Forwarded
 	}
@@ -234,6 +351,15 @@ func (in directDeviceInput) apply(d *directconn.Device) error {
 		if err := json.Unmarshal(in.Tunnel, &w); err != nil {
 			return bad(errors.New("tunnel: it can't be read"))
 		}
+		if w != nil { // whose it is can't be said, and a choice that is left out stays
+			w.Application = ""
+			if d.Web != nil {
+				w.Application = d.Web.Application
+				if w.Path == "" {
+					w.Path = d.Web.Path
+				}
+			}
+		}
 		d.Web = w
 	}
 	if in.Forwarded != nil {
@@ -328,7 +454,7 @@ func (al *APIListener) directTestAllowed(w http.ResponseWriter, req *http.Reques
 	return true
 }
 
-// directTestInput is one offer of the administrator's browser.
+// directTestInput has the offers of the administrator's browser, one for each connection.
 type directTestInput struct {
 	Offers []string `json:"offers"`
 }
@@ -339,8 +465,8 @@ type directTestResult struct {
 	Code    string   `json:"code,omitempty"`
 }
 
-// handlePostDirectTest handles POST /clients/{client_id}/direct/test {"offers": [one]} (administrators): the device answers
-// the offer of a connection that carries nothing, so that the administrator's browser can see whether one can be made.
+// handlePostDirectTest handles POST /clients/{client_id}/direct/test {"offers": [...]} (administrators): the device answers
+// the offers of a browser that reaches nothing on it, and only sees whether a connection can be made and how fast it is.
 func (al *APIListener) handlePostDirectTest(w http.ResponseWriter, req *http.Request) {
 	id := mux.Vars(req)[routes.ParamClientID]
 	var in directTestInput
@@ -348,8 +474,8 @@ func (al *APIListener) handlePostDirectTest(w http.ResponseWriter, req *http.Req
 		al.jsonError(w, err)
 		return
 	}
-	if len(in.Offers) != 1 {
-		al.jsonError(w, errors2.APIError{Message: "offers: a test is one offer", HTTPStatus: http.StatusBadRequest})
+	if len(in.Offers) == 0 || len(in.Offers) > introduce.MaxOffers {
+		al.jsonError(w, errors2.APIError{Message: fmt.Sprintf("offers: from 1 to %d", introduce.MaxOffers), HTTPStatus: http.StatusBadRequest})
 		return
 	}
 	if !al.directTestAllowed(w, req, id) {
@@ -377,10 +503,11 @@ func (al *APIListener) handlePostDirectTest(w http.ResponseWriter, req *http.Req
 		res.Code = e.Code
 	default:
 		var o introduce.OfferResponse
-		if json.Unmarshal(a.Body, &o) != nil || len(o.Answers) != 1 {
+		if json.Unmarshal(a.Body, &o) != nil || len(o.Answers) != len(in.Offers) {
 			res.Code = directUnavailable
 		} else {
 			res.Answers = o.Answers
+			al.directTried(req.Context(), id)
 		}
 	}
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(res))

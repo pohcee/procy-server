@@ -139,3 +139,6 @@ func checkDir(path string, _ fs.FileInfo) error {
 	}
 	return nil
 }
+
+// sharedWith says no: to write the file again is as quick as to compare who may read it.
+func sharedWith(string, string) bool { return false }

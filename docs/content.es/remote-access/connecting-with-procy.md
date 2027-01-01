@@ -2,7 +2,7 @@
 title: "Conectarse con procy"
 weight: 9
 slug: connecting-with-procy
-source_hash: 77f74794d85844e8404d82670db4eedfdbec6b97c287a59b87b10e8afac974e2
+source_hash: 212a00994d2642fe41a39831ddeb4a0ba19bc4cbdd61aac0f6bdb8eb599cb69d
 ---
 {{< toc >}}
 
@@ -114,7 +114,8 @@ export PROCY_PATH=direct-first
 | `direct-first` | Directamente donde las redes lo permiten; si no, a través del servidor. |
 | `direct` | Solo directamente. Si no es posible, `procy` se detiene con el código de salida 5 tras 15 segundos como máximo. |
 
-* Con `direct-first`, la primera conexión espera hasta 4 segundos a la vía directa. Tras un fallo, las conexiones a ese
+* Con `direct-first`, la primera conexión espera hasta 4 segundos a la vía directa, o un segundo si
+  últimamente no se llegó al dispositivo directamente. Tras un fallo, las conexiones a ese
   dispositivo pasan por el servidor durante 2 minutos sin intentarlo.
 * Funciona con `ssh`, `scp`, `rsync`, `sshfs`, `rdp`, `forward` y `connect`. Pon `--path` el primero entre las opciones, o
   antes del comando. `PROCY_PATH` lo define para todos los comandos.

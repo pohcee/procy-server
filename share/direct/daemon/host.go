@@ -2,8 +2,10 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -22,7 +24,10 @@ import (
 // program.json.
 const programAddr = "127.0.0.1:7650"
 
-const maxBrowsers = 64
+const (
+	maxBrowsers = 64
+	maxTests    = 8
+)
 
 // Host is the direct connections of a device with a Procy client: its settings come from the server and may change while
 // it runs. What a change doesn't concern goes on.
@@ -40,6 +45,7 @@ type Host struct {
 	netErr error
 	peers  *direct.Peers
 	web    *web
+	tests  *direct.Service                      // for browsers that only find out how they reach this device
 	dir    func(dataDir string) (string, error) // tests replace it
 	addr   string
 }
@@ -91,10 +97,20 @@ func (h *Host) openNet() {
 		return
 	}
 	h.peers = p
+	if id, err := direct.NewIdentity(); err == nil {
+		h.tests, err = direct.New(direct.Config{Identity: id, Net: h.net, Logger: h.log, MaxSessions: maxTests, Test: true})
+		if err != nil {
+			h.log.Error("no tests of direct connections", "err", err)
+		}
+	}
 }
 
 func (h *Host) closeNet() {
 	h.closeWeb()
+	if h.tests != nil {
+		h.tests.Close()
+		h.tests = nil
+	}
 	if h.peers != nil {
 		h.peers.Close()
 		h.peers = nil
@@ -153,10 +169,23 @@ func (h *Host) Apply(s introduce.Settings) introduce.State {
 			return h.state
 		}
 		h.web = w
+	} else {
+		h.shareProgram()
 	}
 	h.setState(introduce.State{State: introduce.StateReady, Target: s.Target, Fingerprint: h.web.svc.Fingerprint(),
 		ProgramFile: filepath.Join(h.web.dir, direct.ProgramFile), Detail: detail(h.netErr)})
 	return h.state
+}
+
+// shareProgram gives the program's file to the group that may read it now: a folder's can change at any time, by an
+// installer. The caller holds the lock.
+func (h *Host) shareProgram() {
+	if h.web == nil {
+		return
+	}
+	if err := direct.ShareProgram(filepath.Join(h.web.dir, direct.ProgramFile), h.set.ProgramGroup, h.web.prog); err != nil {
+		h.log.Error("the program's file can't be given to its group", "err", err)
+	}
 }
 
 func detail(err error) string {
@@ -182,7 +211,8 @@ func (h *Host) openWeb() (*web, error) {
 	}
 	w := &web{dir: dir, l: l}
 	w.svc, w.prog, err = openService(dir, h.set.ProgramGroup, h.device, l.Addr().String(),
-		direct.Config{Target: h.set.Target, Net: h.net, Logger: h.log, MaxSessions: maxBrowsers, CheckToken: h.checkToken})
+		direct.Config{Target: h.set.Target, Net: h.net, Logger: h.log, MaxSessions: maxBrowsers, CheckToken: h.checkToken,
+			CheckRelay: func(token, fp string) error { return checkRelay(*h.keys.Load(), h.device, token, fp) }})
 	if err != nil {
 		_ = l.Close()
 		return nil, err
@@ -200,14 +230,14 @@ func (h *Host) checkToken(token, fingerprint string) error {
 // Offer answers a browser's offers.
 func (h *Host) Offer(ctx context.Context, req introduce.OfferRequest) (introduce.OfferResponse, error) {
 	h.mu.Lock()
-	w, st, peers := h.web, h.state, h.peers
+	w, st, tests := h.web, h.state, h.tests
 	h.mu.Unlock()
-	if w == nil && req.Test && peers != nil { // whether a connection can be made doesn't depend on a tunnel
-		id, answers, err := peers.AnswerTest(ctx, req.Offers)
-		if err != nil {
-			return introduce.OfferResponse{}, &direct.Error{Code: direct.CodeBadRequest, Message: "the offer can't be used"}
+	if req.Test { // whether a connection can be made doesn't depend on a tunnel
+		if tests == nil {
+			return introduce.OfferResponse{}, &direct.Error{Code: direct.CodeUnavailable, Message: "direct connections don't work on the device: Procy says why"}
 		}
-		return introduce.OfferResponse{Connection: id, Answers: answers}, nil
+		answers, id, err := tests.AnswerTest(ctx, req.Offers)
+		return introduce.OfferResponse{Connection: id, Answers: answers}, err
 	}
 	if w == nil {
 		if st.State == introduce.StateError {
@@ -215,12 +245,38 @@ func (h *Host) Offer(ctx context.Context, req introduce.OfferRequest) (introduce
 		}
 		return introduce.OfferResponse{}, &direct.Error{Code: direct.CodeNotSetUp, Message: "the device has no direct tunnel"}
 	}
-	if req.Test {
-		answers, id, err := w.svc.AnswerTest(ctx, req.Offers)
-		return introduce.OfferResponse{Connection: id, Answers: answers}, err
-	}
 	answers, id, err := w.svc.Answer(ctx, req.Token, req.Offers)
 	return introduce.OfferResponse{Connection: id, Answers: answers}, err
+}
+
+// Relay serves a browser that comes through Procy's server, until it ends.
+func (h *Host) Relay(conn io.ReadWriteCloser) {
+	first, err := introduce.ReadFrame(conn)
+	var req introduce.RelayRequest
+	if err != nil || json.Unmarshal(first, &req) != nil {
+		_ = conn.Close()
+		return
+	}
+	h.mu.Lock()
+	svc := h.tests
+	if !req.Test {
+		svc = nil
+		if h.web != nil {
+			svc = h.web.svc
+		}
+	}
+	code := direct.CodeNotSetUp
+	if req.Test || h.state.State == introduce.StateError {
+		code = direct.CodeUnavailable
+	}
+	h.mu.Unlock()
+	if svc == nil {
+		b, _ := json.Marshal(direct.Error{Code: code, Message: "the device has no direct tunnel that works"})
+		_ = introduce.WriteFrame(conn, b)
+		_ = conn.Close()
+		return
+	}
+	svc.Relay(context.Background(), req, conn)
 }
 
 // Peers are the links to other Procy programs. They change with the forwarded port and the STUN servers.
@@ -248,7 +304,11 @@ func (h *Host) State() introduce.State {
 func (h *Host) Check(ctx context.Context) introduce.State {
 	s := h.State()
 	h.mu.Lock()
+	h.shareProgram()
 	stun := h.set.STUN
+	if h.net != nil {
+		s.LastDirect, s.LastFailed = h.net.Luck()
+	}
 	h.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()

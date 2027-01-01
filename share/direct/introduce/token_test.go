@@ -59,7 +59,9 @@ func TestVerify(t *testing.T) {
 		"no browser":     {sign(t, key, head("a"), claims("fp", "")), false},
 		"as in SDP":      {sign(t, key, head("a"), claims("fp", "sha-256 ab:cd")), true},
 		"direct only":    {sign(t, key, head("a"), claims("path", "direct")), true},
-		"another path":   {sign(t, key, head("a"), claims("path", "relay")), false},
+		"direct first":   {sign(t, key, head("a"), claims("path", "direct_first")), true},
+		"through Procy":  {sign(t, key, head("a"), claims("path", "relay")), true},
+		"another path":   {sign(t, key, head("a"), claims("path", "sideways")), false},
 		"no device":      {sign(t, key, head("a"), claims("device", "")), false},
 		"two devices":    {sign(t, key, head("a"), claims("device", []string{"dev1", "dev2"})), false},
 		"alg none":       {sign(t, key, map[string]any{"alg": "none", "kid": "a"}, claims()), false},
@@ -73,6 +75,9 @@ func TestVerify(t *testing.T) {
 		}
 		if err == nil && c.Device != "dev1" {
 			t.Errorf("%s: device %q", name, c.Device)
+		}
+		if relay := name == "direct first" || name == "through Procy"; err == nil && c.Relayable() != relay {
+			t.Errorf("%s: through the server: %v", name, c.Relayable())
 		}
 	}
 	if _, err := ParseKeys(map[string]string{"a": "AAAA"}); err == nil {

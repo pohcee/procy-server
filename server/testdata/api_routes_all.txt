@@ -117,6 +117,9 @@ DELETE /api/v1/users/{user_id}
 GET /api/v1/users/{user_id}/ssh-keys
 DELETE /api/v1/users/{user_id}/ssh-keys/{ssh_key_id}
 DELETE /api/v1/users/{user_id}/totp-secret
+POST /api/v1/organization/direct/applications
+PUT /api/v1/organization/direct/applications/{application}
+DELETE /api/v1/organization/direct/applications/{application}
 GET /api/v1/organization/direct
 PUT /api/v1/organization/direct
 GET /api/v1/users/{user_id}/sessions
@@ -141,6 +144,7 @@ POST /api/v1/me/ssh-keys [me-ssh-key-write]
 PUT /api/v1/me/ssh-keys/{ssh_key_id}
 DELETE /api/v1/me/ssh-keys/{ssh_key_id}
 POST /api/v1/me/ssh-keys/{ssh_key_id}/sign
+GET /api/v1/direct-status
 GET /api/v1/direct-tunnels
 - /api/v1
 POST /api/v1/commands
@@ -215,6 +219,9 @@ PUT /api/v1/monitoring/rules/test
 GET /api/v1/monitoring/rules/sample-data/{sample_data_choice}
 POST /api/v1/direct/{organization}/connect [direct-connect]
 OPTIONS /api/v1/direct/{organization}/connect
+GET /api/v1/direct/{organization}/relay
+GET,PUT /api/v1/direct/{organization}/devices/{device}
+PUT /api/v1/direct/{organization}/keys
 GET /api/v1/login
 POST /api/v1/login
 DELETE /api/v1/logout
@@ -223,6 +230,7 @@ GET /api/v1/ws/commands
 GET /api/v1/ws/library-entries
 GET /api/v1/ws/scripts
 GET /api/v1/ws/uploads
+GET /api/v1/ws/clients/{client_id}/direct/test
 GET /api/v1/ws/remote-sessions
 GET /api/v1/connect
 GET /api/v1/ws/connect

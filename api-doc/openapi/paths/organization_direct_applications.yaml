@@ -1,0 +1,36 @@
+post:
+  tags:
+    - Direct connections
+  summary: Approve an application that sets up its direct tunnels itself (administrators)
+  description: >-
+    One with the same ID is replaced, and keeps its tunnels. In the audit log as `organization.direct`. The website's page
+    `/connect-application` does this for the link of an application.
+  operationId: DirectApplicationPost
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          $ref: ../components/schemas/DirectApplication.yaml
+  responses:
+    '200':
+      description: Approved
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/DirectSetting.yaml
+    '400':
+      description: A value that can't be used (`invalid_direct`); the message starts with the field
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

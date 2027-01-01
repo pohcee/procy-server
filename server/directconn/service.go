@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"slices"
 	"sync"
@@ -51,7 +50,9 @@ type Options struct {
 	// SyncEvery is how often every device is looked at, for what was missed (default 5 minutes), CheckEvery how old the
 	// last check of a device with a tunnel may be then (default 10 minutes).
 	SyncEvery, CheckEvery time.Duration
-	Log                   *logger.Logger
+	// Uses returns the devices that other tunnels connect directly, if the server has such; nil: none.
+	Uses func(ctx context.Context) (map[string]bool, error)
+	Log  *logger.Logger
 }
 
 const (
@@ -63,6 +64,11 @@ const (
 	atOnce       = 16
 	syncLease    = "direct_sync"
 	maxDetail    = 300
+	// networkEvery is CheckEvery for a device without a tunnel for web pages.
+	networkEvery = time.Hour
+	// A device knows that a connection can't be made after 20 seconds.
+	soonAfter = 25 * time.Second
+	soonEvery = 2 * time.Minute
 )
 
 // Service sends every device that takes direct connections its settings: after a connect, after a change, and what was
@@ -74,7 +80,8 @@ type Service struct {
 
 	mu      sync.Mutex
 	sent    map[deviceKey]sent
-	running map[deviceKey]bool // true: once more afterwards
+	running map[deviceKey]bool      // true: once more afterwards
+	soon    map[deviceKey]time.Time // when Tried's last check of the device is or was
 	slots   chan struct{}
 
 	reach func(ctx context.Context, p probe.Probe, answer string, port int) (bool, error) // tests replace it
@@ -108,7 +115,7 @@ func NewService(life context.Context, o Options) (*Service, error) {
 	if o.Log == nil {
 		o.Log = logger.NewLogger("direct", logger.LogOutput{}, logger.LogLevelError)
 	}
-	return &Service{o: o, life: life, sent: map[deviceKey]sent{}, running: map[deviceKey]bool{}, slots: make(chan struct{}, atOnce),
+	return &Service{o: o, life: life, sent: map[deviceKey]sent{}, running: map[deviceKey]bool{}, soon: map[deviceKey]time.Time{}, slots: make(chan struct{}, atOnce),
 		reach: func(ctx context.Context, p probe.Probe, answer string, port int) (bool, error) {
 			return p.Reach(ctx, answer, port)
 		}}, nil
@@ -166,9 +173,9 @@ func (s *Service) run(k deviceKey) {
 // settings is what the device is to have.
 func (s *Service) settings(org Setting, d Device) introduce.Settings {
 	set := introduce.Settings{STUN: s.o.STUN, Forwarded: d.Forwarded}
-	if target := d.Target(); target != "" && len(org.Keys) > 0 {
+	if target, keys := d.Target(), org.KeysOf(d); target != "" && len(keys) > 0 {
 		set.Target, set.ProgramGroup, set.Keys = target, d.Web.ProgramGroup, map[string]string{}
-		for _, k := range org.Keys {
+		for _, k := range keys {
 			set.Keys[k.ID] = k.Key
 		}
 	}
@@ -230,13 +237,12 @@ func (s *Service) look(ctx context.Context, k deviceKey) (again bool, err error)
 	s.mu.Lock()
 	s.sent[k] = now
 	s.mu.Unlock()
-	if d.Empty() {
-		return true, nil
+	if !d.Empty() {
+		if err := s.o.Store.SaveState(ctx, k.id, bounded(*st)); err != nil {
+			return true, err
+		}
 	}
-	if err := s.o.Store.SaveState(ctx, k.id, bounded(*st)); err != nil {
-		return true, err
-	}
-	if d.Target() != "" {
+	if s.InUse(ctx)(d) {
 		go func() { _, _ = s.Check(ctx, k.id) }()
 	}
 	return true, nil
@@ -278,7 +284,9 @@ func (s *Service) all(tid tenant.ID, checks bool) {
 		byID[d.ClientID] = d
 	}
 	var reports map[string]Report
-	if checks && len(devices) > 0 {
+	used := func(Device) bool { return false }
+	if checks {
+		used = s.InUse(ctx)
 		if reports, err = s.o.Store.Reports(ctx); err != nil {
 			s.o.Log.Errorf("direct connections of %s: %v", tid, err)
 		}
@@ -290,6 +298,11 @@ func (s *Service) all(tid tenant.ID, checks bool) {
 		}
 		here[c.ID] = true
 		d := byID[c.ID]
+		d.ClientID = c.ID
+		every := networkEvery
+		if d.Target() != "" {
+			every = s.o.CheckEvery
+		}
 		k := deviceKey{tid, c.ID}
 		s.mu.Lock()
 		has := s.sent[k] == sent{c.ConnectedAt.UnixMilli(), textOf(s.settings(org, d))}
@@ -297,7 +310,7 @@ func (s *Service) all(tid tenant.ID, checks bool) {
 		switch {
 		case !has:
 			s.Changed(tid, c.ID)
-		case checks && d.Target() != "" && time.Since(reports[c.ID].CheckedAt) > s.o.CheckEvery:
+		case time.Since(reports[c.ID].CheckedAt) > every && used(d):
 			go func() {
 				select {
 				case s.slots <- struct{}{}:
@@ -325,7 +338,7 @@ func known(c *Client, org Setting, d Device, now time.Time) (Check, bool) {
 	switch {
 	case d.Target() == "":
 		return no(ReasonNotSetUp)
-	case len(org.Keys) == 0:
+	case len(org.KeysOf(d)) == 0:
 		return no(ReasonNoKeys)
 	case c == nil || !c.Connected:
 		return no(ReasonOffline)
@@ -341,14 +354,74 @@ func Last(c *Client, org Setting, d Device, r Report) Check {
 	if k, ok := known(c, org, d, now); ok {
 		return k
 	}
-	if r.Checked == nil || r.CheckedAt.Before(d.UpdatedAt.Truncate(time.Second)) {
+	if r.Checked == nil || r.Checked.Reason == ReasonNotSetUp || r.Checked.Reason == ReasonNoKeys || r.CheckedAt.Before(d.UpdatedAt.Truncate(time.Second)) {
 		return Check{Result: ResultUnknown, Reason: ReasonNotChecked, At: now}
 	}
 	return *r.Checked
 }
 
+// InUse returns what says whether a device of the organization is connected directly, or may be.
+func (s *Service) InUse(ctx context.Context) func(Device) bool {
+	org, err := s.o.Store.Get(ctx)
+	if err == nil && org.Prefers() {
+		return func(Device) bool { return true }
+	}
+	var others map[string]bool
+	if err == nil && s.o.Uses != nil {
+		others, err = s.o.Uses(ctx)
+	}
+	if err != nil {
+		s.o.Log.Errorf("direct connections: which devices use them: %v", err)
+	}
+	return func(d Device) bool { return d.Target() != "" || d.Forwarded.UDPPort != 0 || others[d.ClientID] }
+}
+
+// Tried is told that somebody tried to connect directly to the device, or went through the server instead. The device knows
+// what came of it, and is asked soon, but not for every connection.
+func (s *Service) Tried(ctx context.Context, clientID string) {
+	tid, err := tenant.FromContext(ctx)
+	if err != nil {
+		return
+	}
+	k, now := deviceKey{tid, clientID}, time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	last := s.soon[k]
+	if last.After(now) {
+		return
+	}
+	for o, at := range s.soon {
+		if now.Sub(at) > soonEvery {
+			delete(s.soon, o)
+		}
+	}
+	at := now.Add(soonAfter)
+	if next := last.Add(soonEvery); next.After(at) {
+		at = next
+	}
+	s.soon[k] = at
+	time.AfterFunc(at.Sub(now), func() {
+		if s.life.Err() == nil {
+			_, _ = s.Check(tenant.WithID(s.life, tid), clientID)
+		}
+	})
+}
+
+// Outlook is that of one device; without a report or with an error it is unknown.
+func (s *Service) Outlook(ctx context.Context, clientID string) Outlook {
+	c, err := s.o.Clients.Client(ctx, clientID)
+	var all map[string]Report
+	if err == nil {
+		all, err = s.o.Store.Reports(ctx, clientID)
+	}
+	if err != nil {
+		return Outlook{State: DirectUnknown}
+	}
+	return OutlookOf(c, all[clientID], time.Now())
+}
+
 // Check asks the device now, and keeps the answer. One about a device without a tunnel for web pages has what its network
-// allows, and isn't kept.
+// allows.
 func (s *Service) Check(ctx context.Context, clientID string) (Check, error) {
 	c, err := s.o.Clients.Client(ctx, clientID)
 	if err != nil {
@@ -377,18 +450,36 @@ func (s *Service) Check(ctx context.Context, clientID string) (Check, error) {
 	}
 	st, err := s.o.Sender.DirectCheck(ctx, clientID)
 	wg.Wait()
-	if network {
-		if err == nil {
-			k.STUN, k.SamePort, k.PortReached = st.STUN, st.SamePort, reached
-		}
+	out := k
+	switch {
+	case !network:
+		out = judge(st, err, d, reached)
+	case err == nil:
+		out.STUN, out.SamePort, out.PortReached = st.STUN, st.SamePort, reached
+	case errors.Is(err, dispatch.ErrClientNotConnected), errors.Is(err, dispatch.ErrDirectUnsupported):
 		return k, nil
+	default:
+		out.Result, out.Reason = ResultUnknown, ReasonNoAnswer
 	}
-	out := judge(st, err, d, reached)
+	if err == nil {
+		out.LastDirect, out.LastFailed = st.LastDirect, st.LastFailed
+	}
+	if r, rerr := s.o.Store.Reports(ctx, clientID); rerr == nil && r[clientID].Checked != nil {
+		// what the device doesn't know anymore, as after a restart
+		out.LastDirect, out.LastFailed = later(out.LastDirect, r[clientID].Checked.LastDirect), later(out.LastFailed, r[clientID].Checked.LastFailed)
+	}
 	out.At = time.Now().UTC().Truncate(time.Second)
 	if err := s.o.Store.SaveCheck(context.WithoutCancel(ctx), clientID, out); err != nil {
 		return out, err
 	}
 	return out, nil
+}
+
+func later(a, b *time.Time) *time.Time {
+	if a == nil || b != nil && b.After(*a) {
+		return b
+	}
+	return a
 }
 
 // probe says whether the device's forwarded port can be reached from here; nil: not known.
@@ -450,9 +541,6 @@ func judge(st *introduce.State, err error, d Device, reached *bool) Check {
 
 // Offer passes a test's offers to the device: whether somebody's own browser can connect to it.
 func (s *Service) Offer(ctx context.Context, clientID string, offers []string) (*introduce.Answer, error) {
-	if len(offers) != 1 {
-		return nil, fmt.Errorf("offers: a test is one offer")
-	}
 	return s.o.Sender.DirectOffer(ctx, clientID, introduce.OfferRequest{Test: true, Offers: offers})
 }
 

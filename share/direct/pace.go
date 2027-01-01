@@ -11,32 +11,45 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
-// A browser's UDP receive buffer is small: a whole congestion window sent at once overflows it, and each loss halves the
-// window. So data packets leave spread out, at most burst at once and one per packetTime, about 12 MB/s a connection.
+// A browser's UDP receive buffer is small: a whole congestion window sent at once overflows it. So data packets leave spread
+// out, at most burst at once and one per packetTime, about 48 MB/s a connection (measured in Chrome: slower pacing was never better).
 const (
 	burst      = 16
-	packetTime = 100 * time.Microsecond
+	packetTime = 25 * time.Microsecond
+	mdnsPort   = 5353
 	smallest   = 500 // below this it's an acknowledgement or a check, which never waits
 )
 
-// pacedNet makes UDP sockets that spread out what they send.
-type pacedNet struct{ transport.Net }
+// fastNet makes the UDP sockets: batched, and with paced they spread out what they send.
+type fastNet struct {
+	transport.Net
+	paced bool
+}
 
-func pace(se *webrtc.SettingEngine) error {
+func sockets(se *webrtc.SettingEngine, paced bool) error {
 	n, err := stdnet.NewNet()
 	if err != nil {
 		return err
 	}
-	se.SetNet(&pacedNet{n})
+	se.SetNet(&fastNet{n, paced})
 	return nil
 }
 
-func (p *pacedNet) ListenUDP(network string, a *net.UDPAddr) (transport.UDPConn, error) {
-	c, err := p.Net.ListenUDP(network, a)
+func (f *fastNet) ListenUDP(network string, a *net.UDPAddr) (transport.UDPConn, error) {
+	c, err := f.Net.ListenUDP(network, a)
 	if err != nil {
 		return nil, err
 	}
-	return &pacedConn{UDPConn: c}, nil
+	if a != nil && a.Port == mdnsPort {
+		return c, nil // not of a connection, and its owner sets it up by itself
+	}
+	if u, ok := c.(*net.UDPConn); ok {
+		c = batched(u)
+	}
+	if f.paced {
+		c = &pacedConn{UDPConn: c}
+	}
+	return c, nil
 }
 
 type pacedConn struct {

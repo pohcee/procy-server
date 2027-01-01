@@ -2,7 +2,7 @@
 title: "procy-cli : la ligne de commande de Procy"
 weight: 20
 slug: cli
-source_hash: d1de84c06f03d85690623cb258fab82c8750bb5fa98ee1a554aecc2cc30119fc
+source_hash: 00a0a0ede4f7e9a655c1b264f3bb0903a862091199886110f9cd924b48a513b3
 ---
 {{< toc >}}
 
@@ -371,6 +371,7 @@ procy direct path direct-first                    # comment procy se connecte si
 procy direct key add 2026-a public.pem            # la clé avec laquelle votre application web signe
 procy direct page add https://app.example.com     # ses pages
 procy direct tunnel DEVICE 8090                   # laisser les pages atteindre ce seul port de l'appareil
+procy direct tunnel DEVICE 8090 --path direct     # la même chose, mais jamais par le serveur Procy
 procy direct port DEVICE 7651                     # un port UDP que le routeur du site redirige vers l'appareil
 procy direct check DEVICE                         # si les connexions directes peuvent y fonctionner
 ```

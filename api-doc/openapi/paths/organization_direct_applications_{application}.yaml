@@ -1,0 +1,83 @@
+put:
+  tags:
+    - Direct connections
+  summary: Turn an application on or off, or change what its tunnels may allow (administrators)
+  description: >-
+    While it is off, nobody gets in through its tunnels, and it can change nothing. With the path `direct`, its tunnels are set to
+    that too.
+  operationId: DirectApplicationPut
+  parameters:
+    - name: application
+      in: path
+      description: The application's ID
+      required: true
+      schema:
+        type: string
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+            path:
+              type: string
+              enum: [direct, direct_first]
+  responses:
+    '200':
+      description: Changed
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/DirectSetting.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: Application not found
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+delete:
+  tags:
+    - Direct connections
+  summary: Remove an application, with the tunnels that it made (administrators)
+  operationId: DirectApplicationDelete
+  parameters:
+    - name: application
+      in: path
+      description: The application's ID
+      required: true
+      schema:
+        type: string
+  responses:
+    '200':
+      description: Removed
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/DirectSetting.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: Application not found
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

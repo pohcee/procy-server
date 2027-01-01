@@ -117,6 +117,20 @@ func checkToken(keys introduce.Keys, device, token, fingerprint string) error {
 	return err
 }
 
+// checkRelay is checkToken for a browser that comes through Procy's server.
+func checkRelay(keys introduce.Keys, device, token, fingerprint string) error {
+	c, err := keys.Verify(token, fingerprint, time.Now())
+	switch {
+	case err != nil:
+		return err
+	case c.Device != device:
+		return errors.New("the token is for another device")
+	case !c.Relayable():
+		return errors.New("the token allows direct connections only")
+	}
+	return nil
+}
+
 // openService makes the service with the key and the secret in dir, and tells the program about it there.
 func openService(dir, group, device, api string, cfg direct.Config) (*direct.Service, direct.Program, error) {
 	var prog direct.Program

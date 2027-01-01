@@ -23,6 +23,16 @@ type Web struct {
 	Enabled bool   `json:"enabled"`
 	// ProgramGroup is the group on the device that may read the program's secret; "": the folder's.
 	ProgramGroup string `json:"program_group"`
+	// Path is how browsers may be connected: session.PathDirect, which "" is too, PathDirectFirst or PathRelay. A token
+	// that allows less wins.
+	Path string `json:"path"`
+	// Application is the ID of the Application that made it; "": an administrator did.
+	Application string `json:"application,omitempty"`
+}
+
+// Goes says whether the tunnel's browsers may be connected directly, and through the server.
+func (w *Web) Goes() (directly, relayed bool) {
+	return w.Path != session.PathRelay, w.Path == session.PathRelay || w.Path == session.PathDirectFirst
 }
 
 // Device is what is set of one device.
@@ -58,6 +68,12 @@ func (d *Device) Validate() error {
 			return err
 		}
 		if err := introduce.ValidateGroup(w.ProgramGroup); err != nil {
+			return err
+		}
+		if w.Path == "" {
+			w.Path = session.PathDirect
+		}
+		if _, err := NormalPath(w.Path); err != nil {
 			return err
 		}
 		d.Web = &w
@@ -96,11 +112,15 @@ type Check struct {
 	Detail string `json:"detail,omitempty"`
 	// Program: it takes connections. STUN: the STUN servers answer the device. SamePort: its outside port is the same for
 	// every destination. PortReached: the forwarded port was reached from this server. nil: not known.
-	Program     *bool     `json:"program"`
-	STUN        *bool     `json:"stun"`
-	SamePort    *bool     `json:"same_port"`
-	PortReached *bool     `json:"port_reached"`
-	At          time.Time `json:"checked_at"`
+	Program     *bool `json:"program"`
+	STUN        *bool `json:"stun"`
+	SamePort    *bool `json:"same_port"`
+	PortReached *bool `json:"port_reached"`
+	// LastDirect is when a direct connection with the device was made last, whoever had the other end, and LastFailed when
+	// one couldn't be.
+	LastDirect *time.Time `json:"last_direct_at,omitempty"`
+	LastFailed *time.Time `json:"last_failed_at,omitempty"`
+	At         time.Time  `json:"checked_at"`
 }
 
 // Report is what a device said last.
@@ -141,6 +161,9 @@ func (r DeviceRow) Decode() (Device, error) {
 	d := Device{}
 	if err := json.Unmarshal(r.Setting, &d); err != nil {
 		return Device{}, fmt.Errorf("direct connections: the stored setting of %s: %w", r.ClientID, err)
+	}
+	if d.Web != nil && d.Web.Path == "" { // from before there was a choice
+		d.Web.Path = session.PathDirect
 	}
 	d.ClientID, d.UpdatedAt, d.UpdatedBy = r.ClientID, r.UpdatedAt.UTC(), r.UpdatedBy
 	return d, nil

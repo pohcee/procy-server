@@ -17,7 +17,7 @@ type session struct {
 	stop        context.CancelFunc
 	endOnce     sync.Once
 	links       []*link // not changed after answer
-	test        bool    // carries no streams, and ends soon
+	test        bool    // reaches no program, and ends soon
 
 	mu         sync.Mutex
 	open       int  // links that are connected
@@ -32,7 +32,7 @@ type session struct {
 
 func (s *Service) newSession(fingerprint string) *session {
 	now := time.Now()
-	sess := &session{svc: s, id: newID(), fingerprint: fingerprint, since: now, lastStream: now}
+	sess := &session{svc: s, test: s.cfg.Test, id: newID(), fingerprint: fingerprint, since: now, lastStream: now}
 	sess.ctx, sess.stop = context.WithCancel(context.Background())
 	return sess
 }
@@ -109,6 +109,9 @@ func (s *session) linkOpen() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.open++
+	if !s.everOpen && s.links[0].relay == nil {
+		s.svc.net.luck.note(true)
+	}
 	s.everOpen = true
 }
 
@@ -150,6 +153,9 @@ func (s *session) end(code string) {
 		s.mu.Unlock()
 		if !connected && code == CodeClosed {
 			code = "no_direct_connection"
+			if s.links[0].relay == nil {
+				s.svc.net.luck.note(false)
+			}
 		}
 		var wg sync.WaitGroup
 		for _, l := range s.links {

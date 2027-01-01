@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	// DeviceVersion is what a Procy client reports when it takes offers. The server sends RequestType to no other.
+	// DeviceVersion is what a Procy client has to report at least for the server to send it RequestType: it takes offers.
 	DeviceVersion = 1
 	// RequestType is the request from the Procy server to a client that carries an OfferRequest; the answer is an Answer.
 	RequestType = "direct_offer"
@@ -32,6 +32,9 @@ type OfferRequest struct {
 type OfferResponse struct {
 	Connection string   `json:"connection"`
 	Answers    []string `json:"answers"`
+	// Unlikely is added by the server: the device wasn't reached directly lately, so a browser that may go through the
+	// server waits less.
+	Unlikely bool `json:"unlikely,omitempty"`
 }
 
 // Answer is a device's answer to RequestType: that of its procy-direct, an OfferResponse or an error with its code.

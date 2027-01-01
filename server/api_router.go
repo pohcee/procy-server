@@ -373,6 +373,7 @@ func (al *APIListener) initRouter() {
 	api.HandleFunc("/ws/library-entries", al.wsAuth(systemGuard(al.billingReadOnly(al.permissionsMiddleware(users.PermissionCommands)(http.HandlerFunc(al.handleLibraryEntriesWS)))))).Methods(http.MethodGet)
 	api.HandleFunc("/ws/scripts", al.wsAuth(systemGuard(al.billingReadOnly(al.permissionsMiddleware(users.PermissionCommands)(http.HandlerFunc(al.handleScriptsWS)))))).Methods(http.MethodGet)
 	api.HandleFunc("/ws/uploads", al.wsAuth(systemGuard(al.billingReadOnly(al.permissionsMiddleware(users.PermissionUploads)(http.HandlerFunc(al.uploads.HandleUploadsWS)))))).Methods(http.MethodGet)
+	al.addDirectTestSocket(api, systemGuard)
 	if al.remoteSessions != nil {
 		api.HandleFunc("/ws/remote-sessions", al.wsAuth(systemGuard(al.billingReadOnly(al.permissionsMiddleware(users.PermissionTunnels)(al.transferGuard(http.HandlerFunc(al.handleRemoteSessionsWS))))))).Methods(http.MethodGet)
 	}

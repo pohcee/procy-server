@@ -20,3 +20,14 @@ properties:
     description: >-
       The group on the device that may read the program's secret; "" is the group of the folder. Groups that everybody is
       in are refused by the device.
+  path:
+    type: string
+    enum: [relay, direct_first, direct]
+    default: direct
+    description: >-
+      How the data of the pages goes: through the server, directly when that works, or only directly. The token of a page can
+      allow less. Left out of a PUT, it stays as it is.
+  application:
+    type: string
+    readOnly: true
+    description: The ID of the application that made the tunnel; left out when an administrator did

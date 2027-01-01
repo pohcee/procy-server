@@ -32,11 +32,13 @@ type fakeLinks struct {
 	link                                 string // of the dialing side
 	offers                               int
 	failed, noOffer, noConnect, noAnswer bool
+	unlucky                              bool
 	answerCode                           string
 }
 
 func (l *fakeLinks) Link(string) string { return l.link }
 func (l *fakeLinks) Busy(string) bool   { return l.failed }
+func (l *fakeLinks) Failed(string) bool { return l.unlucky }
 func (l *fakeLinks) Offer(context.Context, string) (string, []string, error) {
 	l.offers++
 	if l.noOffer {

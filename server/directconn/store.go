@@ -4,9 +4,9 @@ package directconn
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,32 +34,48 @@ type Setting struct {
 	Origins []string `json:"origins"`
 	// ProcyPath is how people's connections with procy go unless a command says otherwise: session.PathRelay ("" too),
 	// session.PathDirectFirst or session.PathDirect.
-	ProcyPath string    `json:"procy_path"`
-	UpdatedAt time.Time `json:"-"`
-	UpdatedBy string    `json:"-"`
+	ProcyPath string `json:"procy_path"`
+	// Applications set up their tunnels themselves. Only their own requests change them (WithApplication).
+	Applications []Application `json:"applications,omitempty"`
+	UpdatedAt    time.Time     `json:"-"`
+	UpdatedBy    string        `json:"-"`
 }
 
 // Store keeps the settings, each in the organization of ctx.
 type Store interface {
 	// Get returns the setting; an empty one when nothing was set.
 	Get(ctx context.Context) (Setting, error)
-	// Set replaces Keys, Origins and ProcyPath, as Normalize returned them.
+	// Set replaces it all, as Normalize or WithApplication returned it.
 	Set(ctx context.Context, s Setting, by string) (Setting, error)
 	DeviceStore
 }
 
-// Normalize checks keys and origins and writes them as they are kept.
+// Normalize checks keys and origins and writes them as they are kept. Applications stay as they are.
 func Normalize(s Setting) (Setting, error) {
+	out, err := normalKeysAndOrigins(s.Keys, s.Origins)
+	if err != nil {
+		return out, err
+	}
+	out.Applications = s.Applications
+	for _, a := range s.Applications {
+		for _, k := range a.Keys {
+			if slices.ContainsFunc(out.Keys, func(o Key) bool { return o.ID == k.ID }) {
+				return out, fmt.Errorf("the application %s has a key with the ID %q", a.Name, k.ID)
+			}
+		}
+	}
+	out.ProcyPath, err = NormalPath(s.ProcyPath)
+	return out, err
+}
+
+func normalKeysAndOrigins(keys []Key, origins []string) (Setting, error) {
+	s := Setting{Keys: keys, Origins: origins}
 	out := Setting{Keys: []Key{}, Origins: []string{}}
 	if len(s.Keys) > MaxKeys {
 		return out, fmt.Errorf("at most %d keys", MaxKeys)
 	}
 	if len(s.Origins) > MaxOrigins {
 		return out, fmt.Errorf("at most %d origins", MaxOrigins)
-	}
-	var err error
-	if out.ProcyPath, err = NormalPath(s.ProcyPath); err != nil {
-		return out, err
 	}
 	ids := map[string]bool{}
 	for _, k := range s.Keys {
@@ -103,22 +119,8 @@ func origin(s string) (string, error) {
 
 // Allows says whether pages of the origin may ask.
 func (s Setting) Allows(origin string) bool {
-	for _, o := range s.Origins {
-		if o == strings.ToLower(origin) {
-			return true
-		}
-	}
-	return false
-}
-
-// Verifier has the setting's keys.
-func (s Setting) Verifier() (introduce.Keys, error) {
-	if len(s.Keys) == 0 {
-		return nil, errors.New("no keys")
-	}
-	m := map[string]string{}
-	for _, k := range s.Keys {
-		m[k.ID] = k.Key
-	}
-	return introduce.ParseKeys(m)
+	origin = strings.ToLower(origin)
+	return slices.Contains(s.Origins, origin) || slices.ContainsFunc(s.Applications, func(a Application) bool {
+		return a.Enabled && slices.Contains(a.Origins, origin)
+	})
 }

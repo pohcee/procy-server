@@ -2,7 +2,7 @@
 title: "ネットワーク要件：ファイアウォールとプロキシで許可する通信"
 weight: 60
 slug: network-requirements
-source_hash: 7f59239a2a6d1921228f3b74918d8efec93ae3f7e55a4928eb04472dc025a9f3
+source_hash: 268d70e9c4119f5169a1c62a696e9a0393ede5e32737da0fe96770d5f008c63b
 ---
 {{< toc >}}
 
@@ -70,7 +70,7 @@ Webインターフェースと [`procy` コマンド](/docs/remote-access/connec
 | `us-central1.connect.procy.sh`、`us-east1.connect.procy.sh` | UDP 3478 | 自分の外部アドレスの確認（STUN）。データは運びません。 |
 | 相手側の端末、つまり任意のアドレス | UDP、任意のポート | 接続そのもの。エンドツーエンドで暗号化されます。 |
 
-これが許可されていない場所や、両端のルーターの制限が厳しい場合は、UDPポート1つを[デバイスに転送](/docs/devices/direct-connections/#forward-a-port)できます。直接の経路がなくても、デバイス間トンネルと `procy` はこれまでどおりProcyを経由できます。
+これが許可されていない場所や、両端のルーターの制限が厳しい場合は、UDPポート1つを[デバイスに転送](/docs/devices/direct-connections/#forward-a-port)できます。直接の経路がなくても、トンネルが許可していれば、データはこれまでどおりProcyを経由できます。
 
 ## ファイアウォールでIPアドレスしか許可できない場合 {#if-your-firewall-allows-ip-addresses-only}
 

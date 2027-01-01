@@ -146,6 +146,9 @@ type State struct {
 	// STUN says whether the STUN servers answer the device. Without an answer, UDP is probably blocked.
 	STUN *bool `json:"stun,omitempty"`
 	// SamePort says whether the device's outside port is the same for two destinations; nil: unknown.
-	SamePort *bool      `json:"same_port,omitempty"`
-	At       *time.Time `json:"at,omitempty"`
+	SamePort *bool `json:"same_port,omitempty"`
+	// LastDirect is when a direct connection was made last, with anybody, and LastFailed when one couldn't be.
+	LastDirect *time.Time `json:"last_direct_at,omitempty"`
+	LastFailed *time.Time `json:"last_failed_at,omitempty"`
+	At         *time.Time `json:"at,omitempty"`
 }

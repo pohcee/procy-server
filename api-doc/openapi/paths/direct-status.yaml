@@ -1,0 +1,20 @@
+get:
+  tags:
+    - Direct connections
+  summary: What to expect of direct connections, for each device that uses them
+  description: >-
+    Those of the devices that the user can access. Answered from what is known, without asking a device. Lists of devices take
+    the states as `filter[direct]`.
+  operationId: DirectStatusList
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: ../components/schemas/DirectStatus.yaml

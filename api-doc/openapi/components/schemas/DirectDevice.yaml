@@ -9,6 +9,11 @@ properties:
   supported:
     type: boolean
     description: The device's Procy client takes direct connections (0.52.0 or later)
+  relayable:
+    type: boolean
+    description: Its Procy client also takes web pages through the server (0.53.0 or later)
+  outlook:
+    $ref: ./DirectOutlook.yaml
   tunnel:
     type: object
     allOf:

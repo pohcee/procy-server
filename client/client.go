@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1047,6 +1048,9 @@ func (c *Client) stopRunning() {
 	c.running = false
 }
 
+// relayRemote is no address: the stream is for a browser that reaches this device through the server.
+var relayRemote = net.JoinHostPort(introduce.RelayHost, strconv.Itoa(introduce.RelayPort))
+
 func (c *Client) connectStreams(chans <-chan ssh.NewChannel) {
 	c.Logger.Debugf("connectStreams started")
 	for ch := range chans {
@@ -1077,6 +1081,11 @@ func (c *Client) connectStreams(chans <-chan ssh.NewChannel) {
 		if len(parts) == 2 {
 			remote = parts[0]
 			protocol = parts[1]
+		}
+
+		if remote == relayRemote {
+			go c.handleDirectRelay(ch)
+			continue
 		}
 
 		// TODO: the check resolves the name and the dial resolves it again, so a name that resolves elsewhere by

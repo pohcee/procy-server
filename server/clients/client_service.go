@@ -35,6 +35,7 @@ import (
 	"github.com/pohcee/procy-server/server/publicports"
 	"github.com/pohcee/procy-server/server/tunnelactivity"
 	chshare "github.com/pohcee/procy-server/share"
+	"github.com/pohcee/procy-server/share/direct/introduce"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/query"
@@ -188,6 +189,7 @@ var OptionsSupportedFilters = map[string]bool{
 	"allowed_user_groups":      true,
 	"groups":                   true,
 	"connection_state":         true,
+	"direct":                   true, // answered by the API: it isn't a field of a client
 }
 
 var OptionsSupportedSorts = map[string]bool{
@@ -1330,6 +1332,9 @@ func (s *ClientServiceProvider) OpenStream(ctx context.Context, client *clientda
 func (s *ClientServiceProvider) streamActivity(client *clientdata.Client, req clienttunnel.StreamRequest) *tunnelactivity.Tunnel {
 	remote := &models.Remote{RemoteHost: req.Host, RemotePort: strconv.Itoa(req.Port), Scheme: &req.Scheme}
 	a := s.tunnelActivity(client, "", remote, "").WithProtocol(tunnelactivity.ProtocolProxy)
+	if req.Host == introduce.RelayHost { // a web page's connection: it encrypts to the device itself
+		a = a.WithPerson("", tunnelactivity.EncryptionDevice)
+	}
 	if req.Person != "" {
 		a = a.WithPerson(req.Person, tunnelactivity.EncryptionServer)
 	}

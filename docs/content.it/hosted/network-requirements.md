@@ -2,7 +2,7 @@
 title: "Requisiti di rete e regole del firewall"
 weight: 60
 slug: network-requirements
-source_hash: 7f59239a2a6d1921228f3b74918d8efec93ae3f7e55a4928eb04472dc025a9f3
+source_hash: 268d70e9c4119f5169a1c62a696e9a0393ede5e32737da0fe96770d5f008c63b
 ---
 {{< toc >}}
 
@@ -93,8 +93,8 @@ organizzazione non le attiva per un tunnel o per `procy`. In quel caso entrambi 
 | l’altro capo, quindi qualsiasi indirizzo | UDP, qualsiasi porta | La connessione vera e propria, cifrata da un capo all’altro. |
 
 Dove questo non è consentito, o i router di entrambi i capi sono restrittivi, si può
-[inoltrare una porta UDP al dispositivo](/docs/devices/direct-connections/#forward-a-port). Senza una via diretta, i tunnel tra dispositivi e
-`procy` possono passare da Procy come sempre.
+[inoltrare una porta UDP al dispositivo](/docs/devices/direct-connections/#forward-a-port). Senza una via diretta, i dati possono
+passare da Procy come sempre, se il tunnel lo consente.
 
 ## Se il tuo firewall consente solo indirizzi IP {#if-your-firewall-allows-ip-addresses-only}
 

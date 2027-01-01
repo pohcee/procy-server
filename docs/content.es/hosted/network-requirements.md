@@ -2,7 +2,7 @@
 title: "Requisitos de red y reglas de firewall"
 weight: 60
 slug: network-requirements
-source_hash: 7f59239a2a6d1921228f3b74918d8efec93ae3f7e55a4928eb04472dc025a9f3
+source_hash: 268d70e9c4119f5169a1c62a696e9a0393ede5e32737da0fe96770d5f008c63b
 ---
 {{< toc >}}
 
@@ -89,8 +89,8 @@ tu organización las active para un túnel o para `procy`. En ese caso, ambos ex
 | el otro extremo, así que cualquier dirección | UDP, cualquier puerto | La propia conexión, cifrada de extremo a extremo. |
 
 Donde esto no se permite, o los routers de ambos extremos son estrictos, se puede
-[reenviar un puerto UDP al dispositivo](/docs/devices/direct-connections/#forward-a-port). Sin una vía directa, los túneles entre
-dispositivos y `procy` pueden pasar por Procy como siempre.
+[reenviar un puerto UDP al dispositivo](/docs/devices/direct-connections/#forward-a-port). Sin una vía directa, los datos
+pueden pasar por Procy como siempre, si el túnel lo permite.
 
 ## Si tu firewall solo admite direcciones IP {#if-your-firewall-allows-ip-addresses-only}
 

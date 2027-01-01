@@ -21,14 +21,37 @@ const (
 	endedGrace = 30 * time.Second
 )
 
-// stream is one data channel and its connection to the program.
+// channel carries one stream: a data channel, or a relayChannel.
+type channel interface {
+	Send(b []byte) error
+	SendText(s string) error
+	Close() error
+}
+
+// program is a stream's connection to the program.
+type program interface {
+	io.ReadWriteCloser
+	CloseWrite() error
+	abort() // breaks it off: the program sees a reset, not the end of the stream
+}
+
+type tcpProgram struct{ *net.TCPConn }
+
+func (p tcpProgram) abort() {
+	_ = p.SetLinger(0)
+	_ = p.Close()
+}
+
+// stream is one channel and its connection to the program.
 type stream struct {
 	link   *link
-	dc     *webrtc.DataChannel
+	dc     channel
 	ctx    context.Context // until the stream is over
 	cancel context.CancelFunc
 	gone   chan struct{} // closed when the browser closed the channel
 	once   sync.Once
+
+	goneOnce sync.Once
 
 	mu       sync.Mutex
 	credit   int64    // what the browser can take
@@ -40,14 +63,22 @@ type stream struct {
 }
 
 func newStream(l *link, dc *webrtc.DataChannel) {
+	s := makeStream(l, dc)
+	dc.OnMessage(s.onMessage)
+	dc.OnClose(s.onClose)
+	dc.OnOpen(func() { go s.run() })
+}
+
+func makeStream(l *link, dc channel) *stream {
 	s := &stream{link: l, dc: dc, credited: make(chan struct{}, 1), arrived: make(chan struct{}, 1), gone: make(chan struct{})}
 	s.ctx, s.cancel = context.WithCancel(l.ctx)
-	dc.OnMessage(s.onMessage)
-	dc.OnClose(sync.OnceFunc(func() {
-		close(s.gone)
-		s.cancel()
-	}))
-	dc.OnOpen(func() { go s.run() })
+	return s
+}
+
+// onClose is told that the browser closed the channel.
+func (s *stream) onClose() {
+	s.goneOnce.Do(func() { close(s.gone) })
+	s.cancel()
 }
 
 func signal(c chan struct{}) {
@@ -107,10 +138,6 @@ func (s *stream) run() {
 		}
 		_ = s.dc.Close()
 	}()
-	if s.link.sess.test {
-		s.fail(CodeRefused)
-		return
-	}
 	if !s.link.sess.streamOpen() {
 		s.fail(CodeBusy)
 		return
@@ -125,11 +152,8 @@ func (s *stream) run() {
 		s.fail(CodeUnavailable)
 		return
 	}
-	// Both copies end when conn is closed. Without a clean end the program sees a reset, not the end of the stream.
-	unwatch := context.AfterFunc(s.ctx, func() {
-		_ = conn.SetLinger(0)
-		_ = conn.Close()
-	})
+	// Both copies end when conn is closed.
+	unwatch := context.AfterFunc(s.ctx, conn.abort)
 	defer unwatch()
 	defer conn.Close()
 	if s.dc.SendText(message{More: Window}.encode()) != nil {
@@ -137,7 +161,7 @@ func (s *stream) run() {
 		return
 	}
 	var wg sync.WaitGroup
-	for _, half := range []func(*net.TCPConn) error{s.toBrowser, s.toProgram} {
+	for _, half := range []func(program) error{s.toBrowser, s.toProgram} {
 		wg.Go(func() {
 			if half(conn) != nil {
 				s.fail(CodeUnavailable)
@@ -147,8 +171,11 @@ func (s *stream) run() {
 	wg.Wait()
 }
 
-func (s *stream) dial() (*net.TCPConn, error) {
+func (s *stream) dial() (program, error) {
 	sess := s.link.sess
+	if sess.test {
+		return newSpeedProgram(), nil
+	}
 	ctx, cancel := context.WithTimeout(s.ctx, dialTimeout)
 	defer cancel()
 	c, err := (&net.Dialer{}).DialContext(ctx, "tcp", sess.svc.cfg.Target)
@@ -166,11 +193,11 @@ func (s *stream) dial() (*net.TCPConn, error) {
 		_ = conn.Close()
 		return nil, err
 	}
-	return conn, nil
+	return tcpProgram{conn}, nil
 }
 
 // toBrowser sends what the program writes, as much as the browser can take.
-func (s *stream) toBrowser(conn *net.TCPConn) error {
+func (s *stream) toBrowser(conn program) error {
 	buf := make([]byte, maxMessage)
 	for {
 		n, err := s.take(maxMessage)
@@ -219,7 +246,7 @@ func (s *stream) giveBack(n int) {
 }
 
 // toProgram writes what the browser sends, and lets it send more once the program took it.
-func (s *stream) toProgram(conn *net.TCPConn) error {
+func (s *stream) toProgram(conn program) error {
 	taken := int64(0)
 	for {
 		s.mu.Lock()

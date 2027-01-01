@@ -1,0 +1,39 @@
+type: object
+description: A device as an application sees it
+properties:
+  id:
+    type: string
+  name:
+    type: string
+  connected:
+    type: boolean
+  supported:
+    type: boolean
+    description: Its Procy client takes direct connections
+  relayable:
+    type: boolean
+    description: It takes web pages through the server too
+  tunnel:
+    type: object
+    nullable: true
+    description: The tunnel that this application made
+    properties:
+      target:
+        type: string
+      enabled:
+        type: boolean
+      path:
+        type: string
+        enum: [relay, direct_first, direct]
+  taken:
+    type: boolean
+    description: There is a tunnel that somebody else made. A device has one.
+  applied:
+    type: boolean
+    description: The device uses the tunnel as it is here
+  state:
+    type: string
+    enum: [ready, depends, unavailable, unknown]
+  reason:
+    type: string
+    description: As in the check of a device
