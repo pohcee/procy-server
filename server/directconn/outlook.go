@@ -64,19 +64,21 @@ func OutlookOf(c *Client, r Report, now time.Time) Outlook {
 	within := func(t *time.Time, d time.Duration) bool { return t != nil && now.Sub(*t) < d }
 	is := func(b *bool, v bool) bool { return b != nil && *b == v }
 	made, failed := within(k.LastDirect, madeLife), within(k.LastFailed, failureLife)
+	// Without UDP to the outside only the device's own network reaches it directly, and the last attempt says whether it does.
+	noUDP := is(k.STUN, false) && !is(k.PortReached, true)
 	switch {
 	case k.Reason == ReasonRefused || k.Reason == ReasonDevice:
 		return say(DirectUnlikely, k.Reason)
 	case k.Reason == ReasonNoAnswer:
 		return say(DirectUnknown, k.Reason)
+	case noUDP && (!made || failed && k.LastFailed.After(*k.LastDirect)):
+		return say(DirectUnlikely, ReasonDeviceUDP)
 	case made && failed:
 		return say(DirectDepends, ReasonMixed)
 	case failed:
 		return say(DirectUnlikely, ReasonFailed)
 	case made, is(k.PortReached, true):
 		return say(DirectWorks, "")
-	case is(k.STUN, false):
-		return say(DirectUnlikely, ReasonDeviceUDP)
 	case is(k.SamePort, true):
 		return say(DirectWorks, "")
 	}

@@ -32,6 +32,8 @@ func TestOutlook(t *testing.T) {
 		"another router":             {on, &Check{STUN: &yes, SamePort: &no}, 0, DirectDepends, ReasonNetwork},
 		"no UDP":                     {on, &Check{STUN: &no}, 0, DirectUnlikely, ReasonDeviceUDP},
 		"no UDP but it worked":       {on, &Check{STUN: &no, LastDirect: ago(time.Hour)}, 0, DirectWorks, ""},
+		"UDP blocked since":          {on, &Check{STUN: &no, LastDirect: ago(time.Hour), LastFailed: ago(time.Minute)}, 0, DirectUnlikely, ReasonDeviceUDP},
+		"no UDP, worked since":       {on, &Check{STUN: &no, LastDirect: ago(time.Minute), LastFailed: ago(time.Hour / 2)}, 0, DirectDepends, ReasonMixed},
 		"a forwarded port":           {on, &Check{STUN: &no, PortReached: &yes}, 0, DirectWorks, ""},
 		"it failed":                  {on, &Check{STUN: &yes, SamePort: &yes, LastFailed: ago(time.Minute)}, 0, DirectUnlikely, ReasonFailed},
 		"a failure expires":          {on, &Check{STUN: &yes, SamePort: &yes, LastFailed: ago(2 * time.Hour)}, 0, DirectWorks, ""},
