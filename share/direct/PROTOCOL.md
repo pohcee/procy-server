@@ -236,7 +236,8 @@ after an approval `organization` and `application`. They are no proof: check wit
 `return_url` to know which session asked. A link with an `id` that is approved already shows the administrator what would change, and
 replaces it; its tunnels stay.
 
-Its server then sends requests with a token that it signs as it needs them: `Authorization: Bearer …`, a JWT like that of the pages, with
+Its server then sends requests, with `Content-Type: application/json` where there is a body, and with a token that it signs as it needs them:
+`Authorization: Bearer …`, a JWT like that of the pages, with
 
 | | |
 |---|---|
