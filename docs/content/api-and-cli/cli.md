@@ -367,6 +367,7 @@ procy direct path direct-first                    # how procy connects unless a 
 procy direct key add 2026-a public.pem            # the key that your web application signs with
 procy direct page add https://app.example.com     # its pages
 procy direct tunnel DEVICE 8090                   # let the pages reach this one port of the device
+procy direct tunnel DEVICE 8090 --path direct     # the same, but never through the Procy server
 procy direct port DEVICE 7651                     # a UDP port that the site's router forwards to the device
 procy direct check DEVICE                         # whether direct connections can work there
 ```

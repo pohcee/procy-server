@@ -3,7 +3,7 @@ post:
     - Direct connections
   summary: Try a direct connection from an administrator's own browser to a device
   description: >-
-    The device answers the offer of a WebRTC connection that carries nothing, so that the browser can see whether one can be
+    The device answers the offers of WebRTC connections that carry nothing but the speed test, so that the browser can see whether one can be
     made. Administrators only; the device needs no tunnel for it. Applications test with their own tokens instead (`test()` of
     the browser's client).
   operationId: ClientDirectTest
@@ -24,8 +24,8 @@ post:
             offers:
               type: array
               minItems: 1
-              maxItems: 1
-              description: An SDP offer with all its candidates
+              maxItems: 8
+              description: SDP offers with all their candidates. Several are several connections, as the speed test makes.
               items:
                 type: string
   responses:
@@ -39,7 +39,7 @@ post:
               data:
                 $ref: ../components/schemas/DirectTest.yaml
     '400':
-      description: Not exactly one offer
+      description: No offer, or more than 8
       content:
         application/json:
           schema:

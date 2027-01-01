@@ -1,0 +1,25 @@
+type: object
+description: >-
+  What to expect of direct connections with the device, from its checks and the connections that were tried. A hint: the
+  other end's network matters too.
+properties:
+  state:
+    type: string
+    enum: [works, depends, unlikely, unknown]
+    description: >-
+      `works`: most others can connect directly; `depends`: on the other end's network; `unlikely`: connections will go through
+      the server; `unknown`: offline, or not checked lately
+  reason:
+    type: string
+    description: >-
+      `offline`, `update_needed`, `not_checked`, `refused_by_device`, `device`, `no_answer`, `mixed` (some of the last connections were
+      direct), `failed` (the last one couldn't be), `device_udp` or `network`; left out when there is none
+  checked_at:
+    type: string
+    format: date-time
+    nullable: true
+  last_direct_at:
+    type: string
+    format: date-time
+    nullable: true
+    description: When a direct connection with the device was made last

@@ -1,0 +1,68 @@
+put:
+  tags:
+    - Direct connections
+  summary: An application replaces its keys
+  description: >-
+    For the server of an approved application, with a token that it signs itself: `Authorization: Bearer` and a JWT with EdDSA and
+    `kid`; claims `aud` = `procy-direct-manage`, `iss` = the application's ID, `act` = `keys`, and
+    `exp`, at most 5 minutes away. Requests of web pages are refused. At most 1200 a minute. The token is signed with a key that is there
+    already. To change one without a break, send both, and the new one alone later.
+  operationId: DirectApplicationKeysPut
+  security: []
+  parameters:
+    - name: organization
+      in: path
+      description: The organization's ID
+      required: true
+      schema:
+        type: string
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          type: object
+          required: [keys]
+          properties:
+            keys:
+              type: array
+              minItems: 1
+              maxItems: 2
+              items:
+                type: object
+                required: [id, key]
+                properties:
+                  id:
+                    type: string
+                  key:
+                    type: string
+  responses:
+    '200':
+      description: The keys that are there now, without `data` around them
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              keys:
+                type: array
+                items:
+                  type: object
+    '400':
+      description: A key that can't be used (`bad_request`)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/DirectError.yaml
+    '403':
+      description: The token isn't good (`refused`)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/DirectError.yaml
+    '429':
+      description: Too many requests (`rate_limited`)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/DirectError.yaml

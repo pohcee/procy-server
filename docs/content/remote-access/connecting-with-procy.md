@@ -112,7 +112,8 @@ export PROCY_PATH=direct-first
 | `direct-first` | Direct where the networks allow it, else through the server. |
 | `direct` | Only direct. If that isn't possible, `procy` stops with exit code 5 after 15 seconds at most. |
 
-* With `direct-first`, the first connection waits up to 4 seconds for the direct way. After a failure, connections to that device
+* With `direct-first`, the first connection waits up to 4 seconds for the direct way, or one second if the device wasn't reached
+  directly lately. After a failure, connections to that device
   go through the server for 2 minutes without trying.
 * It works for `ssh`, `scp`, `rsync`, `sshfs`, `rdp`, `forward` and `connect`. Put `--path` first among the options, or before the
   command. `PROCY_PATH` sets it for all commands.

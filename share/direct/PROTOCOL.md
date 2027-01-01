@@ -1,8 +1,9 @@
 # Direct connections
 
 A web page opens byte streams straight to **one local port of one device**. The data goes from browser to device over
-WebRTC, encrypted between those two, and never through a server: not Procy's, and there is no relay. When the two
-networks don't allow a direct connection, the page is told `no_direct_connection` and uses another way.
+WebRTC, encrypted between those two. When the two networks don't allow a direct connection, there are two possibilities, and the
+application and the administrator both decide: the data goes [through Procy's server](#through-procys-server), still encrypted
+between the two ends, or the page is told `no_direct_connection` and uses another way.
 
 ```
              1. may I?  → token, device's key
@@ -22,7 +23,8 @@ the Procy client, or the application's own server.
 
 - **One port, chosen beforehand.** `target` is a setting, in Procy or in the device's configuration without it. Nothing that a
   browser or a token says can name another port or address.
-- **Direct only.** The device takes no relay address from an offer and uses no relay of its own.
+- **Direct only, unless both allow more.** The device takes no relay address from an offer. Data goes through Procy's server only
+  if the tunnel and the token both allow it, and the server can't read it.
 - **The token comes first.** The device answers no offer whose token isn't good for this device and this browser's key.
 - **The page knows the device.** The client compares the key in the answer with the one that the application's server
   names. An introducer that swaps keys gets no connection.
@@ -42,8 +44,12 @@ public keys and the pages that may ask. [The docs](https://procy.sh/docs/devices
 - `PUT /api/v1/organization/direct` with `{"keys": [{"id": "2026-12", "key": "…"}], "origins": ["https://app.example.com"]}`. The
   answer also has `path`, where pages send their offers, and `stun_servers`, which they need too.
 - `PUT /api/v1/clients/DEVICE/direct` with `{"tunnel": {"name": "Files", "target": "127.0.0.1:8090", "enabled": true}}`. The `target`
-  is a loopback address. `"forwarded": {"udp_port": 4000}` sets the forwarded port. A part that is left out stays as it is.
+  is a loopback address. `"path"` in it is `direct` (the default), `direct_first` or `relay`. `"forwarded": {"udp_port": 4000}` sets
+  the forwarded port. A part that is left out stays as it is.
 - `GET /api/v1/clients/DEVICE/direct/check` has the last check of the device at once, and `POST` checks now.
+- `GET /api/v1/direct-status` says what to expect of direct connections with each device: `works`, `depends`, `unlikely` or `unknown`.
+
+An application can do all of this [by itself](#applications-that-set-themselves-up), after one approval.
 
 Pages send their offers to `/api/v1/direct/ORGANIZATION/connect` there: that is the `url` to answer in `authorize`. Both check
 every token, the server and the device. Per minute and server node, 300 attempts of one address, 10 of one browser key and 120 to
@@ -162,10 +168,98 @@ A JWT signed with Ed25519 (`"alg": "EdDSA"`, and `kid`). Claims, all needed but 
 | `device` | The one device |
 | `fp` | The fingerprint of the browser's key, which the page sends when it asks |
 | `exp` | At most 5 minutes away; clocks may differ by a minute |
-| `path` | `direct`: without a relay. It can be left out, and means the same; any other value is refused. |
+| `path` | `direct`: only directly; the same as leaving it out. `direct_first`: through Procy's server where there is no direct way. `relay`: through the server at once. Needs the Procy client 0.53.0; older ones refuse the last two, so leave it out unless you mean it. |
 
 Others are ignored. A token opens a connection and says nothing about how long that lasts: close it on the device when
 access ends.
+
+## Through Procy's server
+
+With `"path": "direct_first"` in the token and in the tunnel, the module goes through the server by itself when there is no direct
+way. The page does nothing for it: streams work the same. The stricter of tunnel and token counts, and the option `path: 'direct'` of
+the client narrows it further. `client.way` is `direct` or `relay`, and with `relay`, `client.directError` says why it isn't direct.
+
+- `authorize` is called a second time, with `way: 'relay'` and the fingerprint of another key. Answer as for the first.
+- The server takes the device's `relayable` into account: with an older client the code is `update_needed`.
+- The data counts as traffic of the organization. A limit of the browser's speed is the server's line, not the client's settings.
+- The server's answer to the offers has `"unlikely": true` when the device wasn't reached directly lately. The client then goes
+  through the server after 1 second instead of 4, and still goes on with the direct attempt for up to 10.
+
+On the wire, it is one WebSocket, `/api/v1/direct/ORGANIZATION/relay` in place of `/connect`:
+
+1. The browser makes a P-256 key for this connection and sends `{"token", "key"}`: `key` is the uncompressed public key (65 bytes) in
+   base64url, and the token's `fp` is the SHA-256 of these bytes, written like a certificate's.
+2. The server checks the origin and the token, and passes both to the device, which checks the token too. The device answers
+   `{"cert", "key", "sig"}`: its certificate, its own P-256 key for this connection, and an ECDSA signature (SHA-256, r‖s) with the
+   certificate's key over the transcript. Or the server or the device answers `{"code", "message", "retry_after"}` and it is over.
+3. The transcript is SHA-256 of `procy-direct-relay/1\n` ‖ browser's key ‖ device's key ‖ SHA-256(token) ‖ SHA-256(certificate). The
+   browser checks that the certificate has the fingerprint that the application named, and then the signature.
+4. Both derive two AES-256-GCM keys from the ECDH secret: HKDF-SHA256 with the transcript as the salt and `to device` or `to browser` as the
+   info. Every message is sealed, with the number of the message in its direction as the nonce (12 bytes, big endian). One that is missing,
+   repeated or changed ends the connection.
+5. A message holds a stream's number (4 bytes, big endian), a kind (1 text, 2 binary, 3 close) and the content. Stream 0 is
+   `procy-control`; the others speak the same as `procy-stream` [below](#on-the-wire).
+
+## Applications that set themselves up
+
+An application can ask an administrator once, and then make its tunnels itself; nobody copies keys. It makes an Ed25519 key, keeps
+the private part on its server, and sends the administrator's browser to
+
+    https://procy.sh/connect-application?request=R
+
+`R` is this JSON in base64url, without padding. It holds only public data:
+
+```json
+{
+  "v": 1,
+  "id": "my-app",
+  "name": "My application",
+  "keys": [{"id": "my-app-1", "key": "public key, 32 bytes in base64url"}],
+  "origins": ["https://app.example.com"],
+  "targets": ["127.0.0.1:8090"],
+  "path": "direct",
+  "return_url": "https://app.example.com/settings?state=…"
+}
+```
+
+| | |
+|---|---|
+| `id` | 1 to 64 small letters, digits and hyphens. It stays the same for good. |
+| `keys` | One or two, for its requests and for the tokens of its pages |
+| `origins` | The pages that may connect, and ask |
+| `targets` | 1 to 10 loopback addresses that it may set tunnels to, on any device |
+| `path` | `direct`, or `direct_first`: its data may go through Procy's server too |
+| `return_url` | Optional: where the browser goes afterwards, on one of the `origins` and with https |
+
+The administrator sees all of it, and approves or declines. `return_url` gets the query parameters `status` (`approved` or `declined`), and
+after an approval `organization` and `application`. They are no proof: check with a request below. Put a random value of your own into
+`return_url` to know which session asked. A link with an `id` that is approved already shows the administrator what would change, and
+replaces it; its tunnels stay.
+
+Its server then sends requests with a token that it signs as it needs them: `Authorization: Bearer …`, a JWT like that of the pages, with
+
+| | |
+|---|---|
+| `aud` | `procy-direct-manage` |
+| `iss` | The application's `id` |
+| `device` | The device as in the address; empty for the keys |
+| `act` | `read`, `write` (also reads) or `keys` |
+| `exp` | At most 5 minutes away |
+
+| Request, below `/api/v1/direct/ORGANIZATION` | |
+|---|---|
+| `GET /devices/DEVICE` | How the device and its tunnel are. `DEVICE` is the ID, or the name if only one has it. |
+| `PUT /devices/DEVICE` | `{"enabled": true, "target": "127.0.0.1:8090", "path": "direct"}` makes or changes the tunnel. What is left out stays. |
+| `PUT /keys` | `{"keys": […]}` replaces its keys. Send the old and the new one, sign with the new one, then send only that. |
+
+```json
+{"id": "…", "name": "files-1", "connected": true, "supported": true, "relayable": true, "applied": true, "taken": false,
+ "tunnel": {"target": "127.0.0.1:8090", "enabled": true, "path": "direct"}, "state": "ready", "reason": ""}
+```
+
+`applied`: the device has the tunnel as it is here. `taken`: somebody else made the device's tunnel, and an application never changes
+that. `state` and `reason` are those of the check. Errors are `{"code", "message"}`: `refused`, `not_found`, `ambiguous` (several devices have
+the name), `target_not_allowed`, `path_not_allowed`, `taken`, `bad_request`, `rate_limited` and `unavailable`. 1200 requests a minute are taken.
 
 ## The introducer
 
@@ -216,11 +310,11 @@ const data = await new Response(stream.readable).arrayBuffer();
 - `signal(authorization, offers)` in the options takes the place of the POST to `url`, and returns the answers. To try it
   without Procy, have your server pass token and offers on to the device's `/v1/offer`.
 - `client.stats()` has the round trip time (`rtt`, in seconds), the bytes and the `way` of each connection: `local`, `ipv6`,
-  `forwarded` or `stun`.
+  `forwarded`, `stun` or `relay`.
 - The event `connections` says that another connection opened or that one broke, and `client.openConnections` how many are
   open. A stream stays on its connection, so for the full speed open some streams only when there are several.
-- One connection carries about 10 MB/s at most, on any line: the device spreads out what it sends, because browsers lose
-  packets that come in bursts. `connections: 8` in the options makes more of them; 4 are the default.
+- One connection carries about 48 MB/s at most: the device spreads out what it sends, because browsers lose packets that come in
+  bursts. `connections: 8` in the options makes more of them; 4 are the default.
 - For several devices, make a client for each.
 - `client.open({ connection: 2 })` picks a connection.
 - `client.open({ window: 4 << 20 })` lets more be on its way, for one fast stream over a long distance: a stream gets at
@@ -243,6 +337,7 @@ const data = await new Response(stream.readable).arrayBuffer();
 | `refused` | The token isn't good |
 | `wrong_device` | The answer isn't from the expected device |
 | `busy`, `rate_limited` | Too many browsers or streams; too many attempts (`error.retryAfter`, in seconds) |
+| `relay_only` | The tunnel goes through Procy's server only, and the page or the token allows only a direct connection |
 | `unsupported` | The browser has no WebRTC, or it is turned off |
 | `signaling` | The introducer can't be reached, or the page's origin may not ask: the browser doesn't show the page such an answer |
 | `bad_request` | Something that can't be used |
@@ -265,15 +360,20 @@ Unknown text messages are ignored.
 `web/test/run.sh` runs Chrome and a device behind two simulated routers; `web/test/net.sh` has the settings.
 With `PROCY=1` a Procy server introduces them, and the Procy client runs on the device.
 
-Megabytes a second with 40 ms from end to end and back, on a busy machine:
+The device's side is a Go implementation of SCTP with changes of ours (`third_party/sctp/PROCY.md`): after a lost packet
+it goes down to what the line carried lately, as TCP Westwood does, and doesn't halve its speed each time.
 
-| | 1 connection | 4 connections |
-|---|---|---|
-| Fast line | 5 to 10 | 13 to 25 |
-| 50 Mbit/s | 4.4 to 5 | 5.6 |
-| 300 Mbit/s, 30 ms, a router that holds 2000 packets | | 33 |
-| Fast line, 0.1% of packets lost | | 10 |
-| Fast line, 1% lost | | 2.7 to 2.9 |
+Megabytes a second between two machines with one connection, directly / through Procy's server halfway between them:
+
+| | Nothing lost | 0.01% lost | 0.1% lost |
+|---|---|---|---|
+| 100 Mbit/s, < 1 ms | 11.4 / 11.9 | 11.4 / 11.9 | 11.4 / 11.9 |
+| 100 Mbit/s, 30 ms | 11.2 / 11.7 | 11.2 / 11.0 | 11.0 / 3.2 |
+| 100 Mbit/s, 80 ms | 10.9 / 11.3 | 11.0 / 8.5 | 9.9 / 1.3 |
+| 1 Gbit/s, 30 ms | 22.5 / 24.8 | 36.1 / 13.9 | 22.6 / 3.6 |
+| 1 Gbit/s, 80 ms | 21.8 / 14.4 | 25.4 / 6.4 | 15.9 / 1.3 |
+
+Chrome with 4 connections to a device next to it: about 150.
 
 | Routers | Result |
 |---|---|

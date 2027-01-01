@@ -90,8 +90,8 @@ device, and not through Procy. They are optional, and off unless an administrato
 | the other end, so any address | UDP, any port | The connection itself, encrypted from end to end. |
 
 Where this isn't allowed, or the routers at both ends are strict, one UDP port can be
-[forwarded to the device](/docs/devices/direct-connections/#forward-a-port). Without a direct way, tunnels between devices and
-`procy` can go through Procy as always.
+[forwarded to the device](/docs/devices/direct-connections/#forward-a-port). Without a direct way, the data
+can go through Procy as always, if the tunnel allows it.
 
 ## If your firewall allows IP addresses only
 

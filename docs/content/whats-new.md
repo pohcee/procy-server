@@ -8,6 +8,19 @@ slug: whats-new
 The biggest changes to Procy, newest first. Each links to the page with the details. Older clients and devices keep
 working with every change listed here: where a feature needs a newer client, it says so.
 
+## January 2027
+
+### Direct connections: faster, and Procy shows where they work (beta)
+
+[Direct connections](/docs/devices/direct-connections/) are several times faster over long distances and when packets get lost, and
+about twice as fast in a fast local network. In the list of devices and on the map, an icon says which devices can connect directly.
+Procy uses what it learned to lose less time where there is no direct way. A **speed test** compares both ways from your browser.
+
+Tunnels from web pages can now go through Procy where there is no direct way, encrypted from end to end, if you and the application
+both allow it. And such an application can set up its tunnels itself: you approve it once, and enter no keys.
+
+It needs the Procy client 0.53.0 on the devices, `procy` 1.18.0 on your computer, and server 0.53.0 if you host it yourself.
+
 ## December 2026
 
 ### Direct connections: tunnels without a server in between (beta)

@@ -31,7 +31,8 @@ get:
          `filter[os_full_name]=Ubuntu 20.04,Ubuntu 18.04`<br /> 
          `filter[os_full_name|os]=Ubuntu*`<br /> 
          `filter[*]=*Ubuntu*,*10.10.*,*Redhat*`<br /> 
-         `filter[tags]=and(Linux,Datacenter 4)`
+         `filter[tags]=and(Linux,Datacenter 4)`<br /> 
+         `filter[direct]=works,depends` (direct connections, see /direct-status)
       schema:
         type: string
     - name: fields[<RESOURCE>]

@@ -1,0 +1,131 @@
+get:
+  tags:
+    - Direct connections
+  summary: An application looks at a device
+  description: >-
+    For the server of an approved application, with a token that it signs itself: `Authorization: Bearer` and a JWT with EdDSA and
+    `kid`; claims `aud` = `procy-direct-manage`, `iss` = the application's ID, `device` as in the address, `act` = `read` or `write`, and
+    `exp`, at most 5 minutes away. Requests of web pages are refused. At most 1200 a minute.
+  operationId: DirectApplicationDeviceGet
+  security: []
+  parameters:
+    - name: organization
+      in: path
+      description: The organization's ID
+      required: true
+      schema:
+        type: string
+    - name: device
+      in: path
+      description: The device's ID, or its name if only one device has it
+      required: true
+      schema:
+        type: string
+  responses:
+    '200':
+      description: The device, without `data` around it
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/DirectApplicationDevice.yaml
+    '403':
+      description: The token isn't good (`refused`)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/DirectError.yaml
+    '404':
+      description: No such device (`not_found`)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/DirectError.yaml
+    '409':
+      description: Several devices have the name (`ambiguous`)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/DirectError.yaml
+    '429':
+      description: Too many requests (`rate_limited`)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/DirectError.yaml
+put:
+  tags:
+    - Direct connections
+  summary: An application makes or changes its tunnel on a device
+  description: >-
+    For the server of an approved application, with a token that it signs itself: `Authorization: Bearer` and a JWT with EdDSA and
+    `kid`; claims `aud` = `procy-direct-manage`, `iss` = the application's ID, `device` as in the address, `act` = `read` or `write`, and
+    `exp`, at most 5 minutes away. Requests of web pages are refused. At most 1200 a minute.
+    What is left out stays as it is. In the audit log as `client.direct`, by the application.
+  operationId: DirectApplicationDevicePut
+  security: []
+  parameters:
+    - name: organization
+      in: path
+      description: The organization's ID
+      required: true
+      schema:
+        type: string
+    - name: device
+      in: path
+      description: The device's ID, or its name if only one device has it
+      required: true
+      schema:
+        type: string
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              default: true
+            target:
+              type: string
+              example: 127.0.0.1:8090
+            path:
+              type: string
+              enum: [relay, direct_first, direct]
+  responses:
+    '200':
+      description: The device, without `data` around it
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/DirectApplicationDevice.yaml
+    '400':
+      description: A value that can't be used (`bad_request`)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/DirectError.yaml
+    '403':
+      description: The token isn't good (`refused`), or the administrator didn't approve this (`target_not_allowed`, `path_not_allowed`)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/DirectError.yaml
+    '404':
+      description: No such device (`not_found`)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/DirectError.yaml
+    '409':
+      description: Several devices have the name (`ambiguous`), or somebody else made the device's tunnel (`taken`)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/DirectError.yaml
+    '429':
+      description: Too many requests (`rate_limited`)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/DirectError.yaml

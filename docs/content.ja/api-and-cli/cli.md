@@ -2,7 +2,7 @@
 title: "procy-cli：ターミナルからデバイスに接続するコマンドラインツール"
 weight: 20
 slug: cli
-source_hash: d1de84c06f03d85690623cb258fab82c8750bb5fa98ee1a554aecc2cc30119fc
+source_hash: 00a0a0ede4f7e9a655c1b264f3bb0903a862091199886110f9cd924b48a513b3
 ---
 {{< toc >}}
 
@@ -322,6 +322,7 @@ procy direct path direct-first                    # how procy connects unless a 
 procy direct key add 2026-a public.pem            # the key that your web application signs with
 procy direct page add https://app.example.com     # its pages
 procy direct tunnel DEVICE 8090                   # let the pages reach this one port of the device
+procy direct tunnel DEVICE 8090 --path direct     # the same, but never through the Procy server
 procy direct port DEVICE 7651                     # a UDP port that the site's router forwards to the device
 procy direct check DEVICE                         # whether direct connections can work there
 ```

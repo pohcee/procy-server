@@ -2,13 +2,28 @@
 title: "Novedades"
 weight: 5
 slug: whats-new
-source_hash: b143ab4962c15867f65693b4167d6601d8d587b603b4fa17e3c9b8ca30318db1
+source_hash: 82585d8ed390b2e087ca8227098ca4934004b81926919f8e529c7662d18c1cd9
 ---
 {{< toc >}}
 
 Los cambios más importantes de Procy, empezando por los más recientes. Cada uno enlaza con la página que da los
 detalles. Los clientes y dispositivos más antiguos siguen
 funcionando con todos los cambios de esta lista: cuando una función necesita un cliente más reciente, se indica.
+
+## Enero de 2027 {#january-2027}
+
+### Conexiones directas: más rápidas, y Procy muestra dónde funcionan (beta) {#direct-connections-faster-and-procy-shows-where-they-work-beta}
+
+Las [conexiones directas](/docs/devices/direct-connections/) son varias veces más rápidas a grandes distancias y cuando se pierden
+paquetes, y alrededor del doble de rápidas en una red local rápida. En la lista de dispositivos y en el mapa, un icono dice qué
+dispositivos pueden conectarse directamente. Procy usa lo que ha aprendido para perder menos tiempo cuando no hay vía directa. Una
+**prueba de velocidad** compara los dos caminos desde tu navegador.
+
+Los túneles desde páginas web ahora pueden pasar por Procy cuando no hay vía directa, cifrados de extremo a extremo, si tanto tú como
+la aplicación lo permitís. Y una aplicación así puede configurar ella misma sus túneles: la apruebas una vez, y no introduces ninguna
+clave.
+
+Necesita el cliente de Procy 0.53.0 en los dispositivos, `procy` 1.18.0 en tu ordenador, y el servidor 0.53.0 si lo alojas tú.
 
 ## Diciembre de 2026 {#december-2026}
 

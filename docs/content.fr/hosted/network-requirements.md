@@ -2,7 +2,7 @@
 title: "Exigences réseau : pare-feu et proxy pour procy.sh"
 weight: 60
 slug: network-requirements
-source_hash: 7f59239a2a6d1921228f3b74918d8efec93ae3f7e55a4928eb04472dc025a9f3
+source_hash: 268d70e9c4119f5169a1c62a696e9a0393ede5e32737da0fe96770d5f008c63b
 ---
 {{< toc >}}
 
@@ -89,8 +89,8 @@ de votre organisation ne les active pas pour un tunnel ou pour `procy`. Les deux
 | l’autre extrémité, donc n’importe quelle adresse | UDP, tous les ports | La connexion elle-même, chiffrée de bout en bout. |
 
 Si ce n’est pas autorisé, ou si les routeurs des deux côtés sont stricts, un port UDP peut être
-[redirigé vers l’appareil](/docs/devices/direct-connections/#forward-a-port). Sans voie directe, les tunnels entre appareils et
-`procy` peuvent passer par Procy comme toujours.
+[redirigé vers l’appareil](/docs/devices/direct-connections/#forward-a-port). Sans voie directe, les données peuvent passer par
+Procy comme toujours, si le tunnel l’autorise.
 
 ## Si votre pare-feu n’autorise que des adresses IP {#if-your-firewall-allows-ip-addresses-only}
 

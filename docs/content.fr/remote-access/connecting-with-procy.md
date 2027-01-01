@@ -2,7 +2,7 @@
 title: "Se connecter avec procy : SSH, RDP et redirection de ports"
 weight: 9
 slug: connecting-with-procy
-source_hash: 77f74794d85844e8404d82670db4eedfdbec6b97c287a59b87b10e8afac974e2
+source_hash: 212a00994d2642fe41a39831ddeb4a0ba19bc4cbdd61aac0f6bdb8eb599cb69d
 ---
 {{< toc >}}
 
@@ -96,7 +96,7 @@ export PROCY_PATH=direct-first
 | `direct-first` | En direct là où les réseaux le permettent, sinon par le serveur. |
 | `direct` | Uniquement en direct. Si ce n’est pas possible, `procy` s’arrête avec le code de sortie 5 au bout de 15 secondes au plus. |
 
-* Avec `direct-first`, la première connexion attend jusqu’à 4 secondes la voie directe. Après un échec, les connexions vers cet appareil passent par le serveur pendant 2 minutes sans nouvel essai.
+* Avec `direct-first`, la première connexion attend jusqu’à 4 secondes la voie directe, ou une seconde si l’appareil n’a pas été joint en direct récemment. Après un échec, les connexions vers cet appareil passent par le serveur pendant 2 minutes sans nouvel essai.
 * Cela fonctionne pour `ssh`, `scp`, `rsync`, `sshfs`, `rdp`, `forward` et `connect`. Placez `--path` en premier parmi les options, ou avant la commande. `PROCY_PATH` le règle pour toutes les commandes.
 * Sans l’un ni l’autre, c’est le choix de votre organisation qui s’applique : **Paramètres → Organisation → Connexions directes → Connexions des personnes**, ou `procy direct path` pour les administrateurs. C’est `relay`, sauf si un administrateur l’a changé. C’est une valeur par défaut et non une règle : une commande peut choisir une autre voie, et un `procy` antérieur à 1.17.0 passe toujours par le serveur.
 * La première ligne d’une commande indique par quelle voie elle est passée.

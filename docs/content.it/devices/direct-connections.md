@@ -2,18 +2,20 @@
 title: "Connessioni dirette"
 weight: 28
 slug: direct-connections
-source_hash: 906ce2b348618046e483f0974906434b5d66777d7b9ea71120a0c69de5c09816
+source_hash: e7194d025a1698c20ca2c356967d3de3e4633b0b9b42448948d4ebbe0f36e04d
 ---
 {{< toc >}}
 
 {{< hint type=note >}}
 **Beta.** Le connessioni dirette richiedono la versione 0.52.0 o successiva del client Procy sul dispositivo. `procy` sul tuo
-computer richiede la versione 1.17.0.
+computer richiede la versione 1.17.0. La versione 0.53.0 del client e la 1.18.0 di `procy` sono più veloci, e con quel client i dati
+delle pagine web possono passare da Procy quando non c’è una via diretta.
 {{< /hint >}}
 
 Con una connessione diretta, i dati vanno direttamente tra i suoi due capi, cifrati dall’uno all’altro. Si parla anche di
 connessione punto a punto. Procy si limita a mettere in contatto i due: inoltra una breve richiesta e la relativa risposta. **I
-dati stessi non passano da Procy.** Quando entrambi i capi sono nella stessa rete, i dati non ne escono.
+dati stessi non passano da Procy.** Quando entrambi i capi sono nella stessa rete, i dati non ne escono, e la velocità della linea internet
+non conta. Vedi [quando la via diretta è più veloce](#how-fast-it-is).
 
 Questa pagina è per gli amministratori di un’organizzazione in Procy e per chi gestisce la rete di una sede. Questi ultimi
 trovano ciò che serve loro in [che cosa deve consentire la rete](#what-the-network-must-allow).
@@ -24,9 +26,9 @@ trovano ciò che serve loro in [che cosa deve consentire la rete](#what-the-netw
 | --- | --- | --- |
 | [Tra due dispositivi](/docs/remote-access/tunnels-between-devices/) | nel tunnel, o nel [profilo dei dispositivi](/docs/devices/device-profiles/#tunnels) da cui proviene | a tua scelta: tramite Procy, oppure nessuna connessione |
 | [Da un computer con `procy`](/docs/remote-access/connecting-with-procy/#straight-to-the-device) | per l’organizzazione, o nel comando | a tua scelta, come sopra |
-| [Da pagine web](#tunnels-from-web-pages) della tua applicazione a un programma su un dispositivo | sempre diretta | nessuna; l’applicazione può usare un’altra via |
+| [Da pagine web](#tunnels-from-web-pages) della tua applicazione a un programma su un dispositivo | nel tunnel; l’applicazione può consentire meno | a tua scelta, come sopra |
 
-Per le prime due ci sono tre scelte:
+Ci sono tre scelte:
 
 | Scelta | Nell’API | Cosa fa |
 | --- | --- | --- |
@@ -34,7 +36,11 @@ Per le prime due ci sono tre scelte:
 | **Direttamente quando possibile** | `direct_first` | Diretta dove le reti lo consentono, altrimenti tramite il server Procy. |
 | **Solo direttamente** | `direct` | Mai tramite il server Procy. Dove le reti non consentono una connessione diretta, la connessione non c’è. |
 
-Con **Direttamente quando possibile**, la prima connessione può attendere fino a 4 secondi mentre ci prova.
+Con **Direttamente quando possibile**, la prima connessione può attendere fino a 4 secondi mentre ci prova. Se di recente il
+dispositivo non è stato raggiunto direttamente, attende solo un secondo, e il tentativo continua in background. Vedi
+[quali dispositivi possono connettersi direttamente](#which-devices-can-connect-directly).
+
+In ogni caso, i dati sono cifrati da un capo all’altro: il server Procy inoltra ciò che non può leggere.
 
 Con `procy` possono andare direttamente: `ssh`, `scp`, `rsync`, `sshfs`, `rdp`, `forward` e `connect`.
 
@@ -163,7 +169,15 @@ Devi essere **amministratore** in Procy, e l’applicazione deve [supportarlo](#
    il fornitore dell’applicazione. Il riquadro mostra anche l’**Indirizzo per l’applicazione** e i **Server STUN**, che servono al
    fornitore.
 2. **Per ogni dispositivo:** apri **Tunnel**, scegli **Nuovo tunnel** e fallo partire da pagine web. Scegli il dispositivo, e
-   inserisci un nome e la **porta** su cui il programma è in ascolto sul dispositivo.
+   inserisci un nome e la **porta** su cui il programma è in ascolto sul dispositivo. In **Percorso dei dati**, scegli se i dati
+   possono passare da Procy quando non c’è una via diretta.
+
+Alcune applicazioni fanno da sole entrambi i passaggi. Una tale applicazione ti manda una volta su Procy, a una pagina che dice che
+cosa chiede: gli indirizzi delle sue pagine, le porte sui dispositivi e se i dati possono passare da Procy. Dopo **Approva**,
+configura i suoi tunnel verso i tuoi dispositivi, solo verso quelle porte, e tu non inserisci nessuna chiave. Se esiste già
+un’approvazione della stessa applicazione, la pagina mostra che cosa cambierebbe; approva solo se te lo aspettavi. In **Impostazioni →
+Organizzazione → Connessioni dirette** puoi disattivare un’applicazione, o rimuoverla con i suoi tunnel. Ciò che cambia è nel
+registro di audit con il suo nome.
 
 Il programma deve essere in ascolto sul dispositivo stesso (`127.0.0.1`), così la porta non è aperta nella rete del
 dispositivo. Deve restare sempre in ascolto, anche quando nessuna pagina è connessa: altrimenti la verifica dice che il
@@ -180,6 +194,10 @@ Non inserire la porta di un database, di una condivisione di file o di un altro 
 **Chi entra.** Per ogni connessione, l’applicazione firma un token per un browser e un dispositivo, che scade entro 5 minuti.
 Il server di Procy e il dispositivo lo verificano entrambi con la chiave pubblica, e il server accetta richieste solo dalle pagine
 che hai inserito. Senza una chiave non entra nessuno. Che cosa una persona può vedere o fare dipende dall’applicazione.
+
+Per il **Percorso dei dati** vale la più restrittiva di due scelte: la tua nel tunnel e quella dell’applicazione nel token. Se
+l’applicazione non consente il passaggio da Procy, i suoi dati vanno solo direttamente. I dati che passano da Procy contano come
+traffico della tua organizzazione, e il dispositivo ha bisogno per questo del client Procy 0.53.0.
 
 Un token apre questo solo programma e nient’altro: nessun’altra porta o dispositivo, e nessun accesso di manutenzione. Se il
 `rport.conf` del dispositivo ha un elenco `tunnel_allowed` che esclude la porta, o rifiuta le connessioni dal server, il tunnel non
@@ -250,6 +268,26 @@ Dopo l’a capo arrivano i byte della pagina.
 **Questa riga fa parte dell’interfaccia e resta.** Le versioni successive potranno aggiungervi campi, che i programmi devono
 ignorare, ma non la ometteranno né cambieranno il significato di questi campi finché `v` è 1.
 
+## Quali dispositivi possono connettersi direttamente {#which-devices-can-connect-directly}
+
+Per ogni dispositivo che usa connessioni dirette, Procy ricorda quanto bene funzionano, e lo mostra con un’icona accanto allo stato del
+dispositivo nell’elenco dei dispositivi, nell’elenco dei tunnel e sulla mappa:
+
+| Stato | Che cosa significa |
+| --- | --- |
+| **Funziona direttamente** | La maggior parte degli altri può connettersi a esso direttamente |
+| **Direttamente con alcune reti** | Dipende dalla rete all’altro capo |
+| **Passa da Procy** | Di recente non è stato raggiungibile direttamente, oppure la sua rete o il suo client non lo consente |
+| **Non verificato di recente** | Non si sa: il dispositivo è offline, oppure la sua ultima verifica è troppo vecchia |
+
+Passa il mouse sull’icona per vedere il motivo, e quando il dispositivo è stato verificato e raggiunto direttamente l’ultima volta. Lo
+dice anche la pagina del dispositivo. Nell’elenco dei dispositivi puoi filtrare per stato.
+
+Lo stato viene dalle verifiche fatte quando un dispositivo si connette, viene aggiornato o riceve un’altra impostazione, e poi almeno
+ogni ora; e da connessioni reali, test e test di velocità. Una verifica vale 3 ore e una connessione fallita un’ora, perché le reti
+cambiano. Lo stato è solo un’indicazione che fa risparmiare attesa: **Direttamente quando possibile** prova comunque ogni volta la via
+diretta, e **Solo direttamente** lo fa sempre per intero.
+
 ## Verificare e provare {#check-and-test}
 
 Trovi entrambe le cose nella pagina del dispositivo, scheda **Tunnel**, riquadro **Connessioni dirette**, e nella pagina di un
@@ -273,6 +311,10 @@ La pagina indica anche se un dispositivo è offline, va aggiornato o non consent
 **Prova da questo browser** crea una vera connessione diretta dal browser che stai usando al dispositivo, e poi la chiude. Non
 invia nulla al programma. Questa è la prova da usare: se funziona dall’esterno della sede, la rete è a posto. Se non riesce,
 indica a quale capo UDP è bloccato, per quanto lo si possa stabilire.
+
+Il **Test di velocità**, accanto, misura quanto sono veloci i dati tra il tuo browser e il dispositivo: prima direttamente, poi tramite
+Procy, in entrambe le direzioni, alcuni secondi ciascuna. Così vedi quale via è più veloce da dove ti trovi. Al massimo 50 MB per
+direzione passano da Procy e contano come traffico. Conta anche la tua rete: a casa il risultato è diverso da quello in ufficio.
 
 Con `procy`, `procy --path direct forward DEVICE PORT` prova la stessa cosa dal tuo computer, e `procy direct check DEVICE` mostra
 la verifica.
@@ -302,32 +344,42 @@ Il pacchetto deve comparire sul dispositivo. Non c’è risposta, ed è giusto c
   linea dritta tra i due capi.
 - L’[attività dei tunnel](/docs/remote-access/tunnel-activity/) indica **Diretto** per ogni connessione di un tunnel tra
   dispositivi e di `procy` che è andata direttamente. I suoi byte li riferiscono i due capi, e non contano come traffico della tua
-  organizzazione. Le connessioni da pagine web non sono elencate lì; la pagina del tunnel mostra quanti browser sono connessi.
+  organizzazione. Le connessioni da pagine web non sono elencate lì; la pagina del tunnel mostra quanti browser sono connessi
+  direttamente.
 
 ## Quanto è veloce {#how-fast-it-is}
 
-Una connessione diretta non è sempre la più veloce. A parità di distanza trasferisce spesso i file grandi più lentamente del
-percorso tramite il server, perché le connessioni che i browser possono creare rallentano di più quando si perdono pacchetti.
+La via diretta prende il percorso più breve, ed è questo a decidere quando è più veloce:
 
-Ecco di quanto la connessione diretta è stata **più lenta** di quella tramite il server, con un file di 100 MB tra due dispositivi
-con 100 Mbit/s ciascuno:
+- **Entrambi i capi in una stessa rete: direttamente, di gran lunga.** I dati tramite Procy escono dalla rete attraverso la linea
+  internet e tornano indietro. In una sede con 30 Mbit/s in upload, sono al massimo circa 4 MB/s, qualunque cosa sappia fare la rete
+  interna. Direttamente, lo stesso file va alla velocità della rete interna: oltre 100 MB/s da un browser in una rete da 1 o
+  2,5 Gbit/s, su un computer abbastanza veloce.
+- **Sei altrove: più o meno uguale** quando l’upload della sede è la parte più lenta, perché serve a entrambe le vie.
+- **Linee lunghe o imperfette: di solito direttamente.** Rallenta meno quando si perdono pacchetti, vedi la tabella.
+- **Entrambi i capi con linee veloci, molto distanti e senza pacchetti persi:** il passaggio da Procy può essere un po’ più veloce,
+  perché il suo server è sul percorso e risponde prima.
 
-| Andata e ritorno tra i capi | Nessun pacchetto perso | 1 su 10.000 perso | 1 su 1.000 perso |
-| --- | --- | --- | --- |
-| < 1 ms (una stessa rete) | 4% | 4% | 4% |
-| 10 ms | 4% | 4% | 19% |
-| 30 ms | 4% | 8% | 57% |
-| 80 ms | 2% | 56% | 73% |
+Inoltre i dati diretti non escono un’altra volta dal cloud. Perciò non sono traffico della tua organizzazione, e i file grandi non
+costano nulla in trasferimento di dati in uscita dal cloud (egress).
 
-- **Con 1 Gbit/s** la connessione diretta è stata dal 28% all’88% più lenta. Una connessione ha raggiunto al massimo circa 30 MB/s, e
-  di più su un computer più veloce.
-- **Sono valori di laboratorio** della versione 0.52, con un server a metà strada tra i capi e senza altro carico. Se il server è
-  lontano o occupato, la connessione diretta può essere più veloce. Per confrontare sulle tue linee, copia un file grande con
-  `procy --path direct` e con `procy --path relay`.
+Misurato in laboratorio, una connessione con la versione 0.53 e un server a metà strada tra i due capi, in MB/s **direttamente /
+tramite Procy**:
+
+| Linea | Andata e ritorno | Nessun pacchetto perso | 1 su 10.000 perso | 1 su 1.000 perso |
+| --- | --- | --- | --- | --- |
+| 100 Mbit/s | < 1 ms | 11 / 12 | 11 / 12 | 11 / 12 |
+| 100 Mbit/s | 30 ms | 11 / 12 | 11 / 11 | **11** / 3 |
+| 100 Mbit/s | 80 ms | 11 / 11 | **11** / 9 | **10** / 1 |
+| 1 Gbit/s | 30 ms | 23 / 25 | **36** / 14 | **23** / 4 |
+| 1 Gbit/s | 80 ms | **22** / 14 | **25** / 6 | **16** / 1 |
+
+- **Le tue linee sono diverse.** Usa il [test di velocità](#check-and-test) nella pagina del dispositivo, oppure copia un file grande
+  con `procy --path direct` e con `procy --path relay`.
+- **Nelle reti molto veloci il limite sono i computer**, perché un programma cifra ogni pacchetto. Una connessione di `procy` o tra due
+  dispositivi ha raggiunto circa 60 MB/s; i browser ne usano più di una insieme e hanno raggiunto circa 150 MB/s.
+- **La versione 0.52 era molto più lenta** direttamente a distanza. Aggiorna il client Procy sul dispositivo, e `procy`.
 - **Stabilire la connessione** richiede fino a circa un secondo in più che tramite il server.
-
-Scegli la connessione diretta perché i dati non passino dal server, o perché i capi sono vicini. Per file grandi su lunghe distanze
-il percorso tramite il server è di solito più veloce. I tunnel da pagine web sono sempre diretti.
 
 ## Sul tuo server {#on-your-own-server}
 
@@ -351,9 +403,12 @@ In un cluster, `stun_servers` deve essere uguale su ogni nodo. Vedi anche
 
 ## Per gli sviluppatori {#for-developers}
 
-L’applicazione firma i token, e le sue pagine usano un piccolo modulo JavaScript senza dipendenze. Il modulo, il formato dei token
-e il protocollo sono descritti
+L’applicazione firma i token, e le sue pagine usano un piccolo modulo JavaScript senza dipendenze. Il modulo, il formato dei token,
+il protocollo e come un’applicazione chiede di essere approvata e configura i suoi tunnel sono descritti
 [insieme al codice sorgente](https://github.com/pohcee/procy-server/blob/main/share/direct/PROTOCOL.md).
+
+**L’applicazione decide con il token** se i dati possono passare da Procy: con il claim `"path": "direct_first"` possono farlo quando
+non c’è una via diretta, e senza vanno solo direttamente. La pagina non fa altro per questo. `client.way` dice quale via è in uso.
 
 **Prova prima di farci affidamento.** `test()` nel modulo scopre dal browser di una persona se si può stabilire una connessione
 diretta, così che l’applicazione possa usare un’altra via quando non è possibile. Richiede un token firmato, come una connessione,
@@ -372,6 +427,7 @@ e non apre un flusso verso il programma. Risponde con un JSON come
 | `refused_by_device` | Il `rport.conf` del dispositivo stesso non lo consente |
 | `unavailable` | Le connessioni dirette non funzionano sul dispositivo; la sua pagina in Procy dice perché |
 | `refused` | Il token non è valido |
+| `relay_only` | Il tunnel è impostato per passare solo dal server Procy |
 | `wrong_device` | La risposta è arrivata da un dispositivo diverso da quello che l’applicazione si aspettava |
 | `busy`, `rate_limited` | Troppe connessioni o tentativi. Riprova più tardi |
 | `unsupported` | Il browser non può creare connessioni dirette, oppure le sue impostazioni le disattivano |

@@ -1,0 +1,20 @@
+get:
+  tags:
+    - Direct connections
+  summary: Take a browser to a device through the server, where there is no direct way
+  description: >-
+    A websocket, for pages with a token that allows it (claim `path` `direct_first` or `relay`), to a tunnel that does too. The data is
+    encrypted between browser and device. Used by the module for pages; its frames are in share/direct/PROTOCOL.md. The limits
+    are those of `/direct/{organization}/connect`.
+  operationId: DirectRelay
+  security: []
+  parameters:
+    - name: organization
+      in: path
+      description: The organization's ID
+      required: true
+      schema:
+        type: string
+  responses:
+    '101':
+      description: The websocket is open; refusals come as its first message, `{"code", "message", "retry_after"}`

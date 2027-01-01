@@ -2,7 +2,7 @@
 title: "Netzwerkanforderungen und Firewall-Regeln"
 weight: 60
 slug: network-requirements
-source_hash: 7f59239a2a6d1921228f3b74918d8efec93ae3f7e55a4928eb04472dc025a9f3
+source_hash: 268d70e9c4119f5169a1c62a696e9a0393ede5e32737da0fe96770d5f008c63b
 ---
 {{< toc >}}
 
@@ -93,8 +93,8 @@ Tunnel oder für `procy` einschaltet. Beide Enden brauchen dann zusätzlich, aus
 | das andere Ende, also jede Adresse | UDP, jeder Port | Die Verbindung selbst, durchgehend verschlüsselt. |
 
 Wo das nicht erlaubt ist oder die Router an beiden Enden streng sind, kann ein UDP-Port
-[an das Gerät weitergeleitet](/docs/devices/direct-connections/#forward-a-port) werden. Ohne direkten Weg können Tunnel zwischen
-Geräten und `procy` wie bisher über Procy laufen.
+[an das Gerät weitergeleitet](/docs/devices/direct-connections/#forward-a-port) werden. Ohne direkten Weg können die
+Daten wie bisher über Procy laufen, wenn der Tunnel es erlaubt.
 
 ## Wenn Ihre Firewall nur IP-Adressen zulässt {#if-your-firewall-allows-ip-addresses-only}
 

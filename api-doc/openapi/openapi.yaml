@@ -168,10 +168,22 @@ paths:
     $ref: paths/organization_language.yaml
   /organization/direct:
     $ref: paths/organization_direct.yaml
+  /organization/direct/applications:
+    $ref: paths/organization_direct_applications.yaml
+  /organization/direct/applications/{application}:
+    $ref: paths/organization_direct_applications_{application}.yaml
+  /direct-status:
+    $ref: paths/direct-status.yaml
   /direct-tunnels:
     $ref: paths/direct-tunnels.yaml
   /direct/{organization}/connect:
     $ref: paths/direct_{organization}_connect.yaml
+  /direct/{organization}/relay:
+    $ref: paths/direct_{organization}_relay.yaml
+  /direct/{organization}/devices/{device}:
+    $ref: paths/direct_{organization}_devices_{device}.yaml
+  /direct/{organization}/keys:
+    $ref: paths/direct_{organization}_keys.yaml
   /organization/public-ports:
     $ref: paths/organization_public-ports.yaml
   /organization/public-ports/impact:

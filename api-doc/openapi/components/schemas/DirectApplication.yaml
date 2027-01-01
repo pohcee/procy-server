@@ -1,0 +1,54 @@
+type: object
+required: [id, name, keys, origins, targets]
+description: An application that an administrator let set up its direct tunnels itself. It changes only the tunnels that it made.
+properties:
+  id:
+    type: string
+    description: 1 to 64 small letters, digits and hyphens
+    example: my-app
+  name:
+    type: string
+    maxLength: 100
+  keys:
+    type: array
+    minItems: 1
+    maxItems: 2
+    description: Its public keys, for its own requests and for the tokens of its pages
+    items:
+      type: object
+      required: [id, key]
+      properties:
+        id:
+          type: string
+        key:
+          type: string
+          description: The 32 bytes of an Ed25519 public key in base64url without padding
+  origins:
+    type: array
+    description: Its web pages, which may ask
+    items:
+      type: string
+      example: https://app.example.com
+  targets:
+    type: array
+    minItems: 1
+    maxItems: 10
+    description: The loopback addresses on devices that it may set tunnels to
+    items:
+      type: string
+      example: 127.0.0.1:8090
+  path:
+    type: string
+    enum: [direct, direct_first]
+    default: direct
+    description: The most that its tunnels may allow; with `direct_first`, its data may go through the server too
+  enabled:
+    type: boolean
+    readOnly: true
+  approved_at:
+    type: string
+    format: date-time
+    readOnly: true
+  approved_by:
+    type: string
+    readOnly: true

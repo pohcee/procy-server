@@ -2,7 +2,7 @@
 title: "Requisitos de rede e regras de firewall"
 weight: 60
 slug: network-requirements
-source_hash: 7f59239a2a6d1921228f3b74918d8efec93ae3f7e55a4928eb04472dc025a9f3
+source_hash: 268d70e9c4119f5169a1c62a696e9a0393ede5e32737da0fe96770d5f008c63b
 ---
 {{< toc >}}
 
@@ -89,8 +89,8 @@ organização as ative para um túnel ou para o `procy`. Nesse caso, as duas pon
 | a outra ponta, ou seja, qualquer endereço | UDP, qualquer porta | A própria conexão, criptografada de ponta a ponta. |
 
 Onde isso não é permitido, ou os roteadores das duas pontas são restritivos, uma porta UDP pode ser
-[encaminhada para o dispositivo](/docs/devices/direct-connections/#forward-a-port). Sem um caminho direto, os túneis entre dispositivos
-e o `procy` podem passar pelo Procy, como sempre.
+[encaminhada para o dispositivo](/docs/devices/direct-connections/#forward-a-port). Sem um caminho direto, os dados podem
+passar pelo Procy, como sempre, se o túnel permitir.
 
 ## Se o seu firewall só permite endereços IP {#if-your-firewall-allows-ip-addresses-only}
 

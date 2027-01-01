@@ -2,7 +2,7 @@
 title: "Mit procy verbinden: SSH, Remotedesktop und Port-Weiterleitung"
 weight: 9
 slug: connecting-with-procy
-source_hash: 77f74794d85844e8404d82670db4eedfdbec6b97c287a59b87b10e8afac974e2
+source_hash: 212a00994d2642fe41a39831ddeb4a0ba19bc4cbdd61aac0f6bdb8eb599cb69d
 ---
 {{< toc >}}
 
@@ -96,7 +96,7 @@ export PROCY_PATH=direct-first
 | `direct-first` | Direkt, wo die Netzwerke es erlauben, sonst über den Server. |
 | `direct` | Nur direkt. Ist das nicht möglich, beendet sich `procy` nach höchstens 15 Sekunden mit dem Exit-Code 5. |
 
-* Mit `direct-first` wartet die erste Verbindung bis zu 4 Sekunden auf den direkten Weg. Nach einem Fehlschlag gehen Verbindungen zu diesem Gerät 2 Minuten lang über den Server, ohne es erneut zu versuchen.
+* Mit `direct-first` wartet die erste Verbindung bis zu 4 Sekunden auf den direkten Weg, oder eine Sekunde, wenn das Gerät zuletzt nicht direkt erreicht wurde. Nach einem Fehlschlag gehen Verbindungen zu diesem Gerät 2 Minuten lang über den Server, ohne es erneut zu versuchen.
 * Es funktioniert für `ssh`, `scp`, `rsync`, `sshfs`, `rdp`, `forward` und `connect`. Setzen Sie `--path` als erste Option oder vor den Befehl. `PROCY_PATH` legt es für alle Befehle fest.
 * Ohne beides gilt die Wahl Ihrer Organisation: **Einstellungen → Organisation → Direkte Verbindungen → Verbindungen von Personen** oder, für Administratoren, `procy direct path`. Sie ist `relay`, sofern kein Administrator sie geändert hat. Sie ist eine Vorgabe und keine Regel: Ein Befehl kann einen anderen Weg wählen, und ein `procy` vor 1.17.0 geht immer über den Server.
 * Die erste Zeile eines Befehls sagt, welchen Weg er genommen hat.

@@ -2,7 +2,7 @@
 title: "Connettersi con procy"
 weight: 9
 slug: connecting-with-procy
-source_hash: 77f74794d85844e8404d82670db4eedfdbec6b97c287a59b87b10e8afac974e2
+source_hash: 212a00994d2642fe41a39831ddeb4a0ba19bc4cbdd61aac0f6bdb8eb599cb69d
 ---
 {{< toc >}}
 
@@ -96,7 +96,7 @@ export PROCY_PATH=direct-first
 | `direct-first` | Diretto dove le reti lo consentono, altrimenti tramite il server. |
 | `direct` | Solo diretto. Se non è possibile, `procy` si ferma con il codice di uscita 5 dopo al massimo 15 secondi. |
 
-* Con `direct-first`, la prima connessione attende fino a 4 secondi la via diretta. Dopo un fallimento, per 2 minuti le connessioni verso quel dispositivo passano dal server senza riprovare.
+* Con `direct-first`, la prima connessione attende fino a 4 secondi la via diretta, o un secondo se di recente il dispositivo non è stato raggiunto direttamente. Dopo un fallimento, per 2 minuti le connessioni verso quel dispositivo passano dal server senza riprovare.
 * Funziona con `ssh`, `scp`, `rsync`, `sshfs`, `rdp`, `forward` e `connect`. Metti `--path` per primo tra le opzioni, oppure prima del comando. `PROCY_PATH` lo imposta per tutti i comandi.
 * Senza nessuno dei due vale la scelta della tua organizzazione: **Impostazioni → Organizzazione → Connessioni dirette → Connessioni delle persone**, oppure `procy direct path` per gli amministratori. È `relay`, a meno che un amministratore non l’abbia cambiata. È un valore predefinito, non una regola: un comando può scegliere un’altra strada, e un `procy` precedente alla 1.17.0 passa sempre dal server.
 * La prima riga di un comando indica quale strada ha preso.
